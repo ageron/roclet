@@ -60,6 +60,30 @@ test('package prompts: aborting one joiner keeps the prompt; aborting all closes
   await tick();assert.equal(driver.prompts[0].closed,true);assert.equal(prompts.current,null);
 });
 
+for(const stage of ['before-open','after-open']){
+  test(`package prompts: a new same-URL request does not join an aborted prompt (${stage})`,async t=>{
+    const promptsSeen=[];
+    const driver={open(details){return new Promise((resolve,reject)=>{
+      const prompt={...details,resolve,reject};promptsSeen.push(prompt);
+      const abort=()=>reject(new DOMException('Cancelled','AbortError'));
+      if(details.signal.aborted)abort();else details.signal.addEventListener('abort',abort,{once:true});
+    });}};
+    const prompts=new PackagePrompts(driver),firstController=new AbortController(),secondController=new AbortController();
+    t.after(()=>{firstController.abort();secondController.abort();});
+    const first=settled(prompts.request({url:'https://p.invalid/a.tar.zst',signal:firstController.signal}));
+    if(stage==='after-open')await tick();
+    firstController.abort();
+    // No await here: the old driver's rejection has not reached settle yet.
+    const second=settled(prompts.request({url:'https://p.invalid/a.tar.zst',signal:secondController.signal}));
+    await tick();
+    assert.equal((await first).error.name,'AbortError');
+    assert.equal(promptsSeen.length,2);
+    assert.equal(promptsSeen[1].signal.aborted,false);
+    promptsSeen[1].resolve(new Uint8Array([7]));
+    assert.deepEqual([...(await second).value],[7]);
+  });
+}
+
 test('package prompts: cancel rejects every joiner; different URLs queue in order; retry prompts alone',async()=>{
   const driver=fakeDriver(),prompts=new PackagePrompts(driver);
   const a=settled(prompts.request({url:'https://p.invalid/a.tar.zst',error:'',signal:new AbortController().signal,requester:'Left'}));

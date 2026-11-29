@@ -7,7 +7,9 @@ function openDialog({url,error,retry,requesters=[],signal}) {
     const address=new URL(url);
     if(!['https:','http:'].includes(address.protocol)) {reject(new Error('Unsupported package download URL'));return;}
     if(signal.aborted) {reject(cancelled());return;}
+    let finished=false;
     const cleanup=()=>{
+      finished=true;
       input.removeEventListener('change',selected);dialog.removeEventListener('close',closed);signal.removeEventListener('abort',aborted);
       $('package-load').onclick=null;input.value='';dialog.close();
     };
@@ -19,10 +21,10 @@ function openDialog({url,error,retry,requesters=[],signal}) {
       $('package-load').disabled=true;$('package-status').textContent='Reading bundle…';
       try {
         const bytes=new Uint8Array(await file.arrayBuffer());
-        if(signal.aborted || !dialog.open)return;
+        if(finished || signal.aborted || !dialog.open)return;
         cleanup();resolve(bytes);
       } catch(error) {
-        if(!signal.aborted && dialog.open) {$('package-status').textContent=error.message;$('package-load').disabled=false;}
+        if(!finished && !signal.aborted && dialog.open) {$('package-status').textContent=error.message;$('package-load').disabled=false;}
       }
     };
     $('package-download').href=address.href;$('package-url').textContent=address.href;showRequesters(requesters);
@@ -50,7 +52,7 @@ export class PackagePrompts {
   request({url,error,retry=false,signal,requester=''}) {
     return new Promise((resolve,reject)=>{
       if(signal?.aborted) {reject(cancelled());return;}
-      let group=retry?null:[this.current,...this.queue].find(g=>g && !g.retry && !g.settled && g.url===url);
+      let group=retry?null:[this.current,...this.queue].find(g=>g && !g.retry && !g.settled && !g.controller.signal.aborted && g.url===url);
       if(!group) {group={url,error,retry,joiners:new Set(),controller:new AbortController(),settled:false};this.queue.push(group);}
       const joiner={resolve,reject,signal,requester};
       joiner.abort=()=>this.leave(group,joiner);
