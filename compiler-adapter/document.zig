@@ -540,47 +540,65 @@ pub fn process(engine: *Engine, a: A, request: Request) !Response {
         const merging = request.reactivity == .participate and document.graph != null;
         if (merging) {
             const reused = result.plan.reused;
-            outcomes = try engine.baseline.merge(a, result.roots, reused, outcomes);
-            try engine.baseline.commit(document.graph.?, result.roots, reused, .{ .values = evaluation.values, .tests = evaluation.tests, .events = evaluation.events });
+            const index = try baseline.Index.build(a, result.roots, reused, outcomes);
+            outcomes = try engine.baseline.mergeIndex(a, result.roots, index);
+            try engine.baseline.commitIndex(document.graph.?, result.roots, index);
         }
         var reused_roots: std.StringHashMapUnmanaged(void) = .empty;
         if (merging) for (result.plan.reused) |root| try reused_roots.put(a, root, {});
-        const events = try a.alloc(Event, outcomes.events.len);
-        for (events, outcomes.events, 0..) |*out, event, sequence| {
-            out.* = .{ .kind = event.kind, .message = event.message, .root = event.root, .region = event.region, .sequence = sequence, .cell = null, .reused = reused_roots.contains(event.root) };
+        var owners: std.StringHashMapUnmanaged(usize) = .empty;
+        if (outcomes.events.len != 0) {
             for (cells, 0..) |cell, index| {
-                var matches = eql(cell.output, event.root);
-                for (cell.expectations) |expectation| if (eql(expectation, event.root)) {
-                    matches = true;
-                };
-                if (matches) {
-                    out.cell = index;
-                    break;
-                }
+                // A duplicate root keeps the first cell, as in the source walk.
+                _ = try owners.getOrPutValue(a, cell.output, index);
+                for (cell.expectations) |root| _ = try owners.getOrPutValue(a, root, index);
             }
         }
+        const events = try a.alloc(Event, outcomes.events.len);
+        for (events, outcomes.events, 0..) |*out, event, sequence| {
+            out.* = .{ .kind = event.kind, .message = event.message, .root = event.root, .region = event.region, .sequence = sequence, .cell = owners.get(event.root), .reused = reused_roots.contains(event.root) };
+        }
+        // Expectations and mappings are emitted in generated source order.
+        // Results may arrive in a different order, so index the placement first.
+        var placements: std.StringHashMapUnmanaged(Placement) = .empty;
+        var map_index: usize = 0;
+        var scan: usize = 0;
+        var previous_cell: ?u64 = null;
+        var line: u64 = 1;
+        var column: u64 = 1;
+        if (outcomes.tests.len != 0) for (result.expectations) |expectation| {
+            const start = expectation.start;
+            while (map_index < result.mappings.len and result.mappings[map_index].generated_end <= start) map_index += 1;
+            if (map_index == result.mappings.len) break;
+            const m = result.mappings[map_index];
+            if (m.cell != expectation.cell or start < m.generated_start) continue;
+            const cell = cells[@intCast(m.cell)];
+            const location_start = m.source_start + start - m.generated_start - (if (draft.supplied) cell.body_start else 0);
+            const text = if (draft.supplied) cell.source else source;
+            if ((draft.supplied and previous_cell != m.cell) or location_start < scan) {
+                scan = 0;
+                line = 1;
+                column = 1;
+            }
+            previous_cell = m.cell;
+            while (scan < @min(text.len, location_start)) : (scan += 1) {
+                if (text[scan] == '\n') {
+                    line += 1;
+                    column = 1;
+                } else column += 1;
+            }
+            try placements.put(a, expectation.root, .{
+                .cell = m.cell,
+                .start = location_start,
+                .end = location_start + expectation.end - start,
+                .location = .{ .line = line, .column = column },
+                .scope = if (draft.supplied) "cell" else "source",
+            });
+        };
         const tests = try a.alloc(TestResult, outcomes.tests.len);
         for (tests, outcomes.tests) |*out, test_result| {
             out.* = .{ .root = test_result.root, .passed = test_result.passed, .message = test_result.message, .reused = reused_roots.contains(test_result.root) };
-            for (result.expectations) |expectation| if (eql(expectation.root, test_result.root)) {
-                const index = expectation.cell;
-                const start = expectation.start;
-                const end = expectation.end;
-                for (result.mappings) |m| if (m.cell == index and start >= m.generated_start and start < m.generated_end) {
-                    const source_start = m.source_start + start - m.generated_start;
-                    const cell = cells[@intCast(index)];
-                    const test_offset = if (draft.supplied) source_start - cell.body_start else source_start;
-                    out.placement = .{
-                        .cell = index,
-                        .start = test_offset,
-                        .end = test_offset + end - start,
-                        .location = location(if (draft.supplied) cell.source else source, test_offset),
-                        .scope = if (draft.supplied) "cell" else "source",
-                    };
-                    break;
-                };
-                break;
-            };
+            out.placement = placements.get(test_result.root);
         }
         const values = try a.alloc(Value, outcomes.values.len);
         for (values, outcomes.values) |*out, output| {
