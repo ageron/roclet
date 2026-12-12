@@ -4,14 +4,14 @@ import { serverProjectReady } from './server-project.mjs';
 
 const store = new DraftStore();
 const dates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-const editorLink = (key, value) => `web/edit.html?${key}=${encodeURIComponent(value)}`;
 const draftSummary = record => {
   const updated = new Date(record.updatedAt);
   const hasDate = Number.isFinite(updated.getTime());
   return {
     id: record.id,
     title: record.title,
-    href: editorLink('notebook', record.id),
+    version_one: record.schema === 1,
+    has_cells: Array.isArray(record.cells),
     edited: hasDate ? `Edited ${dates.format(updated)}` : '',
     date_time: hasDate ? updated.toISOString() : '',
   };
@@ -20,8 +20,7 @@ const draftSummary = record => {
 export default {
   'roclet/home/list-recents': {
     call: async () => (await store.list())
-      .filter(record => record.schema === 1 && typeof record.id === 'string'
-        && typeof record.title === 'string' && Array.isArray(record.cells))
+      .filter(record => typeof record?.id === 'string' && typeof record.title === 'string')
       .map(draftSummary),
   },
   'roclet/home/refresh': {
@@ -45,12 +44,12 @@ export default {
       document.getElementById('open-notebook').value = '';
       try {
         const { openNotebookFile } = await import('./open-notebook.mjs');
-        const url = await openNotebookFile(file, store, async () => {
+        const id = await openNotebookFile(file, store, async () => {
           const response = await fetch('artifacts/manifest.json');
           if (!response.ok) throw new Error('Could not load Roclet’s compiler information. Please try again.');
           return response.json();
         });
-        return { Opened: url };
+        return { Opened: id };
       } catch (error) {
         return { OpenFailed: error.message || 'Could not open this notebook.' };
       }
@@ -60,14 +59,13 @@ export default {
     call: async () => {
       const project = await serverProjectReady;
       if (!project) return 'NoProject';
-      if (project.config.initial && !new URL(location.href).searchParams.has('home')) {
-        return { OpenProjectFile: editorLink('file', project.config.initial) };
-      }
       try {
         const { paths } = await project.call('list');
         return { ProjectFiles: {
           root: project.config.root,
-          entries: byText(paths).map(path => ({ path, href: editorLink('file', path) })),
+          entries: byText(paths),
+          initial: project.config.initial ?? '',
+          home: new URL(location.href).searchParams.has('home'),
         } };
       } catch (error) {
         return { ProjectFailed: error.message };

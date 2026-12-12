@@ -17,5 +17,5 @@ export async function openNotebookFile(file, store, loadManifest) {
     record = openedDraft(await file.text(), file.name);
   }
   await store.save(record);
-  return `web/edit.html?notebook=${encodeURIComponent(record.id)}`;
+  return record.id;
 }
