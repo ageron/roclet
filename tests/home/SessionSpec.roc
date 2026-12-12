@@ -190,9 +190,41 @@ events = |n| {
 	(0.U64).until(n).fold(List.with_capacity(n), |items, i| items.append(pattern.get(i % 16) ?? crash "missing event"))
 }
 
+receipts : U32 -> Fuzz.Outcome
+receipts = |n| {
+	for field in (0.U64).until(7) {
+		var $words = [0.U32, 1, n, n, n, n, n, n]
+		for i in (0.U64).until(6) {
+			$words = $words.append(if (i == field) (if (n == 0) 1 else 0) else n)
+		}
+		expected = if (field == 6) 1.U32 else if (field == 1 or field == 2) 0 else 2
+		if (Session.receipt($words) != [expected]) crash "unexpected worker receipt"
+	}
+	if (Session.receipt([0, 0, n, n, n, n, n, n, n, n, n, n, n, n]) != [2]) crash "unbound worker receipt"
+	Fuzz.keep
+}
+
+fairness : List(U8) -> Fuzz.Outcome
+fairness = |jobs| {
+	if (jobs.is_empty()) return Fuzz.reject
+	flags = jobs.map(|n| n.to_u32() % 2)
+	choice = Session.admit(False, flags)
+	if (flags.take_first(choice.to_u64()).contains(1)) crash "manual queue reordered"
+	if choice > 0 {
+		if ((flags.get(choice.to_u64()) ?? 0) != 1) crash "automatic job bypassed queue"
+		if (Session.admit(True, flags.append(1)) != 0) crash "oldest job starved"
+	} else if (flags.first() ?? 0) == 0 and flags.contains(1) {
+		crash "ignored manual priority"
+	}
+	Fuzz.keep
+}
+
 SessionSpec := [].{
 	suite : List(Target)
 	suite = [
+		Fuzz.target_with({ name: "session-receipts", generator: Fuzz.u32, examples: [0.U32, 1, U32.highest].map(|n| Fuzz.example({ name: "ticket-${n.to_str()}", revision: "1", make: || n })), test: receipts, show: Str.inspect }),
+		Fuzz.target_with({ name: "session-fairness", generator: Fuzz.list(Fuzz.u8, 64), examples: [Fuzz.example({ name: "continuous-manual", revision: "1", make: || [0.U8, 1, 1, 1] })], test: fairness, show: Str.inspect }),
+		Bench.workload({ name: "session-admission", cases: [1024.U64, 2048, 4096, 8192, 16384], setup: |n| (0.U64).until(n).fold(List.with_capacity(n + 1), |items, _| items.append(0.U32)).append(1), run: |flags| Session.admit(False, flags), max_growth: Linear }),
 		Model.walk_target({
 			name: "session-events",
 			machine: worker,

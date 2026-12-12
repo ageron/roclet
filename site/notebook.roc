@@ -21,6 +21,7 @@ cells : List(U32) -> List(U32)
 cells = |args| match args {
 	[100, .. as request] => Panel.dispatch(request)
 	[101, .. as request] => Editor.columns(request)
+	[107, .. as request] => Session.receipt(request)
 	_ => Cells.dispatch(args)
 }
 

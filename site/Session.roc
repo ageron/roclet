@@ -2,6 +2,37 @@
 ## The host retains the promises, worker and file handles. This machine
 ## decides which job may use them and when the worker must be replaced.
 Session :: [].{
+
+	## A manual request may pass the oldest automatic request once. The
+	## bypassed head goes next even if more manual requests arrive.
+	admit : Bool, List(U32) -> U32
+	admit = |bypassed, manual| {
+		if (bypassed) return 0
+		var $index = 0.U32
+		for priority in manual {
+			if (priority == 1) return $index
+			$index = $index + 1
+		}
+		0
+	}
+
+	## Only accept a reply for the immutable input and acknowledged base of
+	## the active operation. Old jobs can still have messages in the pipe.
+	receipt : List(U32) -> List(U32)
+	receipt = |args| match args {
+		[0, bound, gen, epoch, job, base, target, input, g, e, j, b, t, i] => {
+			want = ticket(gen, epoch, job, base, target, input)
+			got = ticket(g, e, j, b, t, i)
+			match correlate(want, got, bound == 1) {
+				Stale => [0]
+				Current => [1]
+				Invalid => [2]
+			}
+		}
+		[1, bypassed, .. as manual] => [admit(bypassed == 1, manual)]
+		_ => [2]
+	}
+
 	decide : U32, U32, U32, U32 -> U32
 	decide = |op, a, b, c| match op {
 		20 => delay(unpack(a), { previous: b, elapsed: c })
@@ -352,3 +383,31 @@ expect step(Busy(Choosing, Queued), ClearQueue) == { state: Busy(Choosing, Empty
 
 ## The browser token preserves the suspended phase and queued work.
 expect unpack(pack(Busy(Downloading, Queued))) == Busy(Downloading, Queued)
+
+Ticket : {
+	generation : [Generation(U32)],
+	epoch : [WorkerEpoch(U32)],
+	job : [Operation(U32)],
+	base : [Revision(U32)],
+	target : [Revision(U32)],
+	input : [Snapshot(U32)],
+}
+
+ticket : U32, U32, U32, U32, U32, U32 -> Ticket
+ticket = |g, e, j, b, t, i| {
+	generation: Generation(g),
+	epoch: WorkerEpoch(e),
+	job: Operation(j),
+	base: Revision(b),
+	target: Revision(t),
+	input: Snapshot(i),
+}
+
+correlate : Ticket, Ticket, Bool -> [Stale, Current, Invalid]
+correlate = |want, got, bound| {
+	if (got.epoch != want.epoch or got.job != want.job) return Stale
+	if (bound and got == want) Current else Invalid
+}
+
+expect Session.receipt([0, 1, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 7]) == [2]
+expect Session.admit(True, [0, 1]) == 0
