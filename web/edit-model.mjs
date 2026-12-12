@@ -99,13 +99,13 @@ export class Notebook {
   #step(event, ...args) {
     if (!this.#projection && event !== LOAD) this.#load(this.state);
     const [effect, timer, ...token] = cellPlan([DRAFT, ...this.#token, event, ...args]);
-    const [generation, revision, saveVersion, auto, source, current, markdown, editing, downloaded, past] = token;
-    const [runId, epoch, active, automatic, baseline, preview] = token.slice(16);
+    const [generation, revision, saveVersion, auto, source, current, markdown, editing, downloaded, past, saved,
+      runId, epoch, active, automatic, baseline, preview] = token;
     this.#token = token;
     if (!preview) this.presentation = null;
     this.#projection = {
       runId, epoch, active: !!active, automatic: !!automatic, baseline: !!baseline,
-      guard: {generation, revision, saveVersion}, editing: !!editing, downloaded: !!downloaded, past,
+      guard: {generation, revision, saveVersion}, editing: !!editing, downloaded: !!downloaded, past, saved: !!saved,
       fields: {revision, autoRun: !!auto, mode: source ? 'source' : 'notebook',
         sourceCurrent: !!current, format: markdown ? 'markdown' : 'roc'},
     };
@@ -127,7 +127,7 @@ export class Notebook {
   }
   get diagnosticsDeferred() { return this.#projection?.editing ?? false; }
   get saveVersion() { return this.#projection?.guard.saveVersion ?? 0; }
-  get savedCurrent() { return this.#token[15] === 1; }
+  get savedCurrent() { return this.#projection?.saved ?? false; }
   get downloadedCurrent() { return this.#projection?.downloaded ?? false; }
   get needsBundle() { return !!(this.state?.attachments?.length || this.state?.files?.length); }
   captureGuard() {

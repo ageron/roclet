@@ -26,6 +26,22 @@ test('stable keys survive reversed selection, removal and document replacement',
   assert.deepEqual(selection.selected, []);
 });
 
+test('repainting retains selection and an in-place key reorder updates its bounds', () => {
+  const selection = new CellSelection(), keys = ['a', 'b', 'c'];
+  selection.reconcile([...keys]);
+  selection.select('a');
+  selection.select('b', true);
+  selection.reconcile(keys);
+  assert.deepEqual(selection.selected, ['a', 'b']);
+  keys.reverse();
+  selection.reconcile(keys);
+  assert.deepEqual(selection.selected, ['b', 'a']);
+  assert.equal(selection.position('a'), 3);
+  selection.reset();
+  selection.reconcile(keys);
+  assert.deepEqual(selection.selected, ['c']);
+});
+
 test('physical reorder and insertion match visible positions for every generated-slot layout', () => {
   for (let mask = 0; mask < 64; mask++) {
     const rows = Array.from({length:6}, (_, i) => ({kind:mask & (1 << i) ? 'code' : 'generated', i}));

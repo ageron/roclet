@@ -6,6 +6,7 @@ Draft := [].{
 	View : { source : Bool, current : Bool, markdown : Bool }
 	Worker : { token : U32, epoch : U32, active : Bool, automatic : Bool, baseline : Bool, preview : U32, published : U32 }
 	Reply : { token : U32, epoch : U32, generation : U32, revision : U32, automatic : Bool }
+	Clock : [Idle, Armed, AfterOperation, Deferred]
 	Model : {
 		worker : Worker,
 		stamp : Stamp,
@@ -15,9 +16,7 @@ Draft := [].{
 		future : U32,
 		grouped : Bool,
 		editing : Bool,
-		pending : Bool,
-		after_operation : Bool,
-		deferred : Bool,
+		clock : Clock,
 		auto : Bool,
 		saved : Bool,
 		downloaded : Bool,
@@ -66,9 +65,7 @@ Draft := [].{
 		future: 0,
 		grouped: False,
 		editing: False,
-		pending: False,
-		after_operation: False,
-		deferred: False,
+		clock: Idle,
 		auto: False,
 		saved: False,
 		downloaded: False,
@@ -103,15 +100,13 @@ Draft := [].{
 		# A preference change must not start an automatic request while the
 		# foreground operation still needs its worker. Arm on completion, even
 		# when the foreground request fails. Cancellation revokes the intent.
-		wait = !model.deferred and model.worker.active and !model.worker.automatic and (requested == Later or requested == Now)
-		timer = match requested {
-			_ if wait => Cancel
-			Later | Now | Run | Check if model.deferred => Cancel
-			_ => requested
+		if (requested == Leave) return { model, effect, timer: Leave }
+		if (model.clock == Deferred) return { model, effect, timer: Cancel }
+		arming = requested == Later or requested == Now
+		if arming and model.worker.active and !model.worker.automatic {
+			return { model: { ..model, clock: AfterOperation }, effect, timer: Cancel }
 		}
-		pending = if (timer == Leave) model.pending else timer == Later or timer == Now
-		after_operation = if (timer == Leave) model.after_operation else wait
-		{ model: { ..model, pending, after_operation }, effect, timer }
+		{ model: { ..model, clock: if (arming) Armed else Idle }, effect, timer: requested }
 	}
 
 	step : Model, Event -> Turn
@@ -124,7 +119,7 @@ Draft := [].{
 			Load(revision, loaded, auto) => {
 				fresh = { generation: next(stamp.generation), revision, save: 0 }
 				reset = supersede(worker, False)
-				turn({ ..initial, worker: { ..reset, baseline: False, published: 0 }, stamp: fresh, view: loaded, auto, deferred: model.deferred }, Changed, Cancel)
+				turn({ ..initial, worker: { ..reset, baseline: False, published: 0 }, stamp: fresh, view: loaded, auto, clock: model.clock }, Changed, Cancel)
 			}
 			Edit(edit) => {
 				group = model.past > 0 and model.grouped and edit.same and edit.elapsed <= 800
@@ -191,13 +186,13 @@ Draft := [].{
 			Auto(auto) => turn({ ..model, auto, saved: False }, Changed, if (auto) Later else Cancel)
 			Finish(flush) => {
 				if (!model.editing) return ignore
-				timer = if (!flush or !model.pending) Leave else if (model.auto) Run else Check
+				timer = if (!flush or model.clock != Armed) Leave else if (model.auto) Run else Check
 				turn({ ..model, editing: False }, None, timer)
 			}
-			Fire if model.pending => turn(model, None, if (model.auto) Run else Check)
+			Fire if model.clock == Armed => turn(model, None, if (model.auto) Run else Check)
 			Fire => ignore
 			Cancel => turn(model, None, Cancel)
-			Resume => turn({ ..model, deferred: False }, None, Later)
+			Resume => turn({ ..model, clock: Idle }, None, Later)
 			Evaluate(automatic) => {
 				fresh = supersede(worker, automatic)
 				turn({ ..model, editing: automatic and model.editing, worker: { ..fresh, active: True, automatic } }, None, Cancel)
@@ -209,7 +204,7 @@ Draft := [].{
 			Abort => turn({ ..model, worker: supersede(worker, False) }, None, Cancel)
 			Stop => turn({ ..model, saved: False, auto: False, worker: supersede(worker, False) }, Changed, Cancel)
 			Dispose => turn({ ..model, saved: False, downloaded: False, stamp: { ..stamp, generation: next(stamp.generation) }, worker: supersede(worker, False) }, None, Cancel)
-			Finished(token) if worker.active and token == worker.token => turn({ ..model, worker: { ..worker, active: False } }, Changed, if (model.after_operation) Later else Leave)
+			Finished(token) if worker.active and token == worker.token => turn({ ..model, worker: { ..worker, active: False } }, Changed, if (model.clock == AfterOperation) Later else Leave)
 			Finished(_) => ignore
 			Dispatched => turn({ ..model, worker: { ..worker, baseline: True } }, None, Leave)
 			Published => turn({ ..model, worker: { ..worker, published: stamp.revision, preview: 0 } }, Publish, Leave)
@@ -275,15 +270,6 @@ Draft := [].{
 			flag(model.editing),
 			flag(model.downloaded),
 			model.past,
-			model.future,
-			flag(model.grouped),
-			match model.cached {
-				Missing => 0
-				Exact => 1
-				Cells => 2
-			},
-			flag(model.deferred),
-			flag(model.pending),
 			flag(model.saved),
 			model.worker.token,
 			model.worker.epoch,
@@ -292,7 +278,19 @@ Draft := [].{
 			flag(model.worker.baseline),
 			model.worker.preview,
 			model.worker.published,
-			flag(model.after_operation),
+			model.future,
+			flag(model.grouped),
+			match model.cached {
+				Missing => 0
+				Exact => 1
+				Cells => 2
+			},
+			match model.clock {
+				Idle => 0
+				Armed => 1
+				AfterOperation => 2
+				Deferred => 3
+			},
 		]
 	}
 
@@ -332,8 +330,8 @@ Draft := [].{
 
 	dispatch : List(U32) -> List(U32)
 	dispatch = |words| match words {
-		[deferred, .. as event] if words.len() == 7 => encode(step({ ..initial, deferred: deferred == 1 }, message(event)))
-		[generation, revision, save, auto, source, current, markdown, editing, downloaded, past, future, grouped, cached, deferred, pending, saved, token, epoch, active, automatic, baseline, preview, published, after_operation, .. as event] => {
+		[deferred, .. as event] if words.len() == 7 => encode(step({ ..initial, clock: if (deferred == 1) Deferred else Idle }, message(event)))
+		[generation, revision, save, auto, source, current, markdown, editing, downloaded, past, saved, token, epoch, active, automatic, baseline, preview, published, future, grouped, cached, clock, .. as event] => {
 			model = {
 				stamp: { generation, revision, save },
 				worker: { token, epoch, active: active == 1, automatic: automatic == 1, baseline: baseline == 1, preview, published },
@@ -347,9 +345,13 @@ Draft := [].{
 				future,
 				grouped: grouped == 1,
 				editing: editing == 1,
-				pending: pending == 1,
-				after_operation: after_operation == 1,
-				deferred: deferred == 1,
+				clock: match clock {
+					0 => Idle
+					1 => Armed
+					2 => AfterOperation
+					3 => Deferred
+					_ => crash "invalid draft clock"
+				},
 				auto: auto == 1,
 				saved: saved == 1,
 				downloaded: downloaded == 1,

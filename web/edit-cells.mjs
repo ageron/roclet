@@ -22,8 +22,13 @@ export class CellSelection {
   }
   reconcile(keys) {
     const previous = this.position(this.focus);
-    this.keys = keys;
-    this.positions = new Map(keys.map((key, index) => [key, index + 1]));
+    // Repaints often supply a fresh array in the same order. Keep an
+    // independent snapshot so even an in-place reorder invalidates the index.
+    if (keys.length !== this.keys.length || keys.some((key, i) => key !== this.keys[i])) {
+      this.keys = keys.slice();
+      this.positions = new Map();
+      for (let i = 0; i < keys.length; i++) this.positions.set(keys[i], i + 1);
+    }
     this.apply(RECONCILE, previous);
   }
   select(key, extend = false) { this.apply(SELECT, this.position(key), extend); }
@@ -45,11 +50,15 @@ export class CellSelection {
 }
 
 const kindCode = cell => cell?.kind === 'code' ? 1 : cell?.kind === 'markdown' ? 2 : 0;
+function withKinds(header, cells) {
+  for (const cell of cells) header.push(kindCode(cell));
+  return cellPlan(header);
+}
 export function insertionIndex(cells, visiblePosition) {
-  return cellPlan([INSERT, visiblePosition, ...cells.map(kindCode)])[0];
+  return withKinds([INSERT, visiblePosition], cells)[0];
 }
 export function reorderCells(cells, start, width, down) {
-  const order = cellPlan([REORDER, start, width, +down, ...cells.map(kindCode)]);
+  const order = withKinds([REORDER, start, width, +down], cells);
   return order.length ? order.map(index => cells[index]) : null;
 }
 export function mergePlan(cells, start, width) {

@@ -410,8 +410,7 @@ export class NotebookPanel {
       notebook.state.cells.forEach((cell, index) => physical.set(cell.key, index));
       const cells = editable();
       selection.reconcile(cells.map(c => c.key));
-      const current = new Set(selection.keys);
-      for (const [key, view] of cards) if (!current.has(key)) { view.editor.destroy(); for(const rich of view.results.querySelectorAll('.rich-output'))rich.dispose?.();view.card.remove(); cards.delete(key); }
+      for (const [key, view] of cards) if (!selection.position(key)) { view.editor.destroy(); for(const rich of view.results.querySelectorAll('.rich-output'))rich.dispose?.();view.card.remove(); cards.delete(key); }
       const list = part('cells');
       list.querySelectorAll('.insertion').forEach(n => n.remove());
       let prior = null;

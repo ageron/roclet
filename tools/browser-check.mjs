@@ -12,6 +12,9 @@ const timeout=Number(option('--timeout','120000')),startupTimeout=Number(option(
 const networkLog=option('--network-log',null),requests=new Map(),networkFailures=[];
 const packageEndpoint=option('--package-endpoint',null);
 const sitePrefix=option('--site-prefix','/');
+// A comparison run can substitute just the top-level editor modules. The
+// compiler, vendor tree and other assets always come from the same build.
+const editorRoot=option('--editor-root',root);
 const cacheControl=args.includes('--cache-pages')?'public, max-age=60':'no-store';
 const withoutPackageMirror=args.includes('--without-package-mirror');
 const uploadPlanFile=option('--upload-plan',null),uploads=uploadPlanFile?JSON.parse(await readFile(uploadPlanFile,'utf8')):[];
@@ -30,8 +33,9 @@ const server=createServer(async(req,res)=>{
     const pathname='/'+requested.slice(sitePrefix.length);
     const relative=decodeURIComponent(pathname==='/'?'/index.html':pathname);
     const signals=relative==='/index.html'||relative.startsWith('/assets/');
-    const path=resolve(root,signals?'site/dist':'','.'+relative);
-    if(!path.startsWith(root+sep)) {res.writeHead(403);res.end();return;}
+    const baseDir=/^\/web\/(edit\.html|[\w-]+\.mjs)$/.test(relative)?editorRoot:root;
+    const path=resolve(baseDir,signals?'site/dist':'','.'+relative);
+    if(!path.startsWith(baseDir+sep)) {res.writeHead(403);res.end();return;}
     const bytes=await readFile(path);res.writeHead(200,{'Content-Type':types[extname(path)]??'application/octet-stream','Cache-Control':cacheControl});res.end(bytes);
   } catch {res.writeHead(404);res.end();}
 });
@@ -93,7 +97,7 @@ try {
   await sleep(250);
   const scenario=option('--scenario',null);
   const script=option('--script',null);
-  if(scenario)console.log(JSON.stringify(await (await import((await import('node:url')).pathToFileURL(resolve(scenario)).href)).default({evaluate,send}),null,2));
+  if(scenario)console.log(JSON.stringify(await (await import((await import('node:url')).pathToFileURL(resolve(scenario)).href)).default({evaluate,send,base}),null,2));
   else if(script)console.log(JSON.stringify(await evaluate(await readFile(script,'utf8')),null,2));
   else {
     const start=Date.now();let state;

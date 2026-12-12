@@ -210,7 +210,7 @@ Panel := [].{
 	## spans. A single request handles the entire merge. Preserve definitions,
 	## syntax errors and the final cell's expression verbatim.
 	Part : { source : Str, errors : Bool, last : Str, start : U64, end : U64 }
-	Edit : { event : Str, target : Str, at : U64, kind : Str, collapsed : Bool, parts : List(Part) }
+	EditRequest : { event : Str, target : Str, at : U64, kind : Str, collapsed : Bool, parts : List(Part) }
 	Patch : { kind : Str, collapsed : Bool, source : Str, tail : List(Str) }
 
 	comment : Part -> Str
@@ -244,27 +244,51 @@ Panel := [].{
 		(source, "")
 	}
 
-	edit : Edit -> Try(Patch, Str)
+	Kind : [Code, Markdown]
+	Change : [Retype(Kind), Split(U64), Merge]
+
+	kind_of : Str -> Try(Kind, Str)
+	kind_of = |name| match name {
+		"code" => Ok(Code)
+		"markdown" => Ok(Markdown)
+		_ => Err("Unsupported cell edit.")
+	}
+
+	kind_name : Kind -> Str
+	kind_name = |kind| match kind {
+		Code => "code"
+		Markdown => "markdown"
+	}
+
+	# Decode names only at the JSON boundary. Each edit then carries just
+	# the arguments it needs, and there is always a first editable cell.
+	edit : EditRequest -> Try(Patch, Str)
 	edit = |request| {
 		first = request.parts.first() ?? return Err("Choose a cell to edit.")
-		if (request.kind != "code" and request.kind != "markdown") return Err("Generated cells cannot be edited.")
+		kind = kind_of(request.kind) ?? return Err("Generated cells cannot be edited.")
+		change : Change
+		change = match request.event {
+			"kind" => Retype(kind_of(request.target)?)
+			"split" => Split(request.at)
+			"merge" => Merge
+			_ => return Err("Unsupported cell edit.")
+		}
 		base : Patch
-		base = { kind: request.kind, collapsed: request.collapsed, source: first.source, tail: [] }
-		match request.event {
-			"kind" if request.target == "code" or request.target == "markdown" => Ok({ ..base, kind: request.target, collapsed: False })
-			"split" => {
-				(head, tail) = split(first.source, request.at)
+		base = { kind: kind_name(kind), collapsed: request.collapsed, source: first.source, tail: [] }
+		match change {
+			Retype(target) => Ok({ ..base, kind: kind_name(target), collapsed: False })
+			Split(at) => {
+				(head, tail) = split(first.source, at)
 				Ok({ ..base, source: head, tail: [tail] })
 			}
-			"merge" => {
+			Merge => {
 				var $sources = List.with_capacity(request.parts.len())
 				for (index, part) in request.parts.iter().with_index() {
-					literal = index + 1 == request.parts.len() or request.kind == "markdown"
+					literal = index + 1 == request.parts.len() or kind == Markdown
 					$sources = $sources.append(if (literal) part.source else comment(part))
 				}
 				Ok({ ..base, source: Str.join_with($sources, "\n") })
 			}
-			_ => Err("Unsupported cell edit.")
 		}
 	}
 
@@ -335,7 +359,7 @@ Panel := [].{
 				"Move ${value} cells up\nMove ${value} cells down\nMerge ${value} cells\n${action} ${value} cells"
 			}
 			86 => {
-				request : Edit
+				request : EditRequest
 				request = Json.parse(value) ?? return Json.to_str({ error: "Could not read the selected cells." })
 				match edit(request) {
 					Ok(patch) => Json.to_str(patch)

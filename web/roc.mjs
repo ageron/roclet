@@ -11,6 +11,7 @@ const bytes = url.protocol === 'file:' && typeof process !== 'undefined' && proc
 const {instance: {exports: wasm}} = await WebAssembly.instantiate(bytes);
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true});
 function writeText(value) {
+  if (value === '') { wasm.prepare(0); return; }
   const data = encoder.encode(value);
   const pointer = wasm.prepare(data.byteLength);
   new Uint8Array(wasm.memory.buffer, pointer, data.byteLength).set(data);

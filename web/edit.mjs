@@ -386,6 +386,14 @@ function bind() {
   }, true);
   window.addEventListener('beforeunload', event => { if (ready() && bench.unsaved()) { event.preventDefault(); event.stopPropagation(); event.returnValue = ''; } });
 }
+async function loadCompiler() {
+  const response = await fetch('../artifacts/roclet.wasm');
+  if (!response.ok) throw new Error('Build the compiler adapter first.');
+  const binary = await response.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', binary);
+  const hash = [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2,'0')).join('');
+  return {binary, hash};
+}
 export async function startNotebook(drafts = new DraftStore()) {
 const {ports, onLayout} = studioPorts();
 const mounting = mountRocEngineApp({
@@ -393,15 +401,14 @@ const mounting = mountRocEngineApp({
   onFault: error => dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error})),
 });
 try {
-  const [studio, binary, manifest] = await Promise.all([
+  const [studio, {binary, hash}, manifest] = await Promise.all([
     mounting,
-    fetch('../artifacts/roclet.wasm').then(r => { if (!r.ok) throw new Error('Build the compiler adapter first.'); return r.arrayBuffer(); }),
+    loadCompiler(),
     fetch('../artifacts/manifest.json').then(r => r.json()),
     serverProjectReady,
   ]);
   const template = $('notebook-panel-template'), root = clonePanel(template, '');
   root.dataset.panel = 'left'; root.id = 'left-panel'; $('workbench').append(root);
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', binary))].map(v => v.toString(16).padStart(2,'0')).join('');
   if (hash !== manifest.artifacts['roclet.wasm'].sha256) throw new Error('Compiler artifact does not match its manifest. Rebuild or refresh Roclet.');
   compilerManifest=manifest;
   // Shared by every panel: one syntax worker, one package prompt, and the same

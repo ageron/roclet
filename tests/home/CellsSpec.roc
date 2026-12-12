@@ -186,7 +186,7 @@ CellsSpec := [].{
 	## the notebook. The worker returns the original receipt on completion.
 	response : List(U32) -> List(U32)
 	response = |turn| {
-		[25, turn.get(18) ?? crash "missing request token", turn.get(19) ?? crash "missing epoch", turn.get(2) ?? crash "missing generation", turn.get(3) ?? crash "missing revision", turn.get(21) ?? crash "missing request kind"]
+		[25, turn.get(13) ?? crash "missing request token", turn.get(14) ?? crash "missing epoch", turn.get(2) ?? crash "missing generation", turn.get(3) ?? crash "missing revision", turn.get(16) ?? crash "missing request kind"]
 	}
 
 	replies : List(U8) -> Fuzz.Outcome
@@ -216,7 +216,7 @@ CellsSpec := [].{
 				}
 				$turn = send($turn, event)
 				$revoked = True
-				if ($turn.get(23) != Ok(0)) crash "stale preview retained"
+				if ($turn.get(18) != Ok(0)) crash "stale preview retained"
 			} else {
 				reply = $receipts.get(index.to_u64()) ?? crash "unknown revision"
 				revision = index + 1
@@ -228,7 +228,7 @@ CellsSpec := [].{
 				}
 				token = reply.get(1) ?? crash "missing callback token"
 				$turn = send($turn, [23, token])
-				if (!$revoked and $newest < 8 and $turn.get(20) != Ok(1)) crash "older callback cleared current activity"
+				if (!$revoked and $newest < 8 and $turn.get(15) != Ok(1)) crash "older callback cleared current activity"
 			}
 		}
 		Fuzz.keep
@@ -277,12 +277,15 @@ CellsSpec := [].{
 			d = (code // 8) % 2
 			e = (code // 16) % 2
 			CellsSpec.command([16, a, b, c, d, e], [a * b, if (a + c == 0) 1 else 0, a * d, e])
-			if ($turn.get(9) != Ok(Cells.flag($editing)) or $turn.get(16) != Ok(Cells.flag($pending))) crash "timer state differs"
+			if ($turn.get(9) != Ok(Cells.flag($editing)) or $turn.get(23) != Ok(Cells.flag($pending))) crash "timer state differs"
 			downloaded = send(initial_draft, [7, a, b, c])
 			if (downloaded.get(10) != Ok(Cells.flag(a == 1 or b + c == 0))) crash "incomplete download accepted"
 		}
 		deferred = Cells.dispatch([24, 1, 0, events.len().to_u32_wrap() + 1, 1, 0, 0, 0])
-		if (send(deferred, [14, 1]).get(1) != Ok(1)) crash "scheduled during startup"
+		held = send(deferred, [14, 1])
+		if (held.get(1) != Ok(1) or send(held, [17]).get(1) != Ok(0)) crash "scheduled during startup"
+		resumed = send(held, [19])
+		if (resumed.get(1) != Ok(2) or send(resumed, [17]).get(1) != Ok(4)) crash "resume failed to arm auto-run"
 		CellsSpec.command([19, 1, 0, 2, 0, 1, 0, 8], "Current · 2 results · 8 ms · 1 test passed".to_utf8().map(|b| b.to_u32()))
 		CellsSpec.command([19, 1, 0, 1, 0, 2, 1, 15], "Needs attention · 1 failed test · 1 result".to_utf8().map(|b| b.to_u32()))
 		CellsSpec.command([19, 1, 1, 0, 0, 0, 0, 0], "Ready · run to evaluate".to_utf8().map(|b| b.to_u32()))
@@ -344,8 +347,11 @@ CellsSpec := [].{
 		preparing = send(example, [21])
 		waiting = send(preparing, [16, 1])
 		if (waiting.get(1) != Ok(1)) crash "preempted the converter"
-		token = waiting.get(18) ?? crash "missing inspection token"
-		if (send(waiting, [23, token]).get(1) != Ok(2)) crash "lost pending auto-run"
+		token = waiting.get(13) ?? crash "missing inspection token"
+		stale = send(waiting, [23, 0])
+		if (stale.get(1) != Ok(0) or send(stale, [17]).get(1) != Ok(0)) crash "stale completion started auto-run"
+		armed = send(stale, [23, token])
+		if (armed.get(1) != Ok(2) or send(armed, [17]).get(1) != Ok(4)) crash "lost pending auto-run"
 		cancelled = send(waiting, [16, 0])
 		if (send(cancelled, [23, token]).get(1) != Ok(0)) crash "restarted cancelled auto-run"
 		mode = send(example, [10, 1])

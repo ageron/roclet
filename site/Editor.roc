@@ -29,8 +29,8 @@ Editor := [].{
 			var $offset = 0.U32
 			var $column = 0.U64
 			var $result = List.with_capacity(count.to_u64())
-			for i in (0.U64).until(count.to_u64()) {
-				goal = (data.get(i) ?? crash "missing goal").to_u64()
+			for word in data.take_first(count.to_u64()) {
+				goal = word.to_u64()
 				while $column < goal and $next < data.len() {
 					cluster = data.get($next) ?? crash "missing cluster"
 					$next = $next + 1

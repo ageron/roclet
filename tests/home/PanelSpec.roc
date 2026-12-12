@@ -9,8 +9,14 @@ interaction : Str -> Fuzz.Outcome
 interaction = |message| {
 	part : Panel.Part
 	part = { source: "例\n🙂", errors: False, last: "expr", start: 0, end: 8 }
-	request : Panel.Edit
+	request : Panel.EditRequest
 	request = { event: "merge", target: "", kind: "code", collapsed: False, parts: [part, { ..part, source: message }], at: 0 }
+	retype = { ..request, event: "kind", collapsed: True, target: "markdown" }
+	changed = Panel.edit(retype) ?? crash "refused a valid change of kind"
+	if (changed.kind != "markdown" or changed.collapsed or changed.source != part.source) crash "invalid retype"
+	if (Panel.edit({ ..retype, target: "generated" }) != Err("Unsupported cell edit.")) crash "accepted invalid target"
+	if (Panel.edit({ ..request, kind: "generated" }) != Err("Generated cells cannot be edited.")) crash "changed generated cell"
+	if (Panel.edit({ ..request, event: "unknown" }) != Err("Unsupported cell edit.")) crash "accepted invalid action"
 	merged : Panel.Patch
 	merged = Json.parse(Panel.transform(86, Json.to_str(request))) ?? crash "merge response"
 	if (merged.source != "# 例\n# 🙂\n${message}") crash "changed final expression"
@@ -200,7 +206,7 @@ edit_case : U64 -> Str
 edit_case = |n| {
 	part : Panel.Part
 	part = { source: "x\n🙂", errors: False, last: "expr", start: 0, end: 6 }
-	request : Panel.Edit
+	request : Panel.EditRequest
 	request = { event: "merge", target: "", kind: "code", collapsed: False, parts: List.repeat(part, n), at: 0 }
 	Json.to_str(request)
 }

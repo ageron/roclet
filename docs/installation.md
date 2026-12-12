@@ -349,17 +349,20 @@ For example, Roc decides whether an arrow key moves within the current cell
 or crosses to the next one. CodeMirror measures visible lines and applies
 the selection. For offscreen lines, the adapter groups cursor goals by
 destination and supplies grapheme boundaries. `Editor.columns` resolves
-each group in one forward pass, accounting for tab stops.
+each group in one forward pass, accounting for tab stops. A single keypress
+reuses Roc's decision for cursors with the same selection and boundary state.
 
 Each notebook has its own `Draft.Model`. The host passes its encoded state
 back to `Draft.step` with each event. Roc advances revisions, chooses undo
 and redo operations, schedules automatic checks and decides which worker
-replies to publish. A save receipt identifies the loaded notebook generation,
+replies to publish. One clock state distinguishes idle, armed, waiting for
+a foreground operation and deferred during startup. A save receipt identifies the loaded notebook generation,
 content revision and save attempt. The workbench checks both panels' receipts
 again after reading the draft that will replace the left panel.
 
 `Panel` computes card visibility, selection, cell edits and how to present
-current, provisional and stale outputs. The browser retains document and undo
+current, provisional and stale outputs. It validates cell kinds and translates
+edit requests into a split, merge or change of kind. The browser retains document and undo
 payloads, attachment blobs, live views, workers, timers and storage handles.
 It applies the returned changes to those objects and copies results before
 the next call reuses the module's scratch memory.
@@ -388,6 +391,37 @@ panel closure. The CodeMirror adapter tests count character reads and array
 shifts during movement and remeasurement with up to 1,024 cursors.
 `node tools/test-browser.mjs` runs the real CodeMirror views in Chrome on
 desktop and compact layouts. It also checks worker reuse and offline startup.
+
+### Comparing the editor with JavaScript
+
+After `zig build package`, run `node tools/compare-editor.mjs 6` with Node 22+
+and Chrome. Set `CHROME_PATH` if Chrome is outside your search path. Use a
+checkout containing commit `8476cc5`, the JavaScript editor at the migration's
+merge base. The runner extracts its editor HTML and top-level browser modules
+into a temporary directory. Both editors use the same local compiler build,
+CodeMirror files, viewport and HTTP server settings.
+
+Each pair uses two fresh Chrome profiles. The order alternates between pairs.
+The runner checks the saved text and revision, undo and redo, insertion
+positions, selection and every cursor destination. A mismatch fails the run.
+The JSON output includes per-session medians and the median across sessions
+in milliseconds. A ratio above 1 means the Roc version took longer.
+
+- `ready` measures navigation to the blank notebook's ready signal over
+  unthrottled localhost with HTTP caching disabled.
+- `type` measures synchronous CodeMirror dispatch. `saved` starts at the
+  same point and includes the IndexedDB save. `undoRedo` measures both
+  actions together. Automatic execution is off. Chrome's clock resolution
+  can dominate differences of a tenth of a millisecond.
+- `select500`, `reconcile500` and `changedKeys500` separate a selection
+  from refreshing unchanged and reversed key lists. `insert500` finds
+  insertion positions among 250 editable and 250 generated cells.
+- `move1` through `move512` exercise real CodeMirror selections and
+  transactions with simulated offscreen geometry. The destination line
+  grows with the cursor count. These batched timings exclude browser paint.
+
+Run on an otherwise idle machine. Use the roc-star growth checks above for
+the scaling gate. Absolute browser timings vary with hardware and load.
 
 ## Save, open, and share
 

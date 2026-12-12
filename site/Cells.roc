@@ -43,12 +43,14 @@ Cells := [].{
 	insertion = |kinds, at| {
 		var $visible = 0
 		var $after = 0
-		for i in (0.U64).until(kinds.len()) {
-			if (kinds.get(i) ?? 0) != 0 {
-				if ($visible == at) return i.to_u32_wrap()
+		var $index = 0.U32
+		for kind in kinds {
+			if kind != 0 {
+				if ($visible == at) return $index
 				$visible = $visible + 1
-				$after = i.to_u32_wrap() + 1
+				$after = $index + 1
 			}
+			$index = $index + 1
 		}
 		$after
 	}
@@ -58,10 +60,12 @@ Cells := [].{
 	reorder : List(U32), U32, U32, Bool -> List(U32)
 	reorder = |kinds, start, width, down| {
 		var $slots = List.with_capacity(kinds.len())
-		for i in (0.U64).until(kinds.len()) {
-			if (kinds.get(i) ?? 0) != 0 {
-				$slots = $slots.append(i.to_u32_wrap())
+		var $index = 0.U32
+		for kind in kinds {
+			if kind != 0 {
+				$slots = $slots.append($index)
 			}
+			$index = $index + 1
 		}
 		count = $slots.len().to_u32_wrap()
 		if (width == 0 or start >= count or width > count - start) return []
@@ -69,9 +73,9 @@ Cells := [].{
 		if ((down and past == count) or (!down and start == 0)) return []
 		var $result = List.with_capacity(kinds.len())
 		var $slot = 0.U32
-		for i in (0.U64).until(kinds.len()) {
-			if (kinds.get(i) ?? 0) == 0 {
-				$result = $result.append(i.to_u32_wrap())
+		for kind in kinds {
+			if kind == 0 {
+				$result = $result.append($result.len().to_u32_wrap())
 			} else {
 				source = if down {
 					if ($slot == start) past else if ($slot > start and $slot <= past) $slot - 1 else $slot
@@ -94,8 +98,8 @@ Cells := [].{
 		var $indices = []
 		var $attrs = 0.U32
 		var $kind = 0.U32
-		for i in (0.U64).until(kinds.len()) {
-			value = kinds.get(i) ?? 0
+		var $index = 0.U32
+		for value in kinds {
 			if value != 0 {
 				if $slot >= start {
 					kind = value % 2
@@ -103,13 +107,14 @@ Cells := [].{
 					$kind = kind
 					if value > 2 {
 						if ($attrs != 0) return Attributes
-						$attrs = i.to_u32_wrap() + 1
+						$attrs = $index + 1
 					}
-					$indices = $indices.append(i.to_u32_wrap())
+					$indices = $indices.append($index)
 					if ($indices.len() == width.max(2).to_u64()) return Merge($attrs, $indices)
 				}
 				$slot = $slot + 1
 			}
+			$index = $index + 1
 		}
 		Skip
 	}

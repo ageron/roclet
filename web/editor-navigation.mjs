@@ -131,7 +131,13 @@ function visibleHeight(view) {
 export function moveVertical(view, forward, page, extend, adjacent) {
   const {state} = view, edge = forward ? state.doc.lines : 1;
   const motion = page === 'edge' ? EDGE : page ? PAGE : LINE;
-  const includeBoundary = line => editor(2, motion, +extend, +(line.number === edge));
+  // A keypress has four possible source states and two destination states.
+  // Reuse the pure Roc decisions for matching cursors and the measurement pass.
+  const routes = [], boundaries = [];
+  const includeBoundary = line => {
+    const atEdge = +(line.number === edge);
+    return boundaries[atEdge] ??= editor(2, motion, +extend, atEdge);
+  };
   const height = Math.max(view.defaultLineHeight, Math.min(view.scrollDOM.clientHeight, visibleHeight(view)) - view.defaultLineHeight);
   const ranges = [];
   // With unwrapped lines the vertical probe only needs the destination row.
@@ -141,7 +147,8 @@ export function moveVertical(view, forward, page, extend, adjacent) {
   let sourceRow, target;
   for (const range of state.selection.ranges) {
     const line = state.doc.lineAt(range.head);
-    let route = editor(1, motion, +extend, state.selection.ranges.length, +range.empty, +(line.number === edge));
+    const atEdge = +(line.number === edge), empty = +range.empty;
+    let route = routes[2 * atEdge + empty] ??= editor(1, motion, +extend, state.selection.ranges.length, empty, atEdge);
     if (route === CROSS) {
       if (adjacent?.(forward, horizontalGoal(view,range))) return true;
       route = motion;
