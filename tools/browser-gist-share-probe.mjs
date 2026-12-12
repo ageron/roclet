@@ -36,6 +36,11 @@
   $('gist-submit').click();
   await wait(() => !$('gist-dialog').open);
   assert(requests === 1, 'Gist import failed');
+  const {workbench} = await import('./edit.mjs');
+  const notebook = workbench().active.notebook;
+  await notebook.saveChain;
+  const saved = await notebook.store.get(notebook.state.id);
+  assert(saved.gist.reference === pinned && saved.gist.filename === filename && !saved.autoRun, 'Saved draft lost the original Gist or enabled automatic execution');
   $('share').click();
   assert(!$('share-gist').hidden && $('share-gist-description').textContent.includes('pinned revision'), 'Missing pinned Gist details');
   navigator.clipboard.writeText = async () => { throw new Error('Denied'); };

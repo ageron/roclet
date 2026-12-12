@@ -339,6 +339,11 @@ indexing and bulk edits with generated inputs. Run them with
 
 - **Browser autosave** keeps a local draft; it does not write to a downloaded file.
 - **File → Download a copy** saves a Roc or Markdown notebook. Open it later with **File → Open**.
+- **File → Open GitHub Gist… → Copy Roclet link** creates a public Roclet editor link
+  for the Gist URL or ID you enter. You can also find this button under **File → Export & share**
+  after importing a Gist. A revision URL pins that version. Otherwise the link opens the
+  latest version on GitHub. Anyone with the link can read the Gist, including a secret Gist.
+  To share local edits, download a bundle.
 - **File → Export & share** creates a portable bundle, a static HTML report, or an interactive site.
   Reports open directly and include math fonts. Interactive sites need a static server.
 - Bundles can include results, but imported results remain unverified until you run them.
