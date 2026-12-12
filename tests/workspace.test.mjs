@@ -173,6 +173,55 @@ test('session pauses for file selection and rejects stale selections after worke
   const count=workers[0].sent.length;late(new Uint8Array([9]));await new Promise(resolve=>setImmediate(resolve));assert.equal(workers[0].sent.length,count);
 });
 
+test('a stale callback on a reused worker cannot pause, publish or terminate its successor', async () => {
+  let worker;
+  class Worker {
+    constructor() { worker=this; this.sent=[]; }
+    postMessage(data) { this.sent.push(data.request.source); }
+    terminate() { this.terminated=true; }
+  }
+  const session=new DocumentSession(new ArrayBuffer(1),Worker);
+  const first=session.request({source:'first'});
+  const oldMessage=worker.onmessage, oldError=worker.onerror;
+  oldMessage({data:{result:{value:1}}});
+  await first;
+  const second=session.request({source:'second'});
+  const third=session.request({source:'third'},{queue:true});
+  oldMessage({data:{packageDownloading:true}});
+  oldMessage({data:{result:{value:99}}});
+  oldError({message:'late worker error'});
+  assert.equal(session.waiting,false);
+  assert(!worker.terminated);
+  assert.deepEqual(worker.sent,['first','second']);
+  worker.onmessage({data:{result:{value:2}}});
+  assert.equal((await second).value,2);
+  assert.deepEqual(worker.sent,['first','second','third']);
+  worker.onmessage({data:{result:{value:3}}});
+  assert.equal((await third).value,3);
+  session.stop();
+});
+
+test('a synchronous dispatch failure rejects its ticket and permits a clean restart', async () => {
+  let worker;
+  class Worker {
+    constructor() { worker=this; }
+    postMessage({request}) { if(request.source==='broken') throw new Error('post failed'); }
+    terminate() { this.terminated=true; }
+  }
+  const session=new DocumentSession(new ArrayBuffer(1),Worker);
+  const first=session.request({source:'first'});
+  const broken=session.request({source:'broken'},{queue:true});
+  worker.onmessage({data:{result:{value:1}}});
+  await first;
+  await assert.rejects(broken,/post failed/);
+  assert(worker.terminated);
+  assert(!session.pending && !session.queued);
+  const retry=session.request({source:'retry'});
+  worker.onmessage({data:{result:{value:2}}});
+  assert.equal((await retry).value,2);
+  session.stop();
+});
+
 test('notebook execution timeout pauses while a user chooses a package file',async()=>{
   const {Notebook,newDraft}=await import('../web/edit-model.mjs');let stopped=false;
   const session={invalidate(){},stop(){stopped=true;},async request(request,{onPackageWaiting}){

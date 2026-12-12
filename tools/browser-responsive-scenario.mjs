@@ -6,7 +6,29 @@ export default async function({evaluate,send}) {
   const settled="!testNotebook.busy && !testNotebook.timer && !testNotebook.session.pending && !testNotebook.session.queued && testNotebook.result?.status==='ok' && testNotebook.result.interaction?.revision===testNotebook.state.revision";
   const snapshot="({sameFrame:document.querySelector('.display-plotly')===originalChart,workerStops,evaluations,value:testNotebook.state.inputValues.frequency,output:testNotebook.result.evaluation.values.find(v=>v.root==='out_wave').text,reused:testNotebook.result.evaluation.values.find(v=>v.root==='out_independent').reused,interaction:testNotebook.result.interaction})";
   const source='import Display\nimport Input\n# %%\ncontrol = Input.slider({key: "frequency", label: "Frequency", min: 1, max: 10, step: 1, default: 1})\nfrequency = control.value\nout_control = control.display\n# %%\nout_wave = Display.plotly(frequency.to_str(), "{\\"data\\":[{\\"x\\":[0,1],\\"y\\":[0,${frequency.to_str()}]}],\\"layout\\":{}}")\n# %%\nout_independent = 42';
-  await evaluate(`(async()=>{const {workbench}=await import('/web/edit.mjs');globalThis.testNotebook=workbench().active.notebook;testNotebook.setAuto(false);await testNotebook.open(${JSON.stringify(source)},'Wave.roc');await testNotebook.run();testNotebook.setAuto(true);clearTimeout(testNotebook.timer);testNotebook.timer=null;globalThis.originalChart=document.querySelector('.display-plotly');globalThis.workerStops=0;globalThis.evaluations=0;const stop=testNotebook.session.stop.bind(testNotebook.session),dispatch=testNotebook.session.dispatch.bind(testNotebook.session);testNotebook.session.stop=(...args)=>{workerStops++;return stop(...args);};testNotebook.session.dispatch=(...args)=>{evaluations++;return dispatch(...args);};})()`);
+  await evaluate(`(async()=>{
+    const {workbench}=await import('/web/edit.mjs');
+    globalThis.testNotebook=workbench().active.notebook;
+    testNotebook.setAuto(false);
+    await testNotebook.open(${JSON.stringify(source)},'Wave.roc');
+    await testNotebook.run();
+    testNotebook.setAuto(true);
+    clearTimeout(testNotebook.timer);
+    testNotebook.timer=null;
+    globalThis.originalChart=document.querySelector('.display-plotly');
+    globalThis.workerStops=0;
+    globalThis.evaluations=0;
+    // Count the actual worker calls, including preemption within the session.
+    const {terminate, postMessage}=Worker.prototype;
+    Worker.prototype.terminate=function(){
+      if(this===testNotebook.session.worker) workerStops++;
+      return terminate.call(this);
+    };
+    Worker.prototype.postMessage=function(...args){
+      if(this===testNotebook.session.worker && args[0].request) evaluations++;
+      return postMessage.apply(this,args);
+    };
+  })()`);
   const position=await evaluate("(()=>{const s=document.querySelector('input[aria-label=Frequency]');s.scrollIntoView({block:'center'});const r=s.getBoundingClientRect();return {x:r.x,y:r.y+r.height/2,width:r.width};})()");
   await send('Input.dispatchMouseEvent',{type:'mousePressed',x:position.x+10,y:position.y,button:'left',clickCount:1});
   for(let i=1;i<=8;i++) {await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:position.x+position.width*i/10,y:position.y,button:'left',buttons:1});await pause(20);}

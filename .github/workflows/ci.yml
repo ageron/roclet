@@ -35,7 +35,9 @@ jobs:
   verify:
     name: Build, test, and package
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # A cold run builds the two engines and the pinned compiler CLI before
+    # the browser and roc-star suites can start.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Report initial disk space
@@ -122,7 +124,7 @@ jobs:
         run: zig build package $ROCLET_BUILD_FLAGS -Dcached-engines=.engine-cache --summary all
       - name: Run JavaScript unit and workspace tests against the generated site
         run: node --test tests/*.test.mjs
-      - name: Check Signals homepage correctness and scaling
+      - name: Check homepage and editor correctness and scaling
         run: |
           python3 tests/test-home-oracles.py
           zig build test-home $ROCLET_BUILD_FLAGS

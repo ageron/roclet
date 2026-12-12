@@ -13,6 +13,11 @@ import pf.ProgramCore
 import pf.WebServiceWire as Wire
 import engine.EngineHost
 import Home
+import CellsSpec
+import EditorSpec
+import SessionSpec
+import WorkbenchSpec
+import SnippetSpec
 
 Page : { instance : EngineHost.App({}), buf : List(U8), work : List(U8) }
 
@@ -437,5 +442,5 @@ target = Star.suite(
 		Fuzz.target_with({ name: "projects", generator: Fuzz.u64_in(0, 64), examples: [0.U64, 1, 32].map(|n| Fuzz.example({ name: "paths-${n.to_str()}", revision: "1", make: || n })), test: projects, show: Str.inspect }),
 		Fuzz.target_with({ name: "files", generator: Fuzz.str, examples: [Fuzz.example({ name: "retry", revision: "1", make: || "📝.md" })], test: files_test, show: Str.inspect }),
 		Fuzz.target_with({ name: "refresh", generator: Fuzz.u64_in(7, 64), examples: [7.U64, 16, 31].map(|n| Fuzz.example({ name: "reload-${n.to_str()}", revision: "1", make: || n })), test: refresh_test, show: Str.inspect }),
-	].concat(operations.map(|op| Bench.in_place({ name: "home-${Str.inspect(op)}", cases: if (op == LongTitle or op == LongPath or op == OpenFailure) [2048, 4096, 8192, 16384, 32768] else sizes, setup: |n| setup(op, n), update, max_growth: Linear }))),
+	].concat(CellsSpec.suite).concat(EditorSpec.suite).concat(SessionSpec.suite).concat(WorkbenchSpec.suite).concat(SnippetSpec.suite).concat(operations.map(|op| Bench.in_place({ name: "home-${Str.inspect(op)}", cases: if (op == LongTitle or op == LongPath or op == OpenFailure) [2048, 4096, 8192, 16384, 32768] else sizes, setup: |n| setup(op, n), update, max_growth: Linear }))),
 )

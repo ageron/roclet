@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {attachment,attachments,attachmentPreview,attachmentLimit,trimAttachmentHistory} from '../web/attachments.mjs';
+import {attachment,attachments,attachmentMetadata,attachmentPreview,attachmentLimit,trimAttachmentHistory} from '../web/attachments.mjs';
 import {Notebook,newDraft,requestFor,validDraft,independentCopy} from '../web/edit-model.mjs';
 import {fileChanges,mountChanges} from '../web/workspace.mjs';
 import {bundleFiles,importBundle} from '../web/sharing.mjs';
@@ -12,6 +12,21 @@ const notebook=()=>{
   const model=new Notebook(null,{save:async()=>{}},{session:{invalidate(){},stop(){}},deferScheduling:true});
   model.state=newDraft();model.state.autoRun=false;return model;
 };
+test('attachment policy distinguishes shared directories, descendants and invalid sizes before allocating blobs', () => {
+  const file = path => ({path, sha256:'0'.repeat(64), mime:'text/plain', size:0});
+  const paths = ['data/a/file', 'data/b/file', 'other/a/file', 'data/a/file.suffix'].map(file);
+  assert.deepEqual(attachmentMetadata(paths), paths);
+  assert.throws(() => attachmentMetadata([...paths, file('data/a')]), /overlaps/);
+  assert.throws(() => attachmentMetadata([...paths, file('data/a/file/leaf')]), /overlaps/);
+  assert.throws(() => attachmentMetadata([file('data')], [{path:'data/nested/Helper.roc'}]), /overlaps/);
+  assert.throws(() => attachmentMetadata([{...file('huge'), size:2 ** 32}]), /16 MiB/);
+  assert.throws(() => attachmentMetadata([{...file('bad'), size:-1}]), /Malformed/);
+  assert.throws(() => attachmentMetadata([{...file('bad'), mime:'a'.repeat(257)}]), /Malformed/);
+  assert.throws(() => attachmentMetadata(new Array(1)), /relative project path/);
+  const boundary = {...file('full'), size:attachmentLimit};
+  assert.deepEqual(attachmentMetadata([boundary]), [boundary]);
+  assert.throws(() => attachmentMetadata([boundary, {...file('extra'), size:1}]), /16 MiB/);
+});
 test('attachments preserve exact UTF-8 and binary bytes and validate portable paths, collisions and limits',async()=>{
   const a=await csv(),b=await binary();
   assert.equal(await a.blob.text(),'name,value\r\n"café, north",42\r\n');
@@ -67,6 +82,8 @@ test('attachment undo retains recent replacements within a byte budget and share
   const repeated=[{attachments:[a]},{attachments:[a]}];
   trimAttachmentHistory(repeated,{attachments:[b]},20);
   assert.equal(repeated.length,2,'Editing prose must not charge the same attachment again');
+  trimAttachmentHistory(repeated,{attachments:[b]},2 ** 32);
+  assert.equal(repeated.length,2,'A large caller budget must not wrap to zero');
   model.dispose();
 });
 test('unchanged attachment content is not retransmitted; replacement and removal update the workspace',async()=>{

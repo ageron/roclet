@@ -1,4 +1,4 @@
-"""Drive the released Signals engine with roc-star as the native host."""
+"""Drive the Signals homepage and Roc notebook editor with roc-star as the native host."""
 import argparse
 import json
 import os
@@ -11,8 +11,18 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 site = root / "site"
 output = root / ".toolchain" / "home-oracles"
-required_properties = {"history", "projects", "files", "refresh"}
+required_properties = {
+    "history", "projects", "files", "refresh",
+    "editor-motion", "editor-completion", "editor-text", "editor-shortcuts",
+    "cell-selection", "cell-history", "cell-structure", "cell-clipboard", "cell-replies", "cell-lifecycle", "cell-attachments",
+    "session-events", "session-prompts", "session-packages",
+    "snippet-prepare", "snippet-picker", "source-positions",
+    "workbench-panels", "workbench-files", "workbench-widgets",
+}
 required_workloads = {
+    "editor-Home", "editor-Prefix", "editor-ByteColumn", "cell-Reorder", "cell-Insertion",
+    "cell-Attachments", "snippet-Collisions", "source-Positions",
+    "session-dispatch", "session-release", "workbench-Inputs", "workbench-Paths",
     "home-Load", "home-Projects", "home-Expand", "home-Collapse", "home-Refresh",
     "home-Remove", "home-Confirm", "home-Fail", "home-LongTitle", "home-LongPath",
     "home-StorageFailure", "home-OpenFailure",
@@ -49,7 +59,7 @@ def build(roc, fuzz):
         (pf / "main.roc").write_text(
             "package [Engine, Html, Web, Port, PortJson, ProgramCore, Dom, WebServiceWire] "
             + dependencies + "\n")
-        for module in [site / "Home.roc", site / "Landing.roc", *(root / "tests/home").glob("*.roc")]:
+        for module in [*site.glob("[A-Z]*.roc"), *(root / "tests/home").glob("*.roc")]:
             shutil.copy(module, src)
         flags = ["--fuzz"] if fuzz else ["--debug"]
         exe = output / ("fuzz" if fuzz else "suite")

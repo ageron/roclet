@@ -302,7 +302,12 @@ try {
   // Tab expansion and Unicode use the editor engine’s horizontal geometry.
   input(inputs()[0],'\tabcdefgh\nabcdefghijklm');setCursor(0,1,4);await measure();key('ArrowDown');assert.deepEqual(at(0),[2,7]);key('ArrowUp');assert.deepEqual(at(0),[1,4]);
   input(inputs()[0],'🙂abcdefgh\nabcdefghijklm');setCursor(0,1,7);await measure();const goalX=viewAt(0).coordsAtPos(viewAt(0).state.selection.main.head).left;key('ArrowDown');assert(Math.abs(viewAt(0).coordsAtPos(viewAt(0).state.selection.main.head).left-goalX)<viewAt(0).defaultCharacterWidth);
-  report('column tracking respects tab stops and Unicode visual positions');
+  input(inputs()[0],'aé猫🙂z');
+  for (const [column, expected] of [[1,0],[2,1],[3,1],[4,2],[6,2],[7,3],[8,3],[10,3],[11,5],[100,6]]) {
+    highlighted.goTo(1,column,true);
+    assert.deepEqual(at(0),[1,expected]);
+  }
+  report('column tracking respects tab stops, Unicode visual positions and diagnostic byte offsets');
   input(inputs()[0],'abcdefghij\nx\nabcdefghij');setCursor(0,1,7);await measure();key('PageDown');assert.deepEqual(at(0),[3,7]);key('PageDown');await measure();assert.deepEqual(at(1),[1,7]);key('PageUp');await measure();assert.deepEqual(at(0),[3,7]);key('ArrowUp',{metaKey:true});assert.deepEqual(at(0),[1,7]);
   input(inputs()[0],Array.from({length:100},()=> 'abcdefghij').join('\n'));setCursor(0,1,7);await measure();key('PageDown');const pageLine=at(0)[0];assert(pageLine>2 && pageLine<100);assert.equal(at(0)[1],7);key('ArrowDown',{metaKey:true});await measure();assert.deepEqual(at(0),[100,7]);key('ArrowDown',{metaKey:true});await measure();assert(document.activeElement===inputs()[1]);assert.deepEqual(at(1),[1,7]);key('ArrowUp',{metaKey:true});await measure();assert.deepEqual(at(0),[100,7]);key('ArrowUp',{metaKey:true});await measure();assert.deepEqual(at(0),[1,7]);
   report('Page keys move by a viewport; Cmd+Up/Down jump to cell edges and cross cells at boundaries, preserving columns');
@@ -311,6 +316,11 @@ try {
   setCursor(0,3,4);key('PageUp',{shiftKey:true});await measure();assert.equal(viewAt(0).state.selection.main.head,0);
   setCursor(0,1,4);key('ArrowDown',{shiftKey:true});key('ArrowDown',{shiftKey:true});assert.deepEqual(at(0),[3,4]);
   report('Shift page/Cmd selections include the entire boundary line; ordinary Shift arrows preserve their column');
+  // After collapsing the selection to the short line, measure a new goal.
+  setCursor(0,1,7);key('ArrowDown',{shiftKey:true});key('ArrowDown');await measure();
+  assert.deepEqual(at(0),[2,1]);key('ArrowDown');await measure();
+  assert.deepEqual(at(0),[3,1]);
+  report('collapsing a selection resets its goal to the chosen endpoint');
   input(inputs()[0],'    value = 42');
   for(const [column,expected] of [[10,4],[4,0],[2,0],[0,4]]) {setCursor(0,1,column);key('Home');assert.deepEqual(at(0),[1,expected]);}
   setCursor(0,1,10);key('ArrowLeft',{metaKey:true});assert.deepEqual(at(0),[1,4]);key('Home',{shiftKey:true});assert.equal(viewAt(0).state.selection.main.from,0);assert.equal(viewAt(0).state.selection.main.to,4);
@@ -499,7 +509,17 @@ try {
   const ed=editorFor(inputs()[0]);ed.view.dispatch({changes:{from:ed.view.state.doc.length,to:ed.view.state.doc.length,insert:'\nlen'},selection:{anchor:ed.view.state.doc.length+4},userEvent:'input'});
   key(' ',{ctrlKey:true,code:'Space'});await until(()=>document.querySelector('.roc-completions'));
   assert.match(document.querySelector('.roc-completions').textContent,/length.*Dec/);key('Enter');assert(source(inputs()[0]).endsWith('\nlength'));
-  key(' ',{ctrlKey:true,code:'Space'});key('Escape');assert(!document.querySelector('.roc-completions'));
+  const savedCompletions = ed.completions;
+  ed.completions = () => ['length_m','length_cm','length_mm'].map(label => ({label,detail:'Dec'}));
+  key(' ',{ctrlKey:true,code:'Space'});
+  const activeOption = () => document.querySelector('.roc-completions [aria-selected="true"]')?.textContent;
+  key('ArrowUp');assert.match(activeOption(),/^length_mm/);
+  key('ArrowDown');assert.match(activeOption(),/^length_mDec/);
+  key('ArrowDown');assert.match(activeOption(),/^length_cm/);
+  key('Escape');assert(!document.querySelector('.roc-completions'));
+  assert(document.activeElement===ed.element);
+  assert(source(inputs()[0]).endsWith('\nlength'));
+  ed.completions = savedCompletions;
   report('Ctrl-Space offers checked notebook names with types; Enter accepts completion and Escape dismisses it');
   notebook.undo();notebook.undo();await notebook.run();
   cellAction(0,'Dependencies & timing');assert($('dependencies-dialog').open);assert.match($('dependencies-content').textContent,/length|width/);$('dependencies-dialog').close();
@@ -590,7 +610,9 @@ try {
     await until(()=>$('recent-status').textContent.includes('no longer available') && !$('recent-list').inert);
     assert($('recent-dialog').open);assert.equal(notebook.state.id,currentId);
   } finally {store.get=get;}
-  $('recent-list').querySelector(`[data-notebook-id="${alternate.id}"]`).click();await until(()=>notebook.state.id===alternate.id && !$('recent-dialog').open);
+  $('recent-list').querySelector(`[data-notebook-id="${alternate.id}"]`).click();
+  // The draft id changes before the asynchronous reveal and focus complete.
+  await until(()=>notebook.state.id===alternate.id && !$('recent-dialog').open && !$('recent-list').inert);
   assert.equal($('title').value,alternate.title);assert.equal(document.title,`Roclet: ${alternate.title}`);
   assert($('notebook').contains(document.activeElement),'Opening a recent notebook should return focus to its content');
   openRecent();await until(()=>$('recent-list').querySelector(`[data-notebook-id="${alternate.id}"]`));

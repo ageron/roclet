@@ -1,10 +1,32 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {snippets,prepareSnippet} from '../web/snippets.mjs';
+import {snippets,matchingSnippets,snippetPosition,prepareSnippet} from '../web/snippets.mjs';
 import {normalizeDisplay} from '../web/display-view.mjs';
 const urls={roclet:'https://github.com/ageron/roclet-display/releases/download/0.4.0/pinned.tar.zst',plume:'https://github.com/lukewilliamboswell/plume/releases/download/0.6.0/pinned.tar.zst',random:'https://github.com/kili-ilo/roc-random/releases/download/0.9.3/pinned.tar.zst'};
 const snippet=id=>snippets.find(s=>s.id===id);
 const state=(preamble='app [main!] {}',source='')=>({preamble,cells:[{kind:'code',source}],inputValues:{}});
+test('picker retains a matching selection, falls back in catalog order, and clears an empty search',()=>{
+  assert.deepEqual(matchingSnippets('widgets','  INPUT\tDisplay ','number'),{ids:['slider','number'],selected:'number'});
+  assert.deepEqual(matchingSnippets('charts','plume line','number'),{ids:['line'],selected:'line'});
+  assert.deepEqual(matchingSnippets('widgets','plume','slider'),{ids:[],selected:''});
+  assert.deepEqual(matchingSnippets('all','\nPie Plume'),{ids:['pie'],selected:'pie'});
+});
+test('picker keys clamp at both ends without intercepting text entry',()=>{
+  for(const [key,from,to] of [['ArrowDown',-1,0],['ArrowUp',0,0],['ArrowDown',2,2],['ArrowUp',2,1],['Home',2,0],['End',1,2],['Enter',1,-1]]) {
+    assert.equal(snippetPosition(key,from,3),to);
+    assert.equal(snippetPosition(key,-1,0),-1);
+  }
+});
+test('insertion keeps escaped strings, Unicode text and the initial editable range intact',()=>{
+  const header='# 🐦\napp [main!] {\n    # preserve\n    other: "https://example.com/猫/{file}",\n}';
+  const draft=state(header, String.raw`value = "a \"quoted\" slider" # slider_key`);
+  const recipe=prepareSnippet(draft,snippet('slider'),urls);
+  assert.match(recipe.source,/^slider = Input\.slider/);
+  assert(recipe.preamble.includes('    # preserve\n    other: "https://example.com/猫/{file}",\n}'));
+  assert.equal(recipe.source.slice(recipe.selection.anchor,recipe.selection.head),'5');
+  assert.throws(()=>prepareSnippet(draft,snippet('slider'),{}),/Display is unavailable/);
+  assert.equal(draft.preamble,header);
+});
 test('every rich preview satisfies the output renderer contract',()=>{
   for(const snippet of snippets)if(typeof snippet.preview!=='string')assert(normalizeDisplay(snippet.preview),snippet.id);
 });
