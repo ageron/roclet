@@ -36,8 +36,52 @@ const suites=values.suites?.split(',')??Object.keys(cases);
 for(const name of suites) if(!Object.hasOwn(cases,name)) throw Error('Unknown suite '+name);
 const playwright=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH??'playwright');
 
-async function run(browser,[path,probe,width=1280]) {
-  const page=await browser.newPage({viewport:{width,height:960}});
+// A v1 tab stays open across installation. A second tab under the new
+// worker commits a change and must prevent rollback while it is still live.
+async function checkPeer(page) {
+  const fixture=await page.evaluate(async()=>{
+    const {DraftStore}=await import('../tests/draft-store-v1.mjs');
+    const {newDraft}=await import('./edit-model.mjs');
+    const {sha256}=await import('./offline-cache.mjs');
+    const name=crypto.randomUUID(),store=new DraftStore(name);
+    const draft=newDraft('Previous tab'),blob=new Blob(['abc']);
+    draft.attachments=[{path:'data/a.txt',blob,sha256:await sha256(await blob.arrayBuffer())}];
+    await store.save(draft);
+    await store.removeFromRecents(draft.id);
+    window.previousTab={store,draft};
+    return {name,id:draft.id};
+  });
+  const peer=await page.context().newPage();
+  try {
+    await peer.goto(new URL('web/formats.html',base).href);
+    await peer.evaluate(async({name,id})=>{
+      if(!navigator.serviceWorker.controller) throw Error('Peer is not under worker control');
+      const {DraftStore}=await import('./edit-store.mjs');
+      const store=new DraftStore(name),draft=await store.get(id);
+      draft.title='Candidate tab';
+      await store.save(draft);
+      store.close();
+    },fixture);
+    await page.evaluate(async()=>{
+      const {store,draft}=window.previousTab;
+      const failure=await store.save(draft).then(()=>null,error=>error);
+      if(!failure?.message.includes('Another tab')) throw Error('Stale v1 tab did not report a conflict');
+      const saved=await store.get(draft.id);
+      if(saved.title!=='Candidate tab' || !saved._hiddenFromRecents || await saved.attachments[0].blob.text()!=='abc') {
+        throw Error('v1 tab could not reopen the candidate save');
+      }
+      store.close();
+    });
+    const blocked=await page.goto(new URL('web/edit.html?controller=previous',base).href);
+    if(blocked.status()!==503 || !(await page.locator('body').innerText()).includes('Close other Roclet tabs')) {
+      throw Error('Rollback was not blocked while another client was open');
+    }
+    await page.goto('about:blank');
+  } finally {await peer.close();}
+}
+
+async function run(context,[path,probe]) {
+  const page=context.pages()[0]??await context.newPage();
   const errors=[];
   let timer;
   page.on('pageerror',error=>errors.push(String(error)));
@@ -68,10 +112,12 @@ async function run(browser,[path,probe,width=1280]) {
     } else if(probe==='offline') {
       result=await checkOffline({
         base:base.href,
+        beforeRollback:()=>checkPeer(page),
         evaluate:script=>page.evaluate(script),
         go:url=>page.goto(url,{timeout}),
         setOffline:offline=>page.context().setOffline(offline),
       });
+      result.tabs='v1 conflict, hidden draft and Blob recovery, rollback blocked by a live client';
     } else if(probe) {
       if(probe==='browser-recents-probe.mjs') await page.waitForFunction(()=>document.querySelector('#recent-status')?.textContent.startsWith('No recent'),undefined,{timeout});
       const script=await readFile(new URL(probe,import.meta.url),'utf8');
@@ -93,18 +139,22 @@ async function run(browser,[path,probe,width=1280]) {
     return {result:'fail',failure:String(error),errors,body};
   } finally {
     clearTimeout(timer);
-    await page.close();
   }
 }
 
 for(const engine of values.engines.split(',')) {
   if(!['firefox','webkit','chromium'].includes(engine)) throw Error('Unknown engine '+engine);
-  const browser=await playwright[engine].launch({executablePath:process.env[engine.toUpperCase()+'_PATH']});
-  try {
-    for(const suite of suites) {
-      const result=await run(browser,cases[suite]);
-      console.log(JSON.stringify({engine,version:browser.version(),suite,...result}));
+  for(const suite of suites) {
+    // Empty userDataDir creates a disposable on-disk profile. In private
+    // contexts WebKit refuses to persist Blob attachments in IndexedDB.
+    const context=await playwright[engine].launchPersistentContext('',{
+      executablePath:process.env[engine.toUpperCase()+'_PATH'],
+      viewport:{width:cases[suite][2]??1280,height:960},
+    });
+    try {
+      const result=await run(context,cases[suite]);
+      console.log(JSON.stringify({engine,version:context.browser().version(),suite,...result}));
       if(result?.result!=='pass') process.exitCode=1;
-    }
-  } finally {await browser.close();}
+    } finally {await context.close();}
+  }
 }
