@@ -1,7 +1,8 @@
 // Run from the repository root after zig build test. The same compiled
 // adapter, package, editor Wasm and browser driver serve every JS revision.
 import {execFile,execFileSync,spawn} from 'node:child_process';
-import {copyFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {copyFile,mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {cpus,platform,release,tmpdir,totalmem} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
@@ -26,7 +27,7 @@ async function archive(ref) {
 // Linux PSS shares the cost of mapped pages across processes. Include the
 // entire isolated Chrome tree. This is separate from compiler Wasm capacity.
 async function browserKiB(driver) {
-  const {stdout} = await promisify(execFile)('ps',['-C','chrome,chromium','-o','pid=,ppid=,pss=']);
+  const {stdout} = await promisify(execFile)('ps',['-e','-o','pid=,ppid=']);
   const rows = stdout.trim().split('\n').map(row=>row.trim().split(/\s+/).map(Number));
   const tree = new Set([driver]);
   let size;
@@ -34,7 +35,12 @@ async function browserKiB(driver) {
     size = tree.size;
     for (const [pid,parent] of rows) if (tree.has(parent)) tree.add(pid);
   } while (tree.size>size);
-  return rows.reduce((total,[pid,,pss])=>total+(tree.has(pid)?pss:0),0);
+  tree.delete(driver);
+  const sizes = await Promise.all([...tree].map(async pid=>{
+    const usage = await readFile('/proc/'+pid+'/smaps_rollup','utf8').catch(()=>'');
+    return Number(usage.match(/^Pss:\s+(\d+)/m)?.[1]??0);
+  }));
+  return sizes.reduce((sum,n)=>sum+n,0);
 }
 
 async function run(mode) {
@@ -61,7 +67,9 @@ async function run(mode) {
     if (code) throw Error(output+'\n'+error);
     const summary = JSON.parse(JSON.parse(output).summary);
     if (summary.mode!==mode || summary.samples.length!==2*(rounds+1)) throw Error('Missing samples');
-    return {...summary,memory};
+    const closed = memory.filter(m=>m.at>=summary.closedAt+300 && m.at<=summary.closedAt+1000);
+    if (memory.length && !closed.length) throw Error('Missing browser sample after closing sessions');
+    return {...summary,memory,afterCloseKiB:closed.at(-1)?.pssKiB};
   } finally { clearInterval(timer); }
 }
 
@@ -72,6 +80,8 @@ function percentiles(xs) {
 }
 
 try {
+  const candidate = git('rev-parse','HEAD').toString().trim();
+  const editor = createHash('sha256').update(await readFile('web/editor.wasm')).digest('hex');
   for (const ref of baselines) await archive(ref);
   for (let i=0;i<sessions;i++) {
     for (const mode of i%2 ? modes.toReversed() : modes) {
@@ -90,12 +100,15 @@ try {
       packageImportMs:percentiles(rows.map(r=>r.imports[0].ms)),
       packageRestoreMs:percentiles(rows.flatMap(r=>r.imports.slice(1).map(s=>s.ms))),
       peakBrowserKiB:percentiles(rows.filter(r=>r.memory.length).map(r=>Math.max(...r.memory.map(m=>m.pssKiB)))),
-      afterCloseKiB:percentiles(rows.flatMap(r=>r.memory.filter(m=>m.at>=r.closedAt+300 && m.at<=r.closedAt+1000).map(m=>m.pssKiB))),
+      afterCloseKiB:percentiles(rows.filter(r=>r.afterCloseKiB).map(r=>r.afterCloseKiB)),
       mountedBytes:percentiles(rows.map(r=>r.capacity.mounted)),
       retainedBytes:percentiles(rows.map(r=>r.capacity.removed)),
       switches:rows.map(r=>r.switches)};
   });
-  console.log(JSON.stringify({candidate:git('rev-parse','HEAD').toString().trim(),
+  if (git('rev-parse','HEAD').toString().trim()!==candidate ||
+      createHash('sha256').update(await readFile('web/editor.wasm')).digest('hex')!==editor ||
+      !runs.every(r=>r.compiler===runs[0].compiler)) throw Error('Build changed during comparison');
+  console.log(JSON.stringify({candidate,editor,
     host:[platform(),release(),cpus()[0].model,totalmem()],
     chrome:execFileSync(process.env.CHROME_PATH??'google-chrome',['--version'],{encoding:'utf8'}).trim(),
     sessions,rounds,summary,runs},null,2));
