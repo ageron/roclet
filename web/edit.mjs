@@ -7,7 +7,7 @@ import { localFiles } from './local-files.mjs';
 import { AttachmentDialog } from './attachment-dialog.mjs';
 import { SnippetDialog } from './snippet-dialog.mjs';
 import { bundleLimit } from './attachments.mjs';
-import { confirmOfflineBoot, prepareOffline, offlineStatus, storageStatus } from './offline.mjs';
+import { prepareOffline, offlineStatus, storageStatus } from './offline.mjs';
 import { captureExport, exportBundle, importBundle, exportReport, exportSite, download, downloadName } from './sharing.mjs';
 import { validDraft, independentCopy } from './edit-model.mjs';
 import { editorFor } from './cell-editor.mjs';
@@ -502,7 +502,6 @@ try {
   bench.holdScheduling = false;
   await checkDisk();
   for (const target of bench.panels) target.notebook.resumeScheduling();
-  await confirmOfflineBoot(hash);
   return notebook;
 } catch (error) {
   // A compiler download can fail before the Signals mount resolves.
