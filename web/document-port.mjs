@@ -32,12 +32,24 @@ function install(target, name, value) {
   Object.defineProperty(target, name, {configurable:true, enumerable:true, ...descriptor});
 }
 
-function selectionWords(positions) {
-  return positions?.ranges.flatMap(({anchor,head}) => [anchor,head]) ?? [0,0];
-}
-export function replacement(before, source, positions) {
-  return [before.length, source.length, 1, positions?.main ?? 0,
-    0, before.length, source.length, +source.isWellFormed(), ...selectionWords(positions)];
+// Validate before the U32 port can truncate fractional or wrapped offsets.
+// A tree is usable only with the selection and range facts we preflighted.
+const snapshots = new WeakMap();
+export function editBatch(record, field, source, positions) {
+  if (typeof source!=='string') {
+    if (!snapshots.has(source) || snapshots.get(source)!==positions)
+      throw new Error('Unrecognized editor snapshot or selection.');
+    return source.words;
+  }
+  const main = positions?.main ?? 0, ranges = positions?.ranges ?? [{anchor:0,head:0}];
+  if (!Array.isArray(ranges) || ranges.length>65536 || !Number.isInteger(main) || main<0 || main>=ranges.length) return [];
+  const length = (record[field] ?? '').length;
+  const words = [length,source.length,1,main,0,length,source.length,+source.isWellFormed()];
+  for (const {anchor,head} of ranges) {
+    if (!boundary(source,anchor) || !boundary(source,head)) return [];
+    words.push(anchor,head);
+  }
+  return words;
 }
 
 // A parallel, persistent Text has one two-unit row per surface newline.
@@ -65,12 +77,15 @@ function shiftEndings(index, before, changes) {
   return {Text, convention, tree};
 }
 function boundary(doc, at) {
+  if (!Number.isInteger(at) || at<0 || at>doc.length) return false;
   if (at===0 || at===doc.length) return true;
-  const pair=doc.sliceString(at-1,at+1);
+  const pair=typeof doc==='string' ? doc.slice(at-1,at+1) : doc.sliceString(at-1,at+1);
   return !(/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(pair));
 }
 export function ranges(before, after, changes, positions) {
-  const words=[before.length,after.length,0,positions.main ?? 0];
+  const main=positions.main ?? 0;
+  if (!Number.isInteger(main) || main<0 || main>=positions.ranges.length || positions.ranges.length>65536) return [];
+  const words=[before.length,after.length,0,main];
   changes.iterChanges((from,to,_start,_end,insert)=>{
     words[2]++;
     words.push(from,to,insert.length,+(boundary(before,from) && boundary(before,to)
@@ -116,5 +131,7 @@ export function editorSnapshot(base, before, doc, changes, positions) {
   if (!admissible(words)) throw new Error('Invalid edit range or size.');
   const index = shiftEndings(base.index,before,changes);
   const read = lazyText(doc,index);
-  return {read,words,base,next:{read,doc,index}};
+  const snapshot=Object.freeze({read,words:Object.freeze(words),base,next:{read,doc,index}});
+  snapshots.set(snapshot,positions);
+  return snapshot;
 }

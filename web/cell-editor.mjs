@@ -42,19 +42,24 @@ const theme=EditorView.theme({
   '.tok-code':{color:'var(--number, #9a5d37)'},'.tok-strike':{textDecoration:'line-through'},
 });
 export class CellEditor {
-  constructor(parent,{source='',kind='code',label='Cell source',positions,highlighter,onConflict=()=>{},onRejected=()=>{},onChange=()=>{},onFocus=()=>{},onSelection=()=>{},onComposition=()=>{},adjacent=()=>false,symbol=()=>null,completions=()=>[],onRename=()=>{}}={}) {
+  constructor(parent,{source='',kind='code',label='Cell source',positions,highlighter,delivery=()=>undefined,onConflict=()=>{},onRejected=()=>{},onChange=()=>{},onFocus=()=>{},onSelection=()=>{},onComposition=()=>{},adjacent=()=>false,symbol=()=>null,completions=()=>[],onRename=()=>{}}={}) {
     // One delivery per native transaction, including all IME pre-edits.
     // The final DOM mutation can follow compositionend in the same task.
-    const commit = (before, changes) => {
+    // Capture the notebook and cell at preflight. Another command may have
+    // replaced either between preparing a transaction and dispatching it.
+    const deliveries=new WeakMap();
+    const commit = (before, changes, receipt) => {
+      if (this.destroyed) return;
       const {doc,selection} = this.view.state;
       const positions = selection.toJSON();
+      let snapshot;
       try {
-        const snapshot = editorSnapshot(this.base,before,doc,changes,positions);
-        onChange(snapshot,false,positions);
+        snapshot = editorSnapshot(this.base,before,doc,changes,positions);
+        onChange(snapshot,false,positions,receipt);
         this.base = snapshot.next;
       } catch (error) {
         this.conflict = true;
-        onConflict(error,doc);
+        onConflict(error,snapshot?.read ?? (()=>doc.toString()));
         return;
       }
       this.highlighter?.request(this);
@@ -62,7 +67,7 @@ export class CellEditor {
     };
     const startComposition = () => {
       if (this.composition) this.finishComposition();
-      this.composition = {before:this.view.state.doc};
+      this.composition = {before:this.view.state.doc,receipt:delivery()};
       onComposition(true);
       return false;
     };
@@ -73,7 +78,7 @@ export class CellEditor {
       this.composition = null;
       if (this.destroyed) return;
       onComposition(false);
-      if (pending.changes && !this.view.state.doc.eq(pending.before)) commit(pending.before,pending.changes);
+      if (pending.changes && !this.view.state.doc.eq(pending.before)) commit(pending.before,pending.changes,pending.receipt);
       else this.base.doc = this.view.state.doc;
     };
     const endComposition = () => {
@@ -115,7 +120,10 @@ export class CellEditor {
         if(this.syncing || !tr.docChanged) return tr;
         if(this.conflict) return [];
         const words=ranges(tr.startState.doc,tr.newDoc,tr.changes,tr.newSelection.toJSON());
-        if(admissible(words)) return tr;
+        if(admissible(words)) {
+          deliveries.set(tr.newDoc,delivery());
+          return tr;
+        }
         queueMicrotask(()=>onRejected('Edit rejected. Keep changes below 4 Mi UTF-16 units and avoid splitting a character. Your existing text is unchanged.'));
         return [];
       }),
@@ -128,7 +136,7 @@ export class CellEditor {
           }
           return;
         }
-        if(update.docChanged) commit(update.startState.doc,update.changes);
+        if(update.docChanged) commit(update.startState.doc,update.changes,deliveries.get(update.state.doc));
         else if(update.selectionSet) {this.closeCompletion();onSelection(update.state.selection.toJSON());}
       }),
     ];

@@ -1,4 +1,4 @@
-import {copyRecord, project, replacement, matchesBase, sourceLength} from './document-port.mjs';
+import {copyRecord, project, editBatch, matchesBase, sourceLength} from './document-port.mjs';
 import {serverProject} from './server-project.mjs';
 import {inputValues, inputModule} from './input-values.mjs';
 import { DocumentSession } from './document-session.mjs';
@@ -305,7 +305,7 @@ export class Notebook {
     this.#requireStable();
     const {guard, promise} = this.#beginSave();
     await promise;
-    return this.#step(KEEP, ...stamp(guard)).effect === ALLOW;
+    return !this.#pendingInput && !this.#disposed && this.#step(KEEP, ...stamp(guard)).effect === ALLOW;
   }
   #cancelWorker(soft) {
     // Superseding a chooser must revoke its pending file read. A finished
@@ -414,17 +414,17 @@ export class Notebook {
   delivery(index=0) { return {...this.captureGuard(),cellKey:this.state.cells[index]?.key,sequence:this.#sequence+1}; }
   editCell(index, source, composing=false, positions=null, delivery) {
     const cell=this.state.cells[index];
-    const batch=source.words ?? replacement(cell.source,source,positions);
+    const batch=editBatch(cell,'source',source,positions);
     return this.#write(EDIT_CELL,{source,...(positions && {editorSelection:positions})},
       {index,group:cell.key,composing,batch,delivery});
   }
-  editPreamble(preamble, composing=false, positions=null) {
-    const batch=preamble.words ?? replacement(this.state.preamble,preamble,positions);
-    return this.#write(EDIT_PREAMBLE,{preamble,...(positions && {headerSelection:positions})},{group:'app-header',composing,batch});
+  editPreamble(preamble, composing=false, positions=null, delivery) {
+    const batch=editBatch(this.state,'preamble',preamble,positions);
+    return this.#write(EDIT_PREAMBLE,{preamble,...(positions && {headerSelection:positions})},{group:'app-header',composing,batch,delivery});
   }
-  editSource(source, composing=false, positions=null) {
-    const batch=source.words ?? replacement(this.state.source,source,positions);
-    return this.#write(EDIT_SOURCE,{source,...(positions && {editorSelection:positions})},{group:'raw',composing,batch});
+  editSource(source, composing=false, positions=null, delivery) {
+    const batch=editBatch(this.state,'source',source,positions);
+    return this.#write(EDIT_SOURCE,{source,...(positions && {editorSelection:positions})},{group:'raw',composing,batch,delivery});
   }
   setTitle(title) { this.#write(TITLE,{title},{group:'title'}); }
   replaceCells(cells, preamble) {
@@ -668,6 +668,7 @@ export class Notebook {
     // that may still contain markers or saved-output comments.
     try {
       const result = await this.request(action === 'analyze' && !draft ? this.reactiveRequest(action) : requestFor(draft ? {...record, sourceCurrent:false} : record, action, target),{localFile});
+      this.#requireStable();
       if (token !== this.runId || revision !== this.state.revision || id !== this.state.id) throw new DOMException('Document changed', 'AbortError');
       if (!result.model) throw new Error(result.failure ?? 'The document engine could not read this draft.');
       this.status = result.status === 'ok' ? (this.result?.evaluation?.status === 'ok' && Array.isArray(this.result.evaluation.values) ? 'Current' : 'Ready') : 'Needs attention'; this.emit();
@@ -753,6 +754,8 @@ export class Notebook {
     if (!discard) {
       const {guard, promise} = this.#beginSave();
       await promise;
+      this.#requireStable();
+      if (this.#disposed) throw new DOMException('Notebook closed','AbortError');
       // The decision and switch happen in one turn, with no intervening await.
       const {effect} = this.#step(KEEP, ...stamp(guard));
       if (effect === NONE) throw new Error('The notebook changed while saving. Try opening the other document again.');

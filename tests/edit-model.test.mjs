@@ -526,3 +526,41 @@ test('a delayed durable write retains just the newest unsent automatic snapshot'
   assert.equal(await notebook.lastPersist.promise,true);
   assert.equal(notebook.savedCurrent,true);
 });
+
+test('a replacement cannot truncate offsets, split a surrogate or forge a lazy handle', async t => {
+  let writes=0;
+  const notebook=new Notebook(null,{save:async()=>{writes++;}},{session:{invalidate(){},stop(){}},deferScheduling:true});
+  t.after(()=>notebook.dispose());
+  await notebook.initialize({fresh:true});
+  const initial=notebook.state;
+  for (const anchor of [-1,1,1.5,2**32,NaN]) {
+    assert.throws(()=>notebook.editCell(0,'😀',false,{ranges:[{anchor,head:2}]}));
+  }
+  assert.throws(()=>notebook.editCell(0,{words:[0,0,1,0,0,0,0,1,0,0],read:()=>'another value'}));
+  assert.equal(notebook.state,initial);
+  assert.equal(writes,1);
+  assert(!notebook.canUndo);
+  notebook.editCell(0,'😀',false,{ranges:[{anchor:2,head:0}]});
+  await notebook.saveChain;
+  assert.equal(writes,2);
+});
+
+test('composition starting during a switch or close barrier keeps the current notebook', async t => {
+  let gate;
+  const notebook=new Notebook(null,{save:()=>gate?.promise},{session:{invalidate(){},stop(){}},deferScheduling:true});
+  t.after(()=>notebook.dispose());
+  await notebook.initialize({fresh:true});
+  const id=notebook.state.id;
+  gate=Promise.withResolvers();
+  const switching=notebook.replace(newDraft());
+  notebook.composition(true);
+  gate.resolve();
+  await assert.rejects(switching,/Finish composing/);
+  assert.equal(notebook.state.id,id);
+  notebook.composition(false);
+  gate=Promise.withResolvers();
+  const keeping=notebook.keep();
+  notebook.composition(true);
+  gate.resolve();
+  assert.equal(await keeping,false);
+});

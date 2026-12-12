@@ -111,10 +111,11 @@ async function editing() {
   const rejected=[], conflicts=[];
   const editor=new CellEditor(document.body,{
     source:raw,onRejected:error=>rejected.push(error),
-    onConflict:error=>conflicts.push(error),
+    onConflict:(error,read)=>conflicts.push(read()),
     onComposition:value=>notebook.composition(value),
     onSelection:value=>notebook.selectCell(0,value),
-    onChange:(snapshot,phase,selection)=>notebook.editCell(0,snapshot,phase,selection),
+    delivery:()=>notebook.delivery(),
+    onChange:(snapshot,phase,selection,receipt)=>notebook.editCell(0,snapshot,phase,selection,receipt),
   });
   const {view}=editor;
   const text=()=>notebook.state.cells[0].source;
@@ -163,9 +164,27 @@ async function editing() {
     notebook.replaceCells([makeCell('code','two')]);
     assert.throws(()=>notebook.editCell(0,'one',false,null,delivery));
     view.dispatch({changes:{from:0,insert:'late'}});
-    assert.equal(conflicts.length,1);
+    assert.deepEqual(conflicts,['late'+raw]);
     assert.equal(text(),'two');
     assert(view.state.doc.toString().startsWith('late'));
+  } finally {editor.destroy();}
+}
+async function crossSession() {
+  await load('same');
+  const conflicts=[];
+  const editor=new CellEditor(document.body,{
+    source:'same',delivery:()=>notebook.delivery(),
+    onChange:(snapshot,phase,selection,receipt)=>notebook.editCell(0,snapshot,phase,selection,receipt),
+    onConflict:(_,read)=>conflicts.push(read()),
+  });
+  try {
+    const pending=editor.view.state.update({changes:{from:0,insert:'late '}});
+    // Reopening the same document can match the base, key and revision.
+    await notebook.replace(structuredClone(notebook.state));
+    editor.view.dispatch(pending);
+    assert.deepEqual(conflicts,['late same']);
+    assert.equal(notebook.state.cells[0].source,'same');
+    assert(!notebook.canUndo);
   } finally {editor.destroy();}
 }
 async function cumulative() {
@@ -198,6 +217,8 @@ try {
   report('A module-only edit invalidates an in-flight full result');
   await editing();
   report('CodeMirror, selection, CRLF, emoji, rejected batches, composition and stale bases');
+  await crossSession();
+  report('An edit prepared before reopen cannot write through an identical cell and revision');
   await cumulative();
   status.textContent='PASS';
   document.documentElement.dataset.result='pass';

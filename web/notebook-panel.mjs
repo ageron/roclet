@@ -86,13 +86,13 @@ export class NotebookPanel {
       composing = active;
       notebook.composition(active);
     };
-    const onConflict = (error,doc) => {
+    const onConflict = (error,readPending) => {
       notebook.rejectInput();
       notice(`${error.message} Editing paused. Save the visible text before reloading.`, [
         ['Download pending text', () => {
           const link = document.createElement('a');
           link.download = 'pending-edit.txt';
-          link.href = URL.createObjectURL(new Blob([doc.toString()],{type:'text/plain;charset=utf-8'}));
+          link.href = URL.createObjectURL(new Blob([readPending()],{type:'text/plain;charset=utf-8'}));
           link.click();
           setTimeout(()=>URL.revokeObjectURL(link.href),5000);
         }],
@@ -421,7 +421,8 @@ export class NotebookPanel {
         completions:prefix=>completionOptions(notebook.result ?? notebook.lastChecked,prefix),
         onRename:position=>openRename(index(),position),
         onFocus:()=>{ selection.edit(cell.key); renderSelection(); },
-        onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editCell(index(),value,isComposing,positions,{...notebook.delivery(index()),cellKey:cell.key}),
+        delivery:()=>({...notebook.delivery(index()),cellKey:cell.key}),
+        onRejected:notice,onChange:(value,isComposing,positions,receipt)=>notebook.editCell(index(),value,isComposing,positions,receipt),
         onSelection: positions => {
           // Restoring a saved selection in the constructor is not a user edit.
           if (!cards.has(cell.key) || index() < 0) return;
@@ -678,12 +679,14 @@ export class NotebookPanel {
       if(!part('find-bar').hidden && searchSnapshot!==searchIdentity()){searchMatches=[];searchStatus('Searching…');clearTimeout(searchRefresh);searchRefresh=setTimeout(()=>updateFind(),120);}
     }
     const sourceEditor=new CellEditor(part('source'),{highlighter,
-      label:'Roclet notebook source',onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editSource(value,isComposing || composing,positions),
+      label:'Roclet notebook source',delivery:()=>notebook.delivery(),
+      onRejected:notice,onChange:(value,isComposing,positions,receipt)=>notebook.editSource(value,isComposing || composing,positions,receipt),
       onSelection:positions=>{if(notebook?.state) {notebook.selectSource(positions);}},
       onComposition,onConflict,
     });
     const headerEditor=new CellEditor(part('app-header-source'),{highlighter,label:'Roc app header',
-      onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editPreamble(value,isComposing || composing,positions),
+      delivery:()=>notebook.delivery(),
+      onRejected:notice,onChange:(value,isComposing,positions,receipt)=>notebook.editPreamble(value,isComposing || composing,positions,receipt),
       onFocus:()=>{notebook.finishEditing();selection.deactivate();renderSelection();},
       adjacent:(forward,goal)=>{
         const first = selection.adjacent(null, forward); if (!first) return false;
