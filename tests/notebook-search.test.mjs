@@ -58,3 +58,10 @@ test('indexed plans reject oversized replacements before expansion, counting UTF
   assert.match((await search('a','a','🙂',{sources:[{key:'a',source:'a'},{key:'b',source:'x'.repeat(256*1024)}]})).error,/256 KiB/);
   assert.match((await search('a'.repeat(10001),'a','',{regex:false})).error,/10,000/);
 });
+
+test('an unterminated named reference preserves later dollar substitutions',async()=>{
+  const source='a', replacement='$<name>:'+('$<'.repeat(64*1024))+'$1';
+  const {matches}=await search(source,'(?<name>a)',replacement);
+  assert.equal(matches[0].parts.length,9);
+  assert.equal(replaceMatches([{key:'a',source}],matches,replacement).get('a'),'a:'+('$<'.repeat(64*1024))+'a');
+});

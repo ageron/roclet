@@ -365,7 +365,15 @@ replies to publish. One clock state distinguishes idle, armed, waiting for
 a foreground operation and deferred during startup. A save receipt identifies
 the loaded notebook generation, content revision and save attempt. The
 workbench checks both panels' receipts again after reading the draft that
-will replace the left panel.
+will replace the left panel. Dialogs and exports check the generation and
+revision, so an autosave of the same text can finish while a picker is open.
+
+The Studio toolbar receives a summary of both panels through
+`roclet/studio/workspace`. Each command names the active slot, draft and
+workspace binding. Changing tabs, reopening a draft or switching between
+tabs and side-by-side panels invalidates earlier commands. The host checks
+the live panels again before launching a picker or saving a file. Opening
+the editor twice in the same page returns the original startup promise.
 
 `Panel` computes card visibility, selection, cell edits and how to present
 current, provisional and stale outputs. It validates cell kinds and translates
@@ -374,17 +382,28 @@ document and undo payloads, attachment blobs, live views, workers, timers
 and storage handles. It applies the returned changes to those objects and
 copies results before the next call reuses the module's scratch memory.
 
-Run `zig build fuzz-site` for 1,000 mutation attempts per property. The runner
-keeps corpora and reports under `.toolchain/home-oracles/`.
+`Search` finds exact and ASCII case-insensitive literals and computes match
+navigation and replacement plans. A disposable worker uses the browser's
+ECMAScript engine for regular expressions and Unicode case folding. It
+supplies capture ranges and UTF-8 costs to Roc. The editor only expands an
+accepted plan. Searches stop above 10,000 matches and replacement plans
+must fit the 256 KiB notebook limit. The worker timeout of 1.5 seconds
+contains slow expressions. Arbitrary regular expressions can still take
+superlinear time.
 
-CI measures 32 operations on an optimized, uninstrumented build. Each sample
+Run `zig build fuzz-site` for 1,000 mutation attempts per property. The runner
+checks for 38 properties and keeps corpora and reports under
+`.toolchain/home-oracles/`.
+
+CI measures 36 operations on an optimized, uninstrumented build. Each sample
 times a Signals event or editor operation, excluding fixture construction
 and DOM checks. The five input sizes span at least 16×. The editor sweeps
 include draft event sequences, cell edits, card and result updates,
 reordering, insertion, attachment paths, many cursors on long lines,
-source offsets, worker events, release URLs, widget source generation and
-snippet name collisions. Additional sweeps measure switching between two
-loaded panel titles and displaying playground messages.
+source offsets, literal search, replacement plans, worker events, release
+URLs, widget source generation and snippet name collisions. Additional sweeps
+measure switching between two loaded panel titles and displaying playground
+messages.
 Every workload must receive a roc-star verdict within its linear ceiling.
 The runner also rejects superlinear findings and more than 20% growth over
 the smallest case in allocations, requested bytes or peak live bytes per

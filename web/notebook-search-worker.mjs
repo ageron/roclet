@@ -33,15 +33,23 @@ function byteLength(bytes, start, end) {
 // preserve lookaround context, including matches outside the matched range.
 function substitutions(text, indices) {
   const tokens = [];
-  const pattern = indices.groups ? /\$(\$|&|`|'|<[^>]*>|\d{1,2})/g : /\$(\$|&|`|'|\d{1,2})/g;
-  let offset = 0;
-  for (const {0:token, 1:key, index} of text.matchAll(pattern)) {
+  const pattern = /\$(\$|&|`|'|<|\d{1,2})/g;
+  let offset = 0, named = !!indices.groups, match;
+  while ((match = pattern.exec(text))) {
+    const {1:key,index} = match;
+    if (key === '<') {
+      if (!named) continue;
+      // Never rescan the same unterminated suffix for each later $<.
+      const end = text.indexOf('>',pattern.lastIndex);
+      if (end < 0) { named = false; continue; }
+      pattern.lastIndex = end + 1;
+    }
     if (index > offset) tokens.push([offset,index]);
-    offset = index + token.length;
+    offset = pattern.lastIndex;
     if (key === '$') tokens.push([index,index+1]);
     else if (key === '&') tokens.push(0);
     else if (key === '`' || key === "'") tokens.push(key);
-    else if (key[0] === '<') tokens.push({name:key.slice(1,-1)});
+    else if (key === '<') tokens.push({name:text.slice(index+2,offset-1)});
     else if (+key && +key < indices.length) tokens.push(+key);
     else if (key.length === 2 && +key[0] && +key[0] < indices.length) {
       tokens.push(+key[0]);
