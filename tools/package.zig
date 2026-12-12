@@ -89,16 +89,7 @@ fn archive(gpa: std.mem.Allocator, files: []const File) ![]const u8 {
 }
 /// The Signals build publishes one complete, content-addressed asset set.
 fn siteAssets(gpa: std.mem.Allocator, io: std.Io, root: []const u8, paths: *std.ArrayList([]const u8)) !void {
-    const assets_dir = try std.fs.path.join(gpa, &.{ root, "site/dist/assets" });
-    var dir = try cwd.openDir(io, assets_dir, .{ .iterate = true });
-    defer dir.close(io);
-    var entries = dir.iterate();
-    const entry = (try entries.next(io)) orelse return error.MissingSignalsAssets;
-    if (entry.kind != .directory or entry.name.len != 16) return error.InvalidSignalsAssets;
-    for (entry.name) |byte| if (!(std.ascii.isDigit(byte) or (byte >= 'a' and byte <= 'f'))) return error.InvalidSignalsAssets;
-    const hash_dir = try gpa.dupe(u8, entry.name);
-    if (try entries.next(io) != null) return error.InvalidSignalsAssets;
-
+    const hash_dir = try @import("site-assets.zig").hashDir(gpa, io, try std.fs.path.join(gpa, &.{ root, "site" }));
     try paths.append(gpa, "index.html");
     for ([_][]const u8{ "app.wasm", "environment.mjs", "file-service.mjs", "handoffs.mjs", "runtime.mjs", "startup.mjs", "worker.mjs" }) |name| {
         try paths.append(gpa, try std.fmt.allocPrint(gpa, "assets/{s}/{s}", .{ hash_dir, name }));
@@ -121,6 +112,12 @@ pub fn main(init: std.process.Init) !void {
         "web/open-notebook.mjs",
         "web/gist.mjs",
         "web/install.html",
+        "web/signals.mjs",
+        "web/guide.mjs",
+        "web/guide.wasm",
+        "web/toolbar-ports.mjs",
+        "web/studio.wasm",
+        "web/playground.wasm",
         "web/notebook-search-worker.mjs",
         "web/home.css",
         "web/assets/roclet-logo-large.png",

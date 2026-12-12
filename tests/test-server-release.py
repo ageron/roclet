@@ -40,7 +40,15 @@ def check(archive):
                             log.seek(0)
                             raise RuntimeError(log.read().decode(errors='replace'))
                         time.sleep(.1)
-                for path in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'install.sh', 'install.ps1', 'web/install.html', 'web/edit.html', 'web/open-notebook.mjs', 'web/editor.wasm', 'web/roc.mjs', 'artifacts/manifest.json', 'artifacts/roclet.wasm', 'artifacts/display.json'):
+                for path in (
+                    'LICENSE', 'THIRD_PARTY_NOTICES.md', 'install.sh', 'install.ps1',
+                    'web/signals.mjs', 'web/open-notebook.mjs',
+                    'web/install.html', 'web/guide.mjs', 'web/guide.wasm',
+                    'web/formats.html', 'web/formats.mjs', 'web/playground.wasm',
+                    'web/edit.html', 'web/edit.mjs', 'web/toolbar-ports.mjs', 'web/studio.wasm',
+                    'web/roc.mjs', 'web/editor.wasm',
+                    'artifacts/manifest.json', 'artifacts/roclet.wasm', 'artifacts/display.json',
+                ):
                     request = urllib.request.Request(f'http://127.0.0.1:{port}/{path}', headers=headers)
                     with urllib.request.urlopen(request, timeout=10) as response:
                         assert response.read() == (root / path).read_bytes(), path
@@ -48,6 +56,10 @@ def check(archive):
                 assert 'data-roc-frame' in landing
                 wasm = re.search(r'assets/([a-f0-9]{16})/app\.wasm\?roc-build=([a-f0-9]{16})', landing)
                 assert wasm and wasm[1] == wasm[2]
+                runtime = (root / 'web/signals.mjs').read_text(encoding='utf-8')
+                assert f'../assets/{wasm[1]}/runtime.mjs' in runtime
+                guide = (root / 'web/install.html').read_text(encoding='utf-8')
+                assert 'data-roc-frame' in guide and re.search(r'guide\.wasm\?roc-build=[a-f0-9]{16}', guide)
                 for name in ('app.wasm', 'environment.mjs', 'file-service.mjs', 'handoffs.mjs', 'runtime.mjs', 'startup.mjs', 'worker.mjs'):
                     path = f'assets/{wasm[1]}/{name}'
                     request = urllib.request.Request(f'http://127.0.0.1:{port}/{path}', headers=headers)

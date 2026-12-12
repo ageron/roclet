@@ -137,9 +137,10 @@ zig build serve
 ```
 
 Open <http://127.0.0.1:4173/web/edit.html>.
-The homepage uses roc-signals 0.10.1. The notebook editor runs Roc interaction
-logic in a separate WebAssembly module. Use `zig build site` to rebuild both,
-or `zig build editor` for the editor module alone. Run `zig build test-home` for
+The homepage, notebook editor, format playground and installation guide use
+roc-signals 0.10.1. Run `zig build site` to build them all. For changes only to
+the synchronous Roc module used by CodeMirror, run `zig build editor`.
+Run `zig build test-site` for
 [roc-star correctness and scaling checks](docs/installation.md#homepage-and-editor-checks).
 The [installation guide](docs/installation.md) covers the compiler checkout,
 offline use, downloads, and sharing. The [design](design.md) describes where

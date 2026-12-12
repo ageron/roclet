@@ -65,3 +65,30 @@ export const extensionFor = format => transform(19, format);
 export const diskChange = (sameDraft, changed, clean) =>
   ['ignore', 'reload', 'conflict'][workbench(4, sameDraft, changed, clean)];
 export const reuseFile = (as, file, format) => !!workbench(6, as, !!file, file?.format === format);
+
+// Panel.transform uses low bits for boolean arguments. Decode once per
+// event. Never call into Wasm from a loop over cells or output blocks.
+const staleLabels = updating => {
+  const [title, value, tests, debug] = transform(80 + Number(updating), '').split('\n');
+  return {title, value, tests, debug, updating};
+};
+const stale = [staleLabels(false), staleLabels(true)];
+export const panelText = {
+  status(raw, deferred, auto) {
+    const result = transform(60 | !!deferred | (!!auto << 1), raw);
+    return {error:result[0] === '1', stale:stale[Number(result[1])], text:result.slice(2)};
+  },
+  save(disk, draft) {
+    const result = transform(64 | !!disk, draft);
+    return {error:result[0] === '1', text:disk + result.slice(1)};
+  },
+  selection: (active, mode, editing, count) =>
+    transform(72 | !!active | ((mode === 'notebook') << 1) | ((editing === 'text') << 2), String(count)),
+  clipboard: (action, count) => transform(66 | (action === 'cut'), String(count)),
+  refresh: (reason, result, automatic) => transform(68 | !!result | (!!automatic << 1), reason),
+  debug: (status, failed) => transform(82 | !!failed, status),
+  group(count, collapsed) {
+    const [up, down, merge, collapse] = transform(84 | !!collapsed, String(count)).split('\n');
+    return {up, down, merge, collapse};
+  },
+};

@@ -1,4 +1,4 @@
-"""Drive the Signals homepage and Roc notebook editor with roc-star as the native host."""
+"""Drive the Signals site and synchronous editor with roc-star as the native host."""
 import argparse
 import json
 import os
@@ -12,6 +12,7 @@ root = Path(__file__).resolve().parents[1]
 site = root / "site"
 output = root / ".toolchain" / "home-oracles"
 required_properties = {
+    "toolbar", "formats-views", "panel-status",
     "history", "projects", "files", "refresh",
     "editor-motion", "editor-completion", "editor-text", "editor-shortcuts",
     "cell-selection", "cell-history", "cell-structure", "cell-clipboard", "cell-replies", "cell-lifecycle", "cell-attachments",
@@ -20,7 +21,7 @@ required_properties = {
     "workbench-panels", "workbench-files", "workbench-widgets",
 }
 required_workloads = {
-    "editor-Home", "editor-Prefix", "editor-ByteColumn", "cell-Reorder", "cell-Insertion",
+    "toolbar-Title", "formats-Messages", "editor-Home", "editor-Prefix", "editor-ByteColumn", "cell-Reorder", "cell-Insertion",
     "cell-Attachments", "snippet-Collisions", "source-Positions",
     "session-dispatch", "session-release", "workbench-Inputs", "workbench-Paths",
     "home-Load", "home-Projects", "home-Expand", "home-Collapse", "home-Refresh",

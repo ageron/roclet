@@ -56,7 +56,8 @@ export default async function ({ evaluate, send }) {
   })()`);
   await send('Page.addScriptToEvaluateOnNewDocument', {source: "sessionStorage.setItem('lastNavigation', location.href)"});
   await upload('Homepage upload.md', '# Uploaded from the homepage');
-  for (let i=0; i<200; i++) {
+  let redirected = false;
+  for (let i=0; i<500; i++) {
     try {
       const ready = await evaluate(`(async () => {
         if (!location.pathname.endsWith('/web/edit.html') || document.documentElement.dataset.startup !== 'ready') return false;
@@ -69,7 +70,18 @@ export default async function ({ evaluate, send }) {
         store.close();
         return record?.source === '# Uploaded from the homepage';
       })()`);
-      if (ready) return {result: 'pass', verified: 'prerender, prefixed links, failed open, file picker recovery and persisted draft navigation'};
+      if (ready && !redirected) {
+        const legacy = await evaluate(`(() => {
+          const url = new URL(sessionStorage.getItem('lastNavigation'));
+          url.pathname = url.pathname.replace(/edit[.]html$/, 'studio.html');
+          url.hash = 'legacy';
+          return url.href;
+        })()`);
+        redirected = true;
+        await send('Page.navigate', {url:legacy});
+      } else if (ready && await evaluate("location.hash === '#legacy'")) {
+        return {result: 'pass', verified: 'prerender, prefixed links, failed open, file picker recovery, persisted draft and legacy Studio redirect'};
+      }
     } catch (error) {
       if (!/context|navigat/i.test(error.message)) throw error;
     }

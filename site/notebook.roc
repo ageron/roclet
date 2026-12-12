@@ -4,6 +4,7 @@ import Editor
 import Cells
 import Session
 import Workbench
+import Panel
 import Files
 import Inputs
 import Source
@@ -22,6 +23,7 @@ accept = Inputs.accept
 positions = Source.positions
 
 text = |op, value| {
+	if (op >= 60 and op <= 85) return Panel.transform(op, value)
 	if (op >= 50 and op <= 59) return Snippets.transform(op, value)
 	if (op == 16) return Inputs.source(value)
 	if (op >= 20 and op <= 23) return Source.transform(op, value)

@@ -1,3 +1,5 @@
+import {mountRocEngineApp} from './signals.mjs';
+import toolbarPorts, {publishToolbar, toolbarActions} from './toolbar-ports.mjs';
 import {files as policy, canExport, extensionFor, diskChange} from './roc.mjs';
 import {gistShareUrl, loadGist} from './gist.mjs';
 import {serverProject,serverProjectReady} from './server-project.mjs';
@@ -102,45 +104,49 @@ async function refreshLibrary() {
     list.replaceChildren(); $('recent-status').textContent = 'Recent notebooks are unavailable in this browser.';
   }
 }
-// Header state that mirrors the active panel's notebook. With two panels each
-// menu names the notebook it acts on.
+let changingFormat = false;
 function reflectHeader(reason) {
-  const two = bench.panels.length === 2;
-  for (const target of document.querySelectorAll('.menu-target')) { target.hidden = !two; target.textContent = two ? `For: ${active().title}` : ''; }
-  $('open-side').disabled = two; $('close-side').hidden = !two;
-  $('engine-details').setAttribute('aria-pressed', preferences.engineDetails);
-  const notebook = active().notebook;
-  if (!notebook?.state) return;
-  const s = notebook.state;
-  for (const button of $('format').querySelectorAll('[data-format]')) button.setAttribute('aria-pressed', button.dataset.format === s.format);
-  $('recovery-copy').hidden=!/^Not saved/.test(notebook.saveStatus);
-  $('undo').disabled = !notebook.history.length; $('redo').disabled = !notebook.future.length;
-  $('notebook-view').setAttribute('aria-pressed', s.mode === 'notebook'); $('source-view').setAttribute('aria-pressed', s.mode === 'source');
-  if (!notebook.result) $('generated').textContent = '';
+  publishToolbar(active(), { two: !!bench.right, engineDetails: preferences.engineDetails, serverProject, changingFormat });
+  if (!active().notebook.result) $('generated').textContent = '';
   if (reason === 'saved' || reason === 'activate') void refreshLibrary();
 }
-// Compact two-panel layout: one tab per panel with a status dot, following the
-// ARIA tabs pattern. Only the active panel is shown.
-function renderTabs() {
-  const strip = $('panel-tabs'), tabs = bench.mode === 'tabs';
-  strip.hidden = !tabs;
-  if (!tabs) { strip.replaceChildren(); return; }
-  bench.panels.forEach((panel, index) => {
-    const slot = bench.slotOf(panel), selected = panel === bench.active, dot = statusDot(panel.notebook);
-    let tab = strip.children[index];
-    if (!tab) {
-      tab = document.createElement('button'); tab.setAttribute('role', 'tab');
-      const mark = document.createElement('span'); mark.className = 'tab-dot'; mark.setAttribute('aria-hidden', 'true');
-      const title = document.createElement('span'); title.className = 'tab-title';
-      tab.append(mark, title); strip.append(tab);
-    }
-    tab.id = `${slot}-tab`; tab.dataset.slot = slot; tab.setAttribute('aria-controls', panel.root.id);
-    tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
-    tab.querySelector('.tab-dot').dataset.state = dot.state; tab.querySelector('.tab-title').textContent = panel.title;
-    tab.setAttribute('aria-label', `${panel.title}${dot.label ? `, ${dot.label}` : ''}`); tab.title = tab.getAttribute('aria-label');
-    tab.onclick = () => bench.activate(panel);
-  });
-  while (strip.children.length > bench.panels.length) strip.lastElementChild.remove();
+
+// Never send document text to the layout subscription. In the wide layout
+// the tab strip is hidden, so changes inside a notebook need no tab update.
+function studioPorts() {
+  let publish, previous;
+  const summary = panel => {
+    if (!panel) return {title:'', status:'idle', label:''};
+    const {state, label} = statusDot(panel.notebook);
+    return {title:panel.title, status:state, label};
+  };
+  function onLayout({mode, left, right, active}) {
+    const tabs = mode === 'tabs';
+    const layout = {mode, active:tabs && active === right ? 'right' : 'left',
+      left:summary(tabs && left), right:summary(tabs && right)};
+    if (previous && previous.mode === mode && previous.active === layout.active &&
+        ['left','right'].every(slot => previous[slot].title === layout[slot].title &&
+          previous[slot].status === layout[slot].status)) return;
+    previous = layout;
+    publish?.(layout);
+  }
+  return {onLayout, ports:{
+    ...toolbarPorts,
+    'roclet/studio/layout': {
+      subscribe: (_, {emit}) => {
+        publish = emit;
+        if (previous) emit(previous);
+        return () => { publish = undefined; };
+      },
+    },
+    'roclet/studio/activate': {
+      command: slot => {
+        if (bench.mode !== 'tabs') return;
+        bench.activate(bench.panel(slot));
+        $(slot + '-tab').focus();
+      },
+    },
+  }};
 }
 async function openSideDialog() {
   closeMenus();
@@ -198,15 +204,16 @@ function closePanel(slot) {
 }
 function bind() {
   const snippetDialog=new SnippetDialog();
-  $('insert-code').onclick=()=>active().insertCell('code');
-  $('insert-markdown').onclick=()=>active().insertCell('markdown');
-  for(const button of document.querySelectorAll('[data-insert-category]'))button.onclick=()=>{const target=active();void target.perform(()=>snippetDialog.open(target,button.dataset.insertCategory));};
+  toolbarActions['insert-code']=()=>active().insertCell('code');
+  toolbarActions['insert-markdown']=()=>active().insertCell('markdown');
+  toolbarActions.theme = value => dispatchEvent(new CustomEvent('roclet-set-theme', {detail:value}));
+  toolbarActions['insert-category']=category=>{const target=active();void target.perform(()=>snippetDialog.open(target,category));};
   $('workbench').addEventListener('insert-snippet',event=>{
     const target=bench.panels.find(panel=>panel.root===event.target);
     if(target)void target.perform(()=>snippetDialog.open(target,'all',event.detail.position));
   });
   const attachmentDialog=new AttachmentDialog();
-  $('attachments').onclick=()=>{closeMenus();void active().perform(()=>attachmentDialog.open(active()));};
+  toolbarActions['attachments']=()=>{closeMenus();void active().perform(()=>attachmentDialog.open(active()));};
   const perform = work => active().perform(work);
   const notebook = () => active().notebook;
   // A panel that was refused a document has none; only page-level commands apply.
@@ -216,30 +223,28 @@ function bind() {
     if (!control || active().notebook.state || pageCommands.has(control.id) || control.closest('#theme')) return;
     event.preventDefault(); event.stopPropagation(); closeMenus(); active().notice('Choose a notebook for this panel first, or close it.');
   }, true);
-  $('notebook-view').onclick = () => active().setMode('notebook');
-  $('source-view').onclick = () => active().setMode('source');
+  toolbarActions['notebook-view'] = () => active().setMode('notebook');
+  toolbarActions['source-view'] = () => active().setMode('source');
   // Format choices are disabled while a conversion runs; the model keeps the
   // original format and source when diagnostics prevent it.
-  let changingFormat = false;
-  $('format').onclick = event => {
-    const choice = event.target.closest('button[data-format]'), target = active();
-    if (!choice || changingFormat || choice.dataset.format === target.notebook.state.format) return;
+  toolbarActions.format = format => {
+    const target = active();
+    if (changingFormat || format === target.notebook.state.format) return;
     changingFormat = true;
-    for (const button of $('format').querySelectorAll('[data-format]')) button.disabled = true;
+    reflectHeader('format');
     void target.perform(async () => {
-      try { await target.notebook.format(choice.dataset.format); }
+      try { await target.notebook.format(format); }
       finally {
         changingFormat = false;
-        for (const button of $('format').querySelectorAll('[data-format]')) button.disabled = false;
         target.render('document'); reflectHeader('document');
       }
     });
   };
-  $('undo').onclick = () => active().undo(false); $('redo').onclick = () => active().undo(true);
-  $('recovery-copy').onclick=()=>perform(()=>notebook().recoveryCopy());
-  $('new').onclick = () => perform(async () => { const target = active(); await bench.load(target, { fresh: true }); bench.writeUrl(); target.editSelection(); });
-  $('rich-example').onclick=()=>perform(async()=>{const response=await fetch('../demos/03-rich-outputs.roc');if(!response.ok) throw new Error('Example unavailable; rebuild the offline distribution.');await notebook().open(await response.text(),'Rich Outputs and Widgets.roc');closeMenus();});
-  $('open-gist').onclick = () => { closeMenus(); resetGistLink('gist'); $('gist-dialog').showModal(); };
+  toolbarActions['undo'] = () => active().undo(false); toolbarActions['redo'] = () => active().undo(true);
+  toolbarActions['recovery-copy']=()=>perform(()=>notebook().recoveryCopy());
+  toolbarActions['new'] = () => perform(async () => { const target = active(); await bench.load(target, { fresh: true }); bench.writeUrl(); target.editSelection(); });
+  toolbarActions['rich-example']=()=>perform(async()=>{const response=await fetch('../demos/03-rich-outputs.roc');if(!response.ok) throw new Error('Example unavailable; rebuild the offline distribution.');await notebook().open(await response.text(),'Rich Outputs and Widgets.roc');closeMenus();});
+  toolbarActions['open-gist'] = () => { closeMenus(); resetGistLink('gist'); $('gist-dialog').showModal(); };
   $('gist-form').oninput = () => resetGistLink('gist');
   $('gist-copy').onclick = () => copyGistLink('gist', $('gist-url').value, $('gist-file').value.trim());
   $('gist-form').onsubmit = async event => {
@@ -255,7 +260,7 @@ function bind() {
     } catch (error) { $('gist-status').textContent = error.message; }
     finally { button.disabled = false; }
   };
-  $('recent').onclick = () => {
+  toolbarActions['recent'] = () => {
     closeMenus(); $('recent-list').replaceChildren(); $('recent-status').textContent = 'Loading notebooks…';
     $('recent-dialog').showModal(); void refreshLibrary();
   };
@@ -263,9 +268,7 @@ function bind() {
     const focused = document.activeElement;
     if (focused === document.body || focused === $('recent') || $('recent-dialog').contains(focused)) $('document-menu').querySelector('summary').focus({preventScroll:true});
   };
-  $('open-local').hidden=!serverProject && !window.showOpenFilePicker;
-  $('save-as').hidden=!serverProject && !window.showSaveFilePicker;
-  $('open-local').onclick=()=>{const target=active();return target.perform(async()=>{
+  toolbarActions['open-local']=()=>{const target=active();return target.perform(async()=>{
     const [handle]=serverProject ? [await serverProject.pick()] : await window.showOpenFilePicker({multiple:false,types:[{description:'Roclet notebook',accept:{'text/plain':['.roc','.md']}}]});
     for(const panel of [bench.left,bench.right].filter(Boolean)) {
       const attached=panel.notebook.state && localFiles.get(panel.notebook.state);
@@ -274,10 +277,10 @@ function bind() {
     await openLocal(target,handle);target.render('saved');closeMenus();target.focusSelection();
     target.notice('Editing a local file. Use Save to write changes back; browser autosave keeps a recovery copy.');
   });};
-  $('save').onclick=()=>{const target=active();return target.perform(()=>saveFile(target));};
-  $('save-as').onclick=()=>{const target=active();return target.perform(()=>saveFile(target,true));};
+  toolbarActions['save']=()=>{const target=active();return target.perform(()=>saveFile(target));};
+  toolbarActions['save-as']=()=>{const target=active();return target.perform(()=>saveFile(target,true));};
   $('open').onchange = () => perform(async () => { const target = active(), file = $('open').files[0]; if (!file) return; if(file.name.toLowerCase().endsWith('.zip')) {if(file.size>bundleLimit) throw new Error('Roclet bundles are limited to 40 MiB.');const {record}=await importBundle(await file.arrayBuffer(),compilerManifest);await target.notebook.replace(record);target.notice('Imported an independent copy. Saved results are unverified; press Run to recompute.');}else {if (file.size > 256 * 1024) throw new Error('This prototype supports Roclet notebooks up to 256 KiB.'); await target.notebook.open(await file.text(), file.name);} $('open').value = ''; closeMenus(); target.focusSelection(); });
-  $('preview').onclick = () => perform(async () => { const result = await notebook().inspect('export', 'roc'); $('generated').textContent = result.source; closeMenus(); $('generated-dialog').showModal(); });
+  toolbarActions['preview'] = () => perform(async () => { const result = await notebook().inspect('export', 'roc'); $('generated').textContent = result.source; closeMenus(); $('generated-dialog').showModal(); });
   // Dialogs are shared by the page and bound to the panel active when opened.
   const showProjectFile = (target, path) => {
     const files=target.notebook.state.files ?? [], select=$('project-select'); select.replaceChildren();
@@ -287,7 +290,7 @@ function bind() {
     $('project-path').value=file?.path ?? ''; $('project-source').value=file?.source ?? '';
     $('project-remove').disabled=!file; $('project-status').textContent=`${files.length} project files saved with this notebook.`;
   };
-  $('project-files').onclick=()=>{
+  toolbarActions['project-files']=()=>{
     const target=active(), project=target.notebook;closeMenus();
     if(serverProject && project.state.serverFile?.project===serverProject.config.root) {
       target.notice('Local modules are read from disk before each run. Edit them with your text editor; no import is needed.');return;
@@ -308,8 +311,8 @@ function bind() {
     $('project-remove').onclick=()=>{project.removeProjectFile($('project-select').value);showProjectFile(target);};
     showProjectFile(target,project.state.files?.[0]?.path);$('project-dialog').showModal();
   };
-  $('download').onclick = () => { const target = active(); return target.perform(() => downloadCopy(target)); };
-  $('share').onclick=()=>{
+  toolbarActions['download'] = () => { const target = active(); return target.perform(() => downloadCopy(target)); };
+  toolbarActions['share']=()=>{
     const gist = active().notebook.state.gist;
     resetGistLink('share-gist');
     $('share-gist').hidden = !gist;
@@ -331,25 +334,18 @@ function bind() {
     });
   };
   $('share-type').onchange=()=>{$('share-source').closest('label').hidden=$('share-type').value==='bundle';};
-  $('offline').onclick=()=>perform(async()=>{closeMenus();$('offline-dialog').showModal();$('offline-state').textContent='Verifying offline files…';try {$('offline-state').textContent=(await offlineStatus()).label;}catch(error){$('offline-state').textContent=error.message;}$('storage-state').textContent=await storageStatus();});
+  toolbarActions['offline']=()=>perform(async()=>{closeMenus();$('offline-dialog').showModal();$('offline-state').textContent='Verifying offline files…';try {$('offline-state').textContent=(await offlineStatus()).label;}catch(error){$('offline-state').textContent=error.message;}$('storage-state').textContent=await storageStatus();});
   $('prepare-offline').onclick=()=>perform(async()=>{const b=$('prepare-offline');b.disabled=true;$('offline-state').textContent='Downloading and verifying Roclet and its compiler…';try {$('offline-state').textContent=(await prepareOffline()).label;}catch(error){$('offline-state').textContent=error.message;}finally {b.disabled=false;}});
   $('persist-storage').onclick=()=>perform(async()=>{$('storage-state').textContent=await storageStatus(true);});
-  $('find').onclick=()=>active().find();
-  $('open-side').onclick=()=>void openSideDialog();
-  $('panel-tabs').addEventListener('keydown', event => {
-    const tabs = [...$('panel-tabs').children], at = tabs.indexOf(event.target);
-    if (at < 0 || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
-    event.preventDefault();
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (at + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-    bench.activate(bench.panels[next]); $('panel-tabs').children[next]?.focus();
-  });
-  $('close-side').onclick=()=>closePanel('right');
-  $('engine-details').onclick=()=>{
+  toolbarActions['find']=()=>active().find();
+  toolbarActions['open-side']=()=>void openSideDialog();
+  toolbarActions['close-side']=()=>closePanel('right');
+  toolbarActions['engine-details']=()=>{
     preferences.engineDetails=!preferences.engineDetails;writePreference(storage,engineDetailsKey,preferences.engineDetails);
     for(const target of bench.panels) target.render('status');
     reflectHeader('status');
   };
-  $('shortcuts').onclick = showHelp;
+  toolbarActions['shortcuts'] = showHelp;
   document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
   document.addEventListener('click', event => {
     const menu = event.target.closest('details.popover'); closeMenus(menu);
@@ -373,12 +369,20 @@ function bind() {
   window.addEventListener('beforeunload', event => { if (ready() && bench.unsaved()) { event.preventDefault(); event.stopPropagation(); event.returnValue = ''; } });
 }
 export async function startNotebook(drafts = new DraftStore()) {
-// The panel markup exists before the compiler loads so its status is visible.
-const template = $('notebook-panel-template'), root = clonePanel(template, '');
-root.dataset.panel = 'left'; root.id = 'left-panel'; $('workbench').append(root);
+const {ports, onLayout} = studioPorts();
+const mounting = mountRocEngineApp({
+  root: $('notebook-app'), wasmUrl: new URL('./studio.wasm', import.meta.url), ports,
+  onFault: error => dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error})),
+});
 try {
-  await serverProjectReady;
-  const [binary, manifest] = await Promise.all([fetch('../artifacts/roclet.wasm').then(r => { if (!r.ok) throw new Error('Build the compiler adapter first.'); return r.arrayBuffer(); }), fetch('../artifacts/manifest.json').then(r => r.json())]);
+  const [studio, binary, manifest] = await Promise.all([
+    mounting,
+    fetch('../artifacts/roclet.wasm').then(r => { if (!r.ok) throw new Error('Build the compiler adapter first.'); return r.arrayBuffer(); }),
+    fetch('../artifacts/manifest.json').then(r => r.json()),
+    serverProjectReady,
+  ]);
+  const template = $('notebook-panel-template'), root = clonePanel(template, '');
+  root.dataset.panel = 'left'; root.id = 'left-panel'; $('workbench').append(root);
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', binary))].map(v => v.toString(16).padStart(2,'0')).join('');
   if (hash !== manifest.artifacts['roclet.wasm'].sha256) throw new Error('Compiler artifact does not match its manifest. Rebuild or refresh Roclet.');
   compilerManifest=manifest;
@@ -395,7 +399,7 @@ try {
     panel.download = () => downloadCopy(panel);
     return panel;
   };
-  bench = new Workbench({ container:$('workbench'), createPanel, store:drafts, narrow:matchMedia('(max-width: 899px)'), onChange:(_,reason)=>reflectHeader(reason), onLayout:()=>renderTabs() });
+  bench = new Workbench({ createPanel, store:drafts, narrow:matchMedia('(max-width: 899px)'), onChange:(_,reason)=>reflectHeader(reason), onLayout });
   bench.prompts = prompts;
   // Evaluation and package downloads start only once the page is shown.
   bench.holdScheduling = true;
@@ -420,7 +424,7 @@ try {
     }}catch(error){bench.left.notice(error.message);}finally{checkingDisk=false;}
   };
   addEventListener('focus',checkDisk);
-  notebook.dispose=()=>{removeEventListener('focus',checkDisk);highlighter.dispose();bench.dispose();};
+  notebook.dispose=()=>{removeEventListener('focus',checkDisk);highlighter.dispose();bench.dispose();studio.unmount();};
   bind();
   const layout = parseLayout(location.href);
   const launch = new URL(location.href);
@@ -475,7 +479,10 @@ try {
   for (const target of bench.panels) target.notebook.resumeScheduling();
   return notebook;
 } catch (error) {
-  try { bench?.left?.notebook.dispose(); } catch { /* Startup already failed. */ }
+  // A compiler download can fail before the Signals mount resolves.
+  const dispose = bench?.left?.notebook.dispose;
+  if (dispose) dispose();
+  else void mounting.then(app => app.unmount(), () => {});
   dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error}));
 }
 }

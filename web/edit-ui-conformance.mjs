@@ -579,7 +579,8 @@ try {
   await until(()=>notebook.state.format==='markdown' && !formatChoice('markdown').disabled);
   assert.equal(formatChoice('markdown').getAttribute('aria-pressed'),'true');assert.equal(formatChoice('roc').getAttribute('aria-pressed'),'false');
   await notebook.persist();assert.equal((await store.get(notebook.state.id)).format,'markdown');
-  $('undo').click();assert.equal(notebook.state.format,'roc');assert.equal(formatChoice('roc').getAttribute('aria-pressed'),'true');
+  $('undo').click();assert.equal(notebook.state.format,'roc');
+  await until(()=>formatChoice('roc').getAttribute('aria-pressed')==='true');
   notebook.change(s=>{s.cells=[makeCell('code','out_bad = {')];});
   const malformed=notebook.state.cells[0].source;
   formatChoice('markdown').click();await until(()=>notebook.status.startsWith('Fix diagnostics before switching format') && !formatChoice('markdown').disabled);
@@ -588,11 +589,14 @@ try {
   report('flat format choices persist successful conversions, follow Undo and retain the original format and source after diagnostics');
 
   const themeChoice=value=>document.querySelector(`button[data-theme="${value}"]`),themeBefore=localStorage.getItem('roclet.theme');
-  themeChoice('dark').click();assert.equal(document.documentElement.dataset.theme,'dark');assert.equal(themeChoice('dark').getAttribute('aria-pressed'),'true');
+  themeChoice('dark').click();assert.equal(document.documentElement.dataset.theme,'dark');
+  await until(()=>themeChoice('dark').getAttribute('aria-pressed')==='true');
   assert.equal(localStorage.getItem('roclet.theme'),'dark');
   localStorage.setItem('roclet.theme','light');dispatchEvent(new StorageEvent('storage',{key:'roclet.theme',newValue:'light',storageArea:localStorage}));
-  assert.equal(document.documentElement.dataset.theme,'light');assert.equal(themeChoice('light').getAttribute('aria-pressed'),'true');assert.equal(themeChoice('dark').getAttribute('aria-pressed'),'false');
-  themeChoice('system').click();assert.equal(themeChoice('system').getAttribute('aria-pressed'),'true');
+  assert.equal(document.documentElement.dataset.theme,'light');
+  await until(()=>themeChoice('light').getAttribute('aria-pressed')==='true');
+  assert.equal(themeChoice('dark').getAttribute('aria-pressed'),'false');
+  themeChoice('system').click();await until(()=>themeChoice('system').getAttribute('aria-pressed')==='true');
   assert.equal(document.documentElement.dataset.theme,matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
   themeChoice(['light','dark'].includes(themeBefore)?themeBefore:'system').click();if(themeBefore===null)localStorage.removeItem('roclet.theme');
   report('flat theme choices reflect persisted preferences, other-tab changes and the system theme');
@@ -704,8 +708,9 @@ try {
     assert.equal(local.source,'# external edit');
     inputs()[0].focus();key('s',{metaKey:true,shiftKey:true});await until(()=>copy.source.includes('answer = 4'));
     assert.equal(picks,1);await until(()=>$('save-status').textContent.includes('Saved to copy.roc'));
-    const before=notebook.state.id;window.showOpenFilePicker=async()=>{throw new DOMException('Cancelled','AbortError');};
-    await $('open-local').onclick();assert.equal(notebook.state.id,before);
+    const before=notebook.state.id;let cancelled=false;
+    window.showOpenFilePicker=async()=>{cancelled=true;throw new DOMException('Cancelled','AbortError');};
+    $('open-local').click();await until(()=>cancelled);await measure();assert.equal(notebook.state.id,before);
     report('Open file and Save edit the original, external changes block overwrite, Save as reconnects and cancellation keeps the draft');
   } finally {window.showOpenFilePicker=oldOpen;window.showSaveFilePicker=oldSave;}
 

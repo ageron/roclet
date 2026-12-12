@@ -1,7 +1,7 @@
 import { localFiles } from './local-files.mjs';
 import { Notebook, makeCell, cellsFrom } from './edit-model.mjs';
 import { CellEditor, editorFor } from './cell-editor.mjs';
-import { editor as editorDecision } from './roc.mjs';
+import { editor as editorDecision, panelText } from './roc.mjs';
 import { symbolAt, completionOptions, isVisibleDiagnostic } from './compiler-tools.mjs';
 import { renderMarkdown } from './markdown-view.mjs';
 import { settleMathStyles } from './math-view.mjs';
@@ -78,6 +78,13 @@ export class NotebookPanel {
     };
     // Automatic checks and runs wait until the panel's first document is shown.
     const notebook = this.notebook = new Notebook(bytes, store, {onChange:reason=>{reflect(reason);onChange(panel,reason);},loadPackage,deferScheduling:true});
+    let previousRun = panelText.status(notebook.status, false, false).stale;
+    function markPrevious(block, kind) {
+      block.dataset.stale = 'true';
+      block.dataset.updating = String(previousRun.updating);
+      block.setAttribute('aria-label', previousRun[kind]);
+      block.title = previousRun.title;
+    }
     // Presentation only: keep the same output nodes while an edited revision is
     // pending. The model still invalidates results immediately for execution/export.
     function renderObservation(view, kind, content, stale = false) {
@@ -109,11 +116,12 @@ export class NotebookPanel {
         }
         block.displayValue=content.display;block.displayText=content.text;
       }
-      const updating = stale && (/^(Saving before evaluation|Running)/.test(notebook.status) || (notebook.state.autoRun && notebook.status.startsWith('Changed')));
-      block.dataset.stale = String(stale);
-      block.dataset.updating = String(updating);
-      block.setAttribute('aria-label', stale ? `${kind === 'value' ? 'Result' : kind === 'tests' ? 'Tests' : 'Debug'} from an earlier run, ${updating ? 'updating' : 'awaiting update'}` : content.heading);
-      block.title = stale ? `From an earlier run. ${updating ? 'Updating…' : 'Awaiting an update.'}` : '';
+      if (stale) markPrevious(block, kind);
+      else {
+        block.dataset.stale = block.dataset.updating = 'false';
+        block.setAttribute('aria-label', content.heading);
+        block.title = '';
+      }
       if (block.parentNode !== view.results) view.results.append(block);
     }
     notebook.presentationReady=()=>Promise.all([...root.querySelectorAll('.rich-output')].map(node=>node.rendered)).then(()=>{const drawnAt=performance.now();return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve({drawnAt,paintOpportunityAt:performance.now()}))));});
@@ -155,6 +163,7 @@ export class NotebookPanel {
       const selected = selection.selected, activeKeys = new Set(selected);
       const cells = editable();
       const allCollapsed = cells.every(c => !activeKeys.has(c.key) || c.collapsed);
+      const group = selected.length > 1 && panelText.group(selected.length, allCollapsed);
       for (const [position, cell] of cells.entries()) {
         const key = cell.key, view = cards.get(key);
         if (!view) continue;
@@ -174,19 +183,19 @@ export class NotebookPanel {
         view.expand.hidden = !sourceCollapsed;
         const keys = active ? selected : [key], count = keys.length;
         const collapsed = active ? allCollapsed : cell.collapsed;
-        view.up.textContent = count > 1 ? `Move ${count} cells up` : 'Move up';
+        view.up.textContent = count > 1 ? group.up : 'Move up';
         view.up.setAttribute('aria-label', count > 1 ? view.up.textContent : 'Move cell up');
-        view.down.textContent = count > 1 ? `Move ${count} cells down` : 'Move down';
+        view.down.textContent = count > 1 ? group.down : 'Move down';
         view.down.setAttribute('aria-label', count > 1 ? view.down.textContent : 'Move cell down');
         view.up.disabled = keys[0] === selection.keys[0];
         view.down.disabled = keys.at(-1) === selection.keys.at(-1);
-        view.merge.textContent = count > 1 ? `Merge ${count} cells` : 'Merge with next';
+        view.merge.textContent = count > 1 ? group.merge : 'Merge with next';
         view.merge.setAttribute('aria-label', view.merge.textContent);
         view.merge.disabled = count === 1 && view.down.disabled;
-        view.collapse.textContent = `${collapsed ? 'Expand' : 'Collapse'} ${count > 1 ? `${count} cells` : cell.kind === 'markdown' ? 'Markdown' : 'source'}`;
+        view.collapse.textContent = count > 1 ? group.collapse : `${collapsed ? 'Expand' : 'Collapse'} ${cell.kind === 'markdown' ? 'Markdown' : 'source'}`;
         view.collapse.setAttribute('aria-label', count > 1 ? view.collapse.textContent : `${collapsed ? 'Expand' : 'Collapse'} cell`);
       }
-      part('selection-status').textContent = !selectionActive || notebook.state.mode !== 'notebook' ? '' : selection.mode === 'text' ? 'Editing · Esc to select cell' : selected.length > 1 ? `${selected.length} cells selected · ⌘ / Ctrl C, X, V` : selected.length ? 'Cell selected · Enter to edit' : 'No cells · A or B to insert';
+      part('selection-status').textContent = panelText.selection(selectionActive, notebook.state.mode, selection.mode, selected.length);
     }
     function insertCells(position, additions, edit = false) {
       checkInsertion(notebook.state.cells, additions);
@@ -478,6 +487,8 @@ export class NotebookPanel {
       for (const d of showDiagnostics ? result?.evaluation?.diagnostics ?? [] : []) if (isVisibleDiagnostic(d) && !diagnosticTexts.has(d.message)) diagnostics.append(outputBlock(d.title ?? d.severity, d.message, 'diagnostic'));
       if (showDiagnostics && result?.status !== 'partial' && (result?.failure || result?.evaluation?.failure)) diagnostics.append(outputBlock('Run failed', result.failure ?? result.evaluation.failure, 'diagnostic'));
       const transcript = showDiagnostics || result?.status === 'ok' ? result?.evaluation?.events ?? [] : [];
+      const debugHeading = panelText.debug(result?.status, false);
+      const failedHeading = panelText.debug(result?.status, true);
       const indexed = indexResults(result?.evaluation, transcript, notebook.state.savedResults);
       let visibleNumber = 0;
       for (const [index, cell] of notebook.state.cells.entries()) {
@@ -511,7 +522,7 @@ export class NotebookPanel {
             const at=locations.get(target);if(at) heading.append(button('Go to source',()=>{editCell(cell.key);view.editor.goTo(at.line,at.column,true);}));
           }
           const events = indexed.events.get(index) ?? [];
-          const debug = events.length ? { heading:!error && ['ok','partial'].includes(result.status) ? 'Debug · current result' : 'Debug · failed run', text:events.map(e => `${e.kind === 'dbg' ? 'dbg' : e.kind}: ${e.message}`).join('\n') }
+          const debug = events.length ? { heading:error ? failedHeading : debugHeading, text:events.map(e => `${e.kind === 'dbg' ? 'dbg' : e.kind}: ${e.message}`).join('\n') }
             : value || removedOutput ? null : view.observations.debug;
           renderObservation(view, 'debug', debug, !!preview || !events.length);
           const imported=indexed.snapshots.get(index)??[];
@@ -543,12 +554,16 @@ export class NotebookPanel {
       part('run').hidden = busy; part('stop').hidden = !busy;
       if (busy && focused === part('run')) part('stop').focus({preventScroll:true});
       else if (!busy && focused === part('stop')) part('run').focus({preventScroll:true});
-      const status = notebook.diagnosticsDeferred && /^(Needs attention|Run failed · no current results)/.test(notebook.status) ? 'Editing · results pending' : notebook.status;
-      part('status').textContent = status; part('status').className = /failed|attention|conflict/i.test(status) ? 'error' : '';
+      const status = panelText.status(notebook.status, notebook.diagnosticsDeferred, s.autoRun);
+      previousRun = status.stale;
+      part('status').textContent = status.text;
+      part('status').className = status.error ? 'error' : '';
       // Engine details describe the panel's last completed response.
       if (notebook.result?.workerMs != null) panel.lastResponse = notebook.result;
       part('engine-status').hidden = !panel.preferences.engineDetails; part('engine-status').textContent = engineDetails(panel.lastResponse);
-      part('save-status').textContent = [localFiles.status(s),notebook.saveStatus].filter(Boolean).join(' · '); part('save-status').title = part('save-status').textContent; part('save-status').className = /^Not saved|unavailable/.test(notebook.saveStatus) ? 'error' : '';
+      const save = panelText.save(localFiles.status(s), notebook.saveStatus);
+      part('save-status').textContent = part('save-status').title = save.text;
+      part('save-status').className = save.error ? 'error' : '';
       part('notebook').hidden = s.mode !== 'notebook'; part('source-pane').hidden = s.mode !== 'source';
       part('app-header').hidden = s.mode !== 'notebook';
       const preamble=s.preamble ?? '';headerEditor.sync(preamble,'code',s.headerSelection);
@@ -561,17 +576,19 @@ export class NotebookPanel {
       if (reason === 'edit' && s.mode === 'source') for (const view of cards.values()) clearObservations(view, renderObservation);
       if (reason === 'document') renderCells();
       renderSelection();
-      if(reason==='input') {
-        for(const view of cards.values())for(const block of Object.values(view.outputBlocks)){
-          block.dataset.stale='true';block.dataset.updating=String(s.autoRun);
-          block.setAttribute('aria-label','Result from an earlier run, updating');
-        }
-        deferResults();
-      } else if (reason === 'preview' || reason === 'result' || reason === 'edit' || reason === 'diagnostics') {
-        cancelAnimationFrame(resultsFrame);resultsFrame=null;renderResults();
-      }
-      if (!notebook.result && reason === 'status') {
-        if(notebook.automaticActive)deferResults();else renderResults();
+      switch (panelText.refresh(reason, notebook.result, notebook.automaticActive)) {
+        case 'invalidate':
+          for (const view of cards.values()) {
+            for (const [kind, block] of Object.entries(view.outputBlocks)) markPrevious(block, kind);
+          }
+          deferResults();
+          break;
+        case 'defer':
+          deferResults();
+          break;
+        case 'render':
+          cancelAnimationFrame(resultsFrame); resultsFrame=null; renderResults();
+          break;
       }
       if(!part('find-bar').hidden && searchSnapshot!==searchIdentity()){searchMatches=[];searchStatus('Searching…');clearTimeout(searchRefresh);searchRefresh=setTimeout(()=>updateFind(),120);}
     }
@@ -687,7 +704,7 @@ export class NotebookPanel {
         event.clipboardData.setData('text/plain', encoded);
         try { event.clipboardData.setData(cellMime, encoded); } catch { /* text/plain is sufficient */ }
         event.preventDefault(); event.stopPropagation(); if (action === 'cut') removeCells(keys);
-        part('selection-status').textContent = `${cells.length} cell${cells.length === 1 ? '' : 's'} ${action === 'cut' ? 'cut' : 'copied'}`;
+        part('selection-status').textContent = panelText.clipboard(action, cells.length);
       } catch { notice('The clipboard could not be written. The cells were kept.'); }
     });
     root.addEventListener('paste', event => {

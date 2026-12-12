@@ -241,11 +241,26 @@ Open <http://127.0.0.1:4173/web/edit.html>. To choose another port:
 zig build serve -- 4174
 ```
 
-The pinned compiler prerenders the Signals homepage into `site/dist/` and builds
-`site/notebook.roc` into `web/editor.wasm`. Run `zig build site` to rebuild both.
-For changes to editor logic alone, run `zig build editor` before running Node
-tests or reloading the editor. The server serves these outputs alongside the
-notebook compiler. `zig build package` includes them in the Pages and offline distributions.
+Run `zig build site` to compile all four roc-signals pages with the pinned compiler.
+The homepage and guide are prerendered. Both retain links and instructions while
+WebAssembly loads. The editor and playground mount in the browser.
+
+| URL | Signals entry point | Page module |
+| --- | --- | --- |
+| `/` | `site/main.roc` | `Home` |
+| `/web/edit.html` | `site/studio-main.roc` | `Studio`, `Toolbar`, `Dialogs` |
+| `/web/formats.html` | `site/playground.roc` | `Formats` |
+| `/web/install.html` | `site/guide.roc` | `Install` |
+
+The old `/web/studio.html` address forwards query parameters and fragments to
+the editor. Change the installation template in `site/guide.html`. The build
+generates `web/install.html` and points the three pages under `web/` at the
+same fingerprinted runtime as the homepage in `site/dist/`.
+
+For changes only to the synchronous editor logic, run `zig build editor` to
+compile `site/notebook.roc` into `web/editor.wasm` before running Node tests or
+reloading the editor. `zig build package` includes all four pages, their modules
+and the notebook compiler in the Pages and offline distributions.
 
 After the first build, `zig build` reuses Zig's build cache. Repeat the preparation
 command when the compiler pin or embedding API patch changes. The default compiler
@@ -263,7 +278,7 @@ To test and package a release:
 ```sh
 zig build test
 zig build package
-zig build test-home
+zig build test-site
 ```
 
 `zig build test` also runs `zig build check`: `zig fmt --check`, the tidy rules in
@@ -311,13 +326,16 @@ node tools/browser-check.mjs --page 'web/edit-ui-conformance.html?compact' --tim
 
 ### Homepage and editor checks
 
-After preparing the compiler, run `zig build test-home` with Python 3 available.
+After preparing the compiler, run `zig build test-site` with Python 3 available.
 It uses the pinned Roc compiler and roc-star 0.9.0. The runner stages the pure
 modules from the resolved roc-signals release so the native test host drives
-the same `Home.program` as the browser. The engine URL in `tests/home/main.roc`
+the same `Home.program` and `Studio.program` as the browser. The engine URL in `tests/home/main.roc`
 must match the platform's engine when updating Signals.
 
-The editor tests run the Roc modules used by `site/notebook.roc`. They model
+The editor tests dispatch menu events through Signals, including repeated
+commands, disabled controls and format changes. The playground tests cover
+exact format round trips, editing after conversion, preview and downloads.
+Tests of the synchronous modules used by `site/notebook.roc` model
 CodeMirror cursor motion, selection, shortcuts and suggestions, notebook
 history, clipboard operations, generated cells, attachments, side-by-side
 panels, worker cancellation, package prompts, snippet insertion and widgets.
@@ -333,15 +351,16 @@ transactions and file handles. The compiler still evaluates notebook source
 in a worker. The editor module takes values and returns decisions. The host
 copies the results before the next call reuses the module's scratch memory.
 
-Run `zig build fuzz-home` for 1,000 mutation attempts per property. The runner
+Run `zig build fuzz-site` for 1,000 mutation attempts per property. The runner
 keeps corpora and reports under `.toolchain/home-oracles/`.
 
-CI measures 24 operations on an optimized, uninstrumented build. Each sample
+CI measures 26 operations on an optimized, uninstrumented build. Each sample
 times a Signals event or editor operation, excluding fixture construction
 and DOM checks. The five input sizes span at least 16×. The editor sweeps
 include cell reordering, insertion, attachment paths, long CodeMirror lines,
 source offsets, worker events, release URLs, widget source generation and
-snippet name collisions.
+snippet name collisions. Additional sweeps measure switching between two
+loaded panel titles and displaying playground messages.
 Every workload must receive a roc-star verdict within its linear ceiling.
 The runner also rejects superlinear findings and more than 20% growth over
 the smallest case in allocations, requested bytes or peak live bytes per

@@ -14,6 +14,8 @@ const suites=[
   ['Home recent notebooks','../index','browser-recents-probe.mjs'],
   ['Home recent notebooks, mobile','../index','browser-recents-probe.mjs','390x960'],
   ['Homepage and file picker under a Pages prefix','../index','browser-home-scenario.mjs',null,30000,'/roclet/'],
+  ['Document formats','formats','browser-formats-probe.mjs',null,120000,'/roclet/'],
+  ['Installation guide','install','browser-guide-probe.mjs','390x960',30000,'/roclet/'],
   ['Notebook startup','startup-conformance'],
   ['Desktop notebook UI','edit-ui-conformance'],
   ['Compact notebook UI','edit-ui-conformance',null,'390x960'],

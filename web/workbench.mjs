@@ -110,8 +110,8 @@ export function engineDetails(result) {
 // panels[1] is the optional right panel), the active panel and the URL. The
 // page supplies createPanel, which builds a NotebookPanel in the DOM.
 export class Workbench {
-  constructor({ container = null, createPanel, store, onChange = () => {}, onLayout = () => {}, narrow = null, history = globalThis.history, location = globalThis.location, document: page = globalThis.document, fetch = globalThis.fetch?.bind(globalThis) }) {
-    Object.assign(this, { container, createPanel, store, onChange, onLayout, narrow, history, location, page, fetch });
+  constructor({ createPanel, store, onChange = () => {}, onLayout = () => {}, narrow = null, history = globalThis.history, location = globalThis.location, document: page = globalThis.document, fetch = globalThis.fetch?.bind(globalThis) }) {
+    Object.assign(this, { createPanel, store, onChange, onLayout, narrow, history, location, page, fetch });
     this.panels = []; this.active = null; this.holdScheduling = false;
     narrow?.addEventListener?.('change', () => this.layout());
   }
@@ -143,7 +143,6 @@ export class Workbench {
   }
   layout() {
     const two = this.panels.length === 2, mode = this.mode;
-    if (this.container) { this.container.dataset.panels = String(this.panels.length); this.container.dataset.layout = mode; }
     for (const panel of this.panels) {
       const name = this.slotOf(panel) === 'left' ? 'Left' : 'Right', active = panel === this.active;
       panel.present?.({ two, mode, active,

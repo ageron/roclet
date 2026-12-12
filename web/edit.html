@@ -21,7 +21,8 @@
   try { const saved = localStorage.getItem(key); if (allowed.includes(saved)) preference = saved; } catch {}
   const apply = () => {
     document.documentElement.dataset.theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
-    for (const button of document.querySelectorAll('#theme button[data-theme]')) button.setAttribute('aria-pressed', button.dataset.theme === preference);
+    document.documentElement.dataset.themePreference = preference;
+    dispatchEvent(new CustomEvent('roclet-theme', {detail:preference}));
   };
   apply();
   system.addEventListener('change', apply);
@@ -32,20 +33,19 @@
   });
   addEventListener('DOMContentLoaded', () => {
     document.getElementById('startup-reload').onclick = () => location.reload();
+  });
+  addEventListener('roclet-set-theme', ({detail}) => {
+    if (!allowed.includes(detail)) return;
+    preference = detail;
     apply();
-    document.getElementById('theme').addEventListener('click', event => {
-      const button = event.target.closest('button[data-theme]');
-      if (!button) return;
-      preference = button.dataset.theme; apply();
-      try { localStorage.setItem(key, preference); } catch {}
-    });
+    try { localStorage.setItem(key, preference); } catch {}
   });
 })();
 </script>
 <style>
 :root { color-scheme:light; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:var(--text); background:var(--page); font-size:15px;  }
 * { box-sizing:border-box; } body { margin:0; } button,input,select,textarea { font:inherit; } button,select,summary { cursor:pointer; } button,summary,.file-label { color:inherit; border:1px solid transparent; background:transparent; border-radius:6px; padding:.45rem .65rem; } button:hover,summary:hover,.file-label:hover { background:var(--hover); } button:disabled { opacity:.35; cursor:default; } :focus-visible { outline:2px solid var(--focus); outline-offset:3px; } [hidden] { display:none !important; } a { color:var(--link); } kbd { font:11px/1.5 ui-monospace,monospace; color:var(--muted); white-space:nowrap; }
-html,body { height:100%; } body { height:100dvh; overflow:hidden; display:grid; grid-template-rows:minmax(0,1fr); } #notebook-app { min-height:0; display:grid; grid-template-rows:auto auto minmax(0,1fr); }
+html,body { height:100%; } body { height:100dvh; overflow:hidden; display:grid; grid-template-rows:minmax(0,1fr); } .studio,.studio-body,.dialogs { display:contents; } #notebook-app { min-height:0; display:grid; grid-template-rows:auto auto minmax(0,1fr); }
 /* Startup: a themed loading state until the chosen notebook and its prose are laid out. */
 #startup { position:fixed; inset:0; display:grid; align-content:center; justify-items:center; gap:1rem; padding:2rem; text-align:center; background:var(--page); color:var(--muted); }
 #startup-message { max-width:32rem; margin:0; line-height:1.6; }
@@ -203,66 +203,7 @@ dialog { background:var(--page); }
 <body>
 <section id="startup" role="status" aria-live="polite"><span class="startup-spinner" aria-hidden="true"></span><p id="startup-message">Opening notebook…</p><div id="startup-actions" hidden><button id="startup-reload">Reload</button><a href="../?home=1">Roclet home</a></div><noscript><p>Enable JavaScript to open a notebook.</p></noscript></section>
 <div id="notebook-app" inert>
-<header class="document-bar">
-  <a class="logo" href="../?home=1" aria-label="Roclet home"><img src="./assets/roclet-logo.png" width="127" height="128" alt=""></a>
-  <a class="brand" href="../?home=1">Roclet</a>
-  <nav class="header-menus" aria-label="Notebook menus">
-  <details class="popover" id="document-menu"><summary aria-label="File menu">File</summary><div class="menu-panel"><p class="menu-target" hidden></p>
-    <button id="new">New notebook</button>
-    <button id="open-local" hidden>Open file…</button>
-    <label class="file-label">Import a copy…<input id="open" type="file" accept=".roc,.md,.roclet.zip,.zip,text/plain,text/markdown,application/zip" aria-label="Open Roclet notebook"></label>
-    <button id="recent">Open recent…</button>
-    <button id="open-gist">Open GitHub Gist…</button>
-    <button id="rich-example">Rich Outputs and Widgets example</button>
-    <div class="menu-divider" role="separator"></div>
-    <button id="save">Save <kbd>⌘ / Ctrl S</kbd></button>
-    <button id="save-as" hidden>Save as… <kbd>⇧ ⌘ / Ctrl S</kbd></button>
-    <button id="recovery-copy" hidden>Save a recovery copy</button>
-    <button id="download">Download a copy</button>
-    <button id="share">Export & share…</button>
-    <div class="menu-group"><span class="menu-label" id="format-label">File format</span><div id="format" class="menu-choices" role="group" aria-labelledby="format-label"><button data-format="roc" aria-pressed="true">Roc</button><button data-format="markdown" aria-pressed="false">Markdown</button></div></div>
-    <div class="menu-divider" role="separator"></div>
-    <button id="attachments">Attachments…</button>
-    <button id="project-files">Project files…</button>
-    <button id="offline">Offline & storage…</button>
-    <p>Drafts are saved in this browser. Save writes to your chosen file; downloads are separate copies.</p>
-  </div></details>
-  <details class="popover" id="edit-menu"><summary aria-label="Edit menu">Edit</summary><div class="menu-panel"><p class="menu-target" hidden></p>
-    <button id="undo" disabled>Undo <kbd>⌘ / Ctrl Z</kbd></button><button id="redo" disabled>Redo <kbd>⇧ ⌘ / Ctrl Z</kbd></button>
-    <div class="menu-divider"></div><button id="find">Find &amp; replace <kbd>⌘ / Ctrl F</kbd></button>
-  </div></details>
-  <details class="popover" id="insert-menu"><summary aria-label="Insert menu">Insert</summary><div class="menu-panel"><p class="menu-target" hidden></p>
-    <button id="insert-code">Code cell</button><button id="insert-markdown">Markdown cell</button>
-    <div class="menu-divider" role="separator"></div>
-    <button data-insert-category="widgets">Widget…</button><button data-insert-category="charts">Chart…</button>
-    <button data-insert-category="outputs">Rich output…</button><button data-insert-category="code">Code snippet…</button>
-  </div></details>
-  <details class="popover" id="view-menu"><summary aria-label="View menu">View</summary><div class="menu-panel"><p class="menu-target" hidden></p>
-    <button id="notebook-view" aria-pressed="true">Notebook view</button><button id="source-view" aria-pressed="false">Source view</button>
-    <button id="preview">View runnable Roc</button>
-    <div class="menu-divider"></div><button id="open-side">Open side by side…</button><button id="close-side" hidden>Close side panel</button>
-    <button id="engine-details" aria-pressed="false">Show engine details</button>
-    <div class="menu-divider"></div><div class="menu-group"><span class="menu-label" id="theme-label">Theme</span><div id="theme" class="menu-choices" role="group" aria-labelledby="theme-label"><button data-theme="system" aria-pressed="true">System</button><button data-theme="light" aria-pressed="false">Light</button><button data-theme="dark" aria-pressed="false">Dark</button></div></div>
-  </div></details>
-  <details class="popover" id="help-menu"><summary aria-label="Help menu">Help</summary><div class="menu-panel"><p class="menu-target" hidden></p>
-    <button id="shortcuts">Keyboard shortcuts <kbd>?</kbd></button>
-    <a href="./formats.html">Format playground ↗</a>
-  </div></details>
-  </nav>
-</header>
-<div class="panel-tabs" id="panel-tabs" role="tablist" aria-label="Open notebooks" hidden></div>
-<main class="workbench" id="workbench" data-panels="1" data-layout="single"></main>
 </div>
-<dialog id="snippet-dialog" aria-labelledby="snippet-dialog-title">
-  <h2 id="snippet-dialog-title">Insert</h2><p class="snippet-muted" data-snippet="target"></p>
-  <div class="snippet-filters"><input data-snippet="search" type="search" aria-label="Search snippets" placeholder="Search widgets, charts, snippets…"><select data-snippet="category" aria-label="Snippet category"></select></div>
-  <div class="snippet-layout"><div><div class="snippet-list" data-snippet="list" role="group" aria-label="Snippets"></div><p data-snippet="empty" hidden>No matches. Try another search or category.</p></div>
-    <section class="snippet-detail" data-snippet="detail" aria-label="Snippet preview"><h3 data-snippet="title"></h3><p data-snippet="description"></p><div class="snippet-preview" data-snippet="preview"></div>
-      <details><summary>Roc code</summary><pre data-snippet="code"></pre></details><p class="snippet-muted" data-snippet="dependencies"></p>
-    </section>
-  </div><p data-snippet="status" role="status"></p>
-  <div class="snippet-actions"><button data-close>Cancel</button><button data-snippet="insert">Insert</button></div>
-</dialog>
 <template id="notebook-panel-template"><section class="notebook-panel" data-panel="left" aria-label="Notebook" data-loading="true" inert><div class="panel-loading" data-part="panel-loading" role="status"><span class="startup-spinner" aria-hidden="true"></span><span>Opening notebook…</span></div><div class="panel-scroll" data-part="panel-scroll">
   <div class="panel-title" data-part="title-bar">
   <label class="sr-only" data-part="title-label" data-for="title">Document title</label><input data-part="title" class="title-input" maxlength="120">
@@ -281,86 +222,6 @@ dialog { background:var(--page); }
   <footer class="status-bar" data-part="status-bar"><div class="status-left"><span data-part="status" role="status">Loading the local compiler…</span><span data-part="selection-status" class="selection-status" role="status"></span></div>
   <div class="status-right"><span data-part="engine-status" class="engine-status" title="Last response: worker time, evaluated and reused results, worker memory" hidden>—</span><span data-part="save-status" role="status">Opening browser storage…</span></div></footer>
 </section></template>
-<p id="navigation-help" class="sr-only">Escape selects a cell. Arrow keys move between cells; Shift plus arrows extends the selection. Enter edits. Use your usual copy, cut and paste shortcuts for selected cells.</p>
-<dialog id="recent-dialog" aria-labelledby="recent-title"><div class="dialog-title"><h2 id="recent-title">Recent notebooks</h2><button data-close aria-label="Close recent notebooks">×</button></div><p id="recent-status" role="status">Notebooks saved in this browser.</p><div id="recent-list"></div></dialog>
-<dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title"><div class="dialog-title"><h2 id="shortcuts-title">Keyboard shortcuts</h2><button data-close aria-label="Close keyboard shortcuts">×</button></div>
-  <p>Inside a cell, type and select text as usual. Press <kbd>Esc</kbd> to select the whole cell.</p>
-  <dl class="shortcuts"><dt>Enter</dt><dd>Edit the selected cell</dd><dt>↑ / ↓</dt><dd>Select previous / next cell</dd><dt>Shift ↑ / ↓</dt><dd>Extend or shrink the cell selection</dd><dt>⌘ / Ctrl A</dt><dd>Select all cells</dd><dt>⌘ / Ctrl C, X, V</dt><dd>Copy, cut, paste cells after the selection</dd><dt>A / B</dt><dd>Insert code above / below the selection</dd><dt>Delete / Backspace</dt><dd>Delete selected cells (undoable)</dd><dt>⌘ / Ctrl Enter</dt><dd>Run the current cell</dd><dt>Shift Enter</dt><dd>Run, then select the next cell</dd><dt>Alt Enter</dt><dd>Insert below, then run the current cell</dd><dt>⌘ / Ctrl Z</dt><dd>Undo (add Shift to redo)</dd><dt>⌘ / Ctrl S</dt><dd>Save to file</dd><dt>⇧ ⌘ / Ctrl S</dt><dd>Save as</dd><dt>?</dt><dd>Show this help in cell selection mode</dd></dl>
-  <h3>While editing text</h3><dl class="shortcuts"><dt>↑ / ↓</dt><dd>Move a line; cross to the adjacent cell at an edge</dd><dt>Page Up / Down</dt><dd>Move one editor page, preserving the column</dd><dt>Cmd ↑ / ↓</dt><dd>Jump to the first / last line; cross to the adjacent cell when already there</dd><dt>Home / Cmd ←</dt><dd>Move to indentation, then the start of the line</dd><dt>Ctrl Space</dt><dd>Complete a checked notebook name (with its type)</dd><dt>F2</dt><dd>Rename the binding under the cursor</dd><dt>Hover a name</dt><dd>Show its checked type</dd><dt>⌘ / Ctrl /</dt><dd>Comment/uncomment the current or selected lines</dd><dt>⌘ / Ctrl F</dt><dd>Find and replace in the active notebook</dd><dt>⇧ ⌘ / Ctrl F</dt><dd>Find and replace in the active notebook</dd><dt>⇧ ⌘ / Ctrl −</dt><dd>Split cell at cursor</dd><dt>Shift M</dt><dd>Merge selected cells (cell selection mode)</dd><dt>Alt / Option click</dt><dd>Add a cursor</dd><dt>⌘ / Ctrl Alt ↑ / ↓</dt><dd>Add a cursor above / below</dd><dt>⌘ / Ctrl D</dt><dd>Select the next occurrence</dd><dt>⌘ / Ctrl Shift L</dt><dd>Select all occurrences</dd><dt>Alt Shift drag</dt><dd>Select a rectangle</dd></dl><p>Multiple cursors edit within one cell. Shift extends text selections without leaving the cell. Vertical motion keeps its intended column across shorter lines and cells.</p>
-  <p>Use the triangle beside a cell to collapse or expand it, including Markdown. Arrow keys connect the App header and the first cell in both editing and cell-selection mode. Click a cell number to select it; Shift-click to select a range. Open ⋯ on any selected cell to move, collapse/expand, or merge the group. Click prose to edit Markdown. Tab moves between controls; it indents in an editor. Press Esc first to navigate controls.</p>
-</dialog>
-<dialog id="share-dialog" aria-labelledby="share-title"><div class="dialog-title"><h2 id="share-title">Export & share</h2><button data-close aria-label="Close export">×</button></div>
-<section id="share-gist" hidden>
-  <h3>Share original Gist</h3>
-  <p id="share-gist-description"></p>
-  <button id="share-gist-copy" type="button">Copy Roclet link</button>
-  <input id="share-gist-link" class="gist-link" aria-label="Roclet link to original Gist" readonly hidden>
-  <p id="share-gist-status" role="status"></p>
-  <hr>
-</section>
-<p><label>Export as <select id="share-type"><option value="bundle">Roclet bundle (.roclet.zip)</option><option value="report">Static report (.html)</option><option value="site">Interactive site (.site.zip)</option></select></label></p>
-<p><label><input type="checkbox" id="share-results"> Include current result snapshots</label><br><label><input type="checkbox" id="share-debug"> Include debug messages from this run</label><br><label><input type="checkbox" id="share-source" checked> Show code in the static report</label></p>
-<p>Roclet bundles include the source, attachments, project files, cell structure, and compiler identity. Open them in a compatible version of Roclet. Reports open directly in a browser. Interactive sites include Roclet and the compiler for hosting on HTTPS or localhost. Existing saved-output comments stay part of the source. Nothing is uploaded.</p>
-<p>Roc downloads are runnable scripts. Rich outputs use a pinned Display package, which Roc downloads automatically. Roclet supplies it offline.</p>
-<button id="export-share">Download export</button><p id="share-status" role="status"></p></dialog>
-<dialog id="offline-dialog" aria-labelledby="offline-title"><div class="dialog-title"><h2 id="offline-title">Offline & storage</h2><button data-close aria-label="Close offline settings">×</button></div>
-<p id="offline-state" role="status">Not prepared for offline use</p><button id="prepare-offline">Prepare for offline use</button>
-<p>This installs a verified copy of Roclet and its compiler. Bookmark this Roclet address, then reopen it to edit and run without a network connection. Updates take effect after all Roclet tabs are closed.</p>
-<p id="storage-state" role="status"></p><button id="persist-storage">Keep browser storage</button><p>Browser drafts belong to this origin and profile. Keep downloaded copies of important notebooks.</p></dialog>
-<dialog id="attachments-dialog" aria-labelledby="attachments-title">
-<div class="dialog-title"><h2 id="attachments-title">Attachments</h2><button data-close aria-label="Close attachments">×</button></div>
-<p class="attachment-intro">Keep a copy of your data with this notebook. Files stay in your browser and are included in Roclet bundles.</p>
-<div id="attachment-controls">
-<div id="attachment-drop"><span>Drop files here, or</span> <button id="attachment-add" class="attachment-primary">Choose files…</button><small>Up to 16 MiB per notebook · text and binary files</small></div>
-<input id="attachment-upload" type="file" multiple hidden aria-label="Choose attachments">
-<input id="attachment-replacement" type="file" hidden aria-label="Choose replacement file">
-<p id="attachment-count" class="attachment-muted"></p>
-<p id="attachment-empty">No attachments yet. Add a CSV, JSON, image, or another file to get started.</p>
-<div class="attachment-layout"><nav id="attachment-list" aria-label="Attached files"></nav>
-<section id="attachment-details" hidden aria-label="Selected attachment">
-<label for="attachment-path">Path in this notebook</label><div class="attachment-path-row"><input id="attachment-path" spellcheck="false" autocomplete="off"><button id="attachment-rename">Update path</button></div>
-<small class="attachment-muted">Use a relative path such as data/measurements.csv. Changing it also requires updating your import.</small>
-<p id="attachment-meta" class="attachment-muted"></p>
-<div class="attachment-actions"><button id="attachment-replace">Replace file…</button><button id="attachment-download">Download file</button><button id="attachment-remove">Remove</button></div>
-<div class="attachment-code"><label for="attachment-kind">Use in Roc as</label> <select id="attachment-kind"><option value="text">UTF-8 text · Str</option><option value="bytes">Raw bytes · List(U8)</option></select>
-<div class="attachment-path-row"><textarea id="attachment-import" readonly rows="2" spellcheck="false" aria-label="Roc import"></textarea><button id="attachment-copy">Copy import</button></div></div>
-<h3 id="attachment-preview-label">Preview</h3><pre id="attachment-preview"></pre><small id="attachment-preview-note" class="attachment-muted"></small>
-</section></div></div>
-<div class="attachment-status-row"><p id="attachment-status" role="status" aria-live="polite"></p><button id="attachment-undo" hidden>Undo</button></div>
-<p class="attachment-footnote">Save a <strong>Roclet bundle</strong> to take your data with you. A .roc or .md source file contains only the notebook code and prose.</p>
-</dialog>
-<dialog id="gist-dialog" aria-labelledby="gist-title"><div class="dialog-title"><h2 id="gist-title">Open GitHub Gist</h2><button data-close aria-label="Close Gist import">×</button></div>
-<form id="gist-form">
-  <p><label>Gist URL or ID <input id="gist-url" required placeholder="https://gist.github.com/…"></label></p>
-  <p><label>Notebook filename (optional) <input id="gist-file" placeholder="notebook.roc"></label></p>
-  <p>Open an editable copy or share a link that opens this Gist in Roclet. Anyone with the link can read the Gist. Edits stay in your browser.</p>
-  <button id="gist-submit" type="submit">Open copy</button>
-  <button id="gist-copy" type="button">Copy Roclet link</button>
-  <input id="gist-link" class="gist-link" aria-label="Roclet link to Gist" readonly hidden>
-  <p id="gist-status" role="status"></p>
-</form></dialog>
-<dialog id="project-dialog" aria-labelledby="project-title"><div class="dialog-title"><h2 id="project-title">Project files</h2><button data-close aria-label="Close project files">×</button></div>
-<p>Add Roc modules and text files beside your notebook. Import a module with <code>import Geometry</code>. Download a Roclet bundle to include these files.</p>
-<p><label class="file-label">Add files…<input id="project-upload" type="file" multiple accept=".roc,.json,.csv,.txt,text/plain" aria-label="Add project files"></label></p>
-<p><label>File <select id="project-select" aria-label="Project file"></select></label><button id="project-remove">Remove file</button></p>
-<p><label>Path <input id="project-path" aria-label="Project file path" placeholder="Geometry.roc"></label></p>
-<textarea id="project-source" aria-label="Project file source" rows="12" spellcheck="false"></textarea>
-<button id="project-save">Save file</button><p id="project-status" role="status"></p>
-</dialog>
-<dialog id="package-dialog" aria-labelledby="package-title"><div class="dialog-title"><h2 id="package-title">Load package bundle</h2><button data-close aria-label="Cancel package loading">×</button></div>
-<p>This package couldn't be downloaded automatically. Its host may block browser access, or the network may be unavailable.</p>
-<p><a id="package-download" target="_blank" rel="noopener noreferrer">Download bundle ↗</a></p>
-<p id="package-url" class="quiet" style="overflow-wrap:anywhere"></p><p id="package-needed" class="quiet" hidden></p>
-<p>Download the <code>.tar.zst</code> file, then load it below. Roclet verifies the package hash before using it and caches verified bundles in this browser. Additional dependencies may ask for their own bundle.</p>
-<button id="package-load">Load bundle…</button><input id="package-file" type="file" accept=".tar.zst" aria-label="Load downloaded package bundle" hidden>
-<button data-close>Cancel</button><p id="package-status" role="status" aria-live="polite"></p>
-<details><summary>Download details</summary><pre id="package-error" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
-</dialog>
-<dialog id="side-dialog" aria-labelledby="side-title"><div class="dialog-title"><h2 id="side-title">Open side by side</h2><button data-close aria-label="Close side by side">×</button></div>
-<p>Choose a notebook for the right panel. Each panel has its own compiler worker, undo history and status.</p><div id="side-choices" class="side-choices"></div></dialog>
-<dialog id="dependencies-dialog" aria-labelledby="dependencies-title"><div class="dialog-title"><h2 id="dependencies-title">Dependencies & timing</h2><button data-close aria-label="Close dependencies">×</button></div><div id="dependencies-content"></div></dialog>
-<dialog id="rename-dialog" aria-labelledby="rename-title"><div class="dialog-title"><h2 id="rename-title">Rename binding</h2><button data-close aria-label="Close rename">×</button></div><p>Update this definition and its resolved references across the notebook.</p><input id="rename-name" aria-label="New binding name" autocomplete="off"><button id="rename-apply">Rename</button><p id="rename-error" role="status"></p></dialog>
-<dialog id="generated-dialog" aria-labelledby="generated-title"><div class="dialog-title"><h2 id="generated-title">Runnable Roc</h2><button data-close aria-label="Close runnable Roc">×</button></div><pre id="generated"></pre></dialog>
 <script type="importmap">{
   "imports": {
     "@codemirror/state": "./vendor/editor/codemirror-state.mjs",

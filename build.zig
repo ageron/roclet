@@ -75,17 +75,19 @@ pub fn build(b: *std.Build) void {
     site.addFileArg(roc.namedLazyPath("roclet-roc"));
     site.has_side_effects = true;
     site.step.dependOn(&editor.step);
-    b.step("site", "Build the Signals homepage and notebook editor").dependOn(&site.step);
+    b.step("site", "Build all four Signals pages and the editor interaction module").dependOn(&site.step);
     inline for (.{ false, true }) |fuzz| {
         const oracle = b.addSystemCommand(&.{ "python3", "tools/home-oracles.py" });
         oracle.addFileArg(roc.namedLazyPath("roclet-roc"));
         if (fuzz) oracle.addArg("--fuzz-runs=1000");
         oracle.has_side_effects = true;
         const step = if (fuzz)
-            b.step("fuzz-home", "Explore homepage and editor properties with roc-star")
+            b.step("fuzz-site", "Explore site and editor properties with roc-star")
         else
-            b.step("test-home", "Check homepage and editor behavior and linear growth with roc-star");
+            b.step("test-site", "Check site and editor behavior and linear growth with roc-star");
         step.dependOn(&oracle.step);
+        const alias = if (fuzz) b.step("fuzz-home", "Alias for fuzz-site") else b.step("test-home", "Alias for test-site");
+        alias.dependOn(step);
     }
     b.step("adapter", "Build native and browser compiler workspace engines").dependOn(ready);
     const launcher = b.addExecutable(.{ .name = "roclet", .root_module = b.createModule(.{

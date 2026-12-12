@@ -96,7 +96,10 @@ try {
   delayed.window.__notebook.setAuto(false);
   const title=delayed.document.getElementById('title');title.value='Renamed notebook';title.dispatchEvent(new delayed.window.Event('input'));
   assert.equal(delayed.document.title,'Roclet: Renamed notebook');
-  delayed.document.getElementById('undo').click();assert.equal(delayed.document.title,`Roclet: ${selected.title}`);
+  await until(()=>!delayed.document.getElementById('undo').disabled);
+  delayed.document.getElementById('undo').click();
+  await until(()=>delayed.document.title===`Roclet: ${selected.title}`);
+  assert.equal(delayed.document.title,`Roclet: ${selected.title}`);
   await delayed.window.__notebook.open('# %%\nout_1 = 7\n','Opened notebook.roc');
   assert.equal(delayed.document.title,'Roclet: Opened notebook');
   delayed.cleanup();
@@ -110,6 +113,15 @@ try {
   assert(!brokenModule.document.getElementById('startup-actions').hidden);
   assert(brokenModule.document.getElementById('startup-reload'));brokenModule.cleanup();
   report('application import failures replace the spinner with an error, Reload and a home link');
+
+  const brokenStudio=await fixture();
+  const fetchStudio=brokenStudio.window.fetch.bind(brokenStudio.window);
+  brokenStudio.window.fetch=(...args)=>String(args[0]).endsWith('/studio.wasm')?Promise.resolve(new Response('',{status:404})):fetchStudio(...args);
+  brokenStudio.start();await until(()=>brokenStudio.document.documentElement.dataset.startup==='error');
+  assert(brokenStudio.hidden());
+  assert.match(brokenStudio.document.getElementById('startup-message').textContent,/studio\.wasm.*404/);
+  assert(!brokenStudio.document.getElementById('startup-actions').hidden);brokenStudio.cleanup();
+  report('a missing Signals module keeps the notebook inert and exposes the recovery actions');
 
   const brokenCompiler=await fixture();
   const original=brokenCompiler.window.fetch.bind(brokenCompiler.window);

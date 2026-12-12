@@ -123,9 +123,42 @@ fn buildSite(init: std.process.Init, root: []const u8, compiler: []const u8) !vo
     else
         bin;
     try init.environ_map.put("PATH", search);
+    const hashDir = @import("site-assets.zig").hashDir;
+    const io = init.io;
+    const home = try path(gpa, root, "site");
+    const prerender = &[_][]const u8{ roc, "signals.roc", "build" };
+    try runSiteCompiler(init, home, prerender);
+    const assets = try hashDir(gpa, io, home);
+    const runtime = try std.fmt.allocPrint(gpa, "export {{mountRocEngineApp}} from '../assets/{s}/runtime.mjs';\n", .{assets});
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/signals.mjs"), .data = runtime });
+
+    // Give the Signals prerenderer its own main.roc and index.html for
+    // the guide. Keep its build receipt when relocating the module.
+    const guide = try path(gpa, root, ".zig-cache/roclet-guide");
+    try cwd.createDirPath(io, guide);
+    inline for (.{ "signals.roc", "guide.roc", "guide.html", "Install.roc" }, .{ "signals.roc", "main.roc", "index.html", "Install.roc" }) |src, dest| {
+        try cwd.copyFile(try path(gpa, home, src), cwd, try path(gpa, guide, dest), io, .{});
+    }
+    try runSiteCompiler(init, guide, prerender);
+    const guide_assets = try hashDir(gpa, io, guide);
+    const wasm = try std.fmt.allocPrint(gpa, "assets/{s}/app.wasm", .{guide_assets});
+    const dist = try path(gpa, guide, "dist");
+    const html = try read(gpa, io, try path(gpa, dist, "index.html"));
+    if (std.mem.count(u8, html, wasm) != 1) return error.MissingGuideReceipt;
+    const relocated = try std.mem.replaceOwned(u8, gpa, html, wasm, "guide.wasm");
+    try cwd.copyFile(try path(gpa, dist, wasm), cwd, try path(gpa, root, "web/guide.wasm"), io, .{});
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/install.html"), .data = relocated });
+
+    // The editor and playground need live browser resources at startup.
+    inline for (.{ "studio-main", "playground" }, .{ "studio", "playground" }) |src, dest| {
+        try runSiteCompiler(init, home, &.{ roc, "build", "--target=wasm32", "--opt=size", src ++ ".roc", "--output=../web/" ++ dest ++ ".wasm" });
+    }
+}
+
+fn runSiteCompiler(init: std.process.Init, dir: []const u8, argv: []const []const u8) !void {
     var child = try std.process.spawn(init.io, .{
-        .argv = &.{ roc, "signals.roc", "build" },
-        .cwd = .{ .path = try path(gpa, root, "site") },
+        .argv = argv,
+        .cwd = .{ .path = dir },
         .environ_map = init.environ_map,
     });
     const term = try child.wait(init.io);

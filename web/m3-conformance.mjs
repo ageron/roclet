@@ -66,6 +66,9 @@ try {
   const site=await exportSite(capture),siteFiles=await unzip(await site.arrayBuffer(),{maxBytes:128*1024*1024});
   assert(siteFiles.has('index.html'));assert(siteFiles.has('artifacts/roclet.wasm'));assert(siteFiles.has('web/published.roclet.zip'));
   const siteRelease=JSON.parse(text(siteFiles.get('web/offline-release.json')));
+  for(const name of ['signals.mjs','studio.wasm','editor.wasm','playground.wasm','guide.wasm','toolbar-ports.mjs','guide.mjs']) {
+    assert(siteRelease.assets.some(asset=>asset.path===name), 'Missing offline site dependency: '+name);
+  }
   for(const a of siteRelease.assets) {const path=a.path.startsWith('../')?a.path.slice(3):`web/${a.path}`;assert.equal(await sha256(siteFiles.get(path)),a.sha256);}
   report('interactive site includes all editor/compiler assets, notices and a publication covered by its offline manifest');
   $('status').textContent=`PASS — ${count} M3 contracts`;document.documentElement.dataset.result='pass';
