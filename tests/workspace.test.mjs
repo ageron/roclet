@@ -231,3 +231,26 @@ test('notebook execution timeout pauses while a user chooses a package file',asy
   const notebook=new Notebook(null,{save:async()=>{}},{session,timeout:20});notebook.state=newDraft();notebook.state.autoRun=false;
   assert.equal((await notebook.run()).status,'ok');assert(notebook.status.startsWith('Current'));notebook.dispose();
 });
+
+test('evicted package continuations verify the requested URL and archive with no second download',async()=>{
+  const cache=new BuildCache('resume-test:packages',{indexedDB:null});
+  await cache.clear();
+  const url='https://example.invalid/package.tar.zst';
+  let mounted=false,fetches=0,retries=0;
+  const transport=()=>mounted?{status:'ok'}:{packagesRequired:[{url}]};
+  transport.installPackage=(expected,bytes)=>{
+    assert.equal(expected,url);
+    return mounted=bytes.length===1 && bytes[0]===3;
+  };
+  const packages=new BrowserPackages(cache,{
+    fetch:()=>{fetches++;throw new Error('unexpected retry');},
+    loadBundle:({retry})=>{assert(retry);retries++;return Uint8Array.of(3);},
+  });
+  await assert.rejects(packages.evaluate(transport,{}, {url:'unexpected',bytes:Uint8Array.of(3)}),/Missing verified dependency/);
+  assert(!mounted);
+  assert.equal((await packages.evaluate(transport,{}, {url,bytes:Uint8Array.of(0)})).status,'ok');
+  assert.equal(fetches,0);
+  assert.equal(retries,1);
+  assert.deepEqual(decodeCacheStream(await cache.load()).map(r=>r.bytes),[Uint8Array.of(3)]);
+  await cache.clear();
+});
