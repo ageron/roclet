@@ -37,3 +37,10 @@ export async function storageStatus(request=false) {
   const mb=n=>`${(n/1048576).toFixed(1)} MB`;
   return `${persistent?'Persistent storage granted':'Browser storage may be evicted'}${estimate?` · ${mb(estimate.usage??0)} used of ${mb(estimate.quota??0)}`:''}`;
 }
+
+// Only the controlling worker served this page. A waiting update cannot be
+// confirmed by the old page even when the compiler digest did not change.
+export function confirmOfflineBoot(hash) {
+  try { navigator.serviceWorker?.controller?.postMessage({type:'OFFLINE_BOOT',hash}); }
+  catch { /* Storage may be disabled. Never block the editor or retire the rollback. */ }
+}

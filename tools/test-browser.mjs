@@ -20,6 +20,7 @@ const suites=[
   ['Desktop notebook UI','edit-ui-conformance'],
   ['Compact notebook UI','edit-ui-conformance',null,'390x960'],
   ['Sharing and offline','m3-conformance'],
+  ['Offline editor across updates','edit?new=1','browser-offline-scenario.mjs',null,180000,'/roclet/'],
   ['Gist sharing','edit?new=1','browser-gist-share-probe.mjs','390x960'],
   ['Rich outputs','m5-conformance'],
   ['Plotly charts','plotly-conformance'],
