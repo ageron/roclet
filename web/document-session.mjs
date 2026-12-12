@@ -1,4 +1,5 @@
-import {compilerSlot, disposition, protocol} from './compiler-service.mjs';
+import {compilerSlot, disposition} from './compiler-service.mjs';
+import {protocol} from './compiler-wire.mjs';
 import {session} from './roc.mjs';
 import {fileChanges} from './workspace.mjs';
 const compiledModules=new WeakMap();
@@ -72,6 +73,7 @@ export class DocumentSession {
   #epoch = 1;
   #job = 0;
   #revision = 0;
+  #parent = 0;
   #build;
   #binding;
   constructor(bytes, WorkerType = Worker, slot = compilerSlot()) {
@@ -87,9 +89,9 @@ export class DocumentSession {
     this.#state = result & 7;
     return effects[result >>> 3];
   }
-  #drop() {
+  #drop(error = new DOMException('Superseded', 'AbortError')) {
     clearTimeout(this.budgetTimer);
-    this.queued?.reject(new DOMException('Superseded', 'AbortError'));
+    this.queued?.reject(error);
     this.queued = null;
   }
   #retire() {
@@ -97,6 +99,7 @@ export class DocumentSession {
     // rehydrates from the next job, never from an unacknowledged patch.
     this.#epoch++;
     this.#revision = 0;
+    this.#parent = 0;
     this.#binding = null;
     this.files = null;
     this.memoryBytes = 0;
@@ -105,11 +108,12 @@ export class DocumentSession {
     worker?.terminate();
   }
   #terminate(error = new DOMException('Stopped', 'AbortError')) {
-    this.#drop();
+    this.#drop(error);
     const pending = this.pending;
     this.pending = null;
     this.slot.close(this);
     if (pending) {
+      clearTimeout(pending.deadline);
       this.slot.release(pending);
       pending.controller.abort();
       pending.reject(error);
@@ -128,6 +132,14 @@ export class DocumentSession {
       const effect = this.#step(options.queue ? event.automatic : event.manual);
       if (effect === 'restart') this.#terminate();
       if (effect !== 'enqueue') return this.#dispatch(job);
+      // Supersede an automatic intent that has yet to claim the slot
+      // without giving up its place in the fairness queue.
+      if (this.pending.options.queue && !this.pending.running && !this.pending.ticket) {
+        this.clearQueued();
+        this.pending.reject(new DOMException('Superseded', 'AbortError'));
+        Object.assign(this.pending,job);
+        return;
+      }
       this.#drop();
       this.queued = job;
       this.#armBudget();
@@ -162,6 +174,13 @@ export class DocumentSession {
     this.#terminate(error);
   }
 
+  #watch(owner, delay = owner.options.timeout ?? 60000) {
+    clearTimeout(owner.deadline);
+    owner.deadline = setTimeout(() => {
+      this.#fail(owner, new DOMException('Compiler timed out', 'TimeoutError'));
+    },delay);
+  }
+
   #start(owner, switched, bundle) {
     const {options, id} = owner;
     const fail = error => this.#fail(owner,error);
@@ -177,6 +196,7 @@ export class DocumentSession {
       this.started = performance.now();
       owner.running = true;
       this.#armBudget();
+      this.#watch(owner);
       if (!bundle) options.onDispatch?.();
       if (owner.controller.signal.aborted) return;
       const fresh = !this.worker;
@@ -193,38 +213,49 @@ export class DocumentSession {
         if (fresh) this.#build = prepared.compilerDigest ?? 'inline';
         const ticket = owner.ticket = Object.freeze({
           protocol, session:this.#id, notebook, generation, epoch:this.#epoch, job:id,
-          input:id, base:this.#revision, target, build:this.#build,
+          input:id, parent:this.#parent, base:this.#revision, target, build:this.#build,
         });
         worker.onmessage = ({data}) => {
           if (owner !== this.pending || ticket.epoch !== this.#epoch) return;
           const receipt = disposition(ticket, data?.ticket);
           if (receipt === 'stale') return;
           if (receipt !== 'current') return fail(new Error('Invalid compiler receipt'));
-          this.#receive(data, owner);
+          try { this.#receive(data, owner); } catch (error) { fail(error); }
         };
         owner.metrics = {queueMs:this.started-owner.received, switched:+switched, fresh:+fresh};
-        worker.postMessage({...message, ...prepared, ticket});
+        worker.postMessage({...message, ...prepared, ticket}, bundle ? [bundle.bytes.buffer] : []);
       };
       worker.onerror = error => { if (worker === this.worker) fail(new Error(error.message)); };
       worker.onmessageerror = () => { if (worker === this.worker) fail(new Error('Unreadable compiler response')); };
-      if (fresh && this.WorkerType === globalThis.Worker) {
+      if (fresh && globalThis.Worker && worker instanceof globalThis.Worker) {
         prepareCompiler(this.bytes).then(send).catch(fail);
       } else send({bytes:fresh ? this.bytes : undefined});
     } catch (error) { fail(error); }
   }
 
   #receive(data, owner) {
-    const effect = this.#step(workerEvent(data), owner);
+    const op = workerEvent(data);
+    if (op === event.choose && owner.prompts?.has(data.packageNeeded.token)) return;
+    if (op === event.finished && (!data.result || typeof data.result !== 'object'))
+      throw new Error('Invalid compiler result');
+    const effect = this.#step(op, owner);
     const {onPackageWaiting, onPackageProgress, loadPackage} = owner.options;
     switch (effect) {
       case 'report': return onPackageProgress?.(data.packageProgress);
       case 'pause':
       case 'resume':
+        // Package fetches have their own 45s bound. Leave a watchdog for
+        // workers that die without reporting a network failure.
+        this.#watch(owner,this.waiting ? 60000 : undefined);
         this.#syncBudget();
         return onPackageWaiting?.(this.waiting, {kind:'download'});
       case 'prompt': {
         const {packageNeeded} = data, {signal} = owner.controller;
         const fail = error => this.#fail(owner, error, false);
+        if (!packageNeeded.token || typeof packageNeeded.token !== 'string' || typeof packageNeeded.url !== 'string')
+          throw new Error('Invalid package continuation');
+        (owner.prompts ??= new Set()).add(packageNeeded.token);
+        clearTimeout(owner.deadline);
         if (!loadPackage) return fail(new Error(`Cannot download Roc package ${packageNeeded.url}: ${packageNeeded.error}`));
         this.#syncBudget();
         // A file chooser must not monopolize the shared slot. The selected
@@ -237,12 +268,15 @@ export class DocumentSession {
           return loadPackage({...packageNeeded, signal});
         }).then(bytes => {
           if (signal.aborted) return;
-          const bundle = {url:packageNeeded.url, token:packageNeeded.token, bytes:bytes.slice()};
+          if (!(bytes instanceof Uint8Array) || !session(24,Math.min(bytes.length,0xffffffff)))
+            throw new Error('Invalid or oversized package file');
+          const bundle = {from:owner.ticket,url:packageNeeded.url,token:packageNeeded.token,bytes:bytes.slice()};
           this.slot.admit(this,owner,switched=>{
             if (this.#step(event.selected, owner) !== 'submit') return;
             owner.running = true;
             this.#syncBudget();
-            onPackageWaiting?.(false);
+            this.#watch(owner);
+            try { onPackageWaiting?.(false); } catch (error) { return fail(error); }
             if (signal.aborted) return;
             if (!this.worker) return this.#start(owner, switched, bundle);
             try {
@@ -256,9 +290,11 @@ export class DocumentSession {
         return this.#terminate(Object.assign(new Error(data.error), {name:data.errorName ?? 'Error',compilerLost:!!data.compilerLost}));
       case 'publish':
       case 'drain':
+        clearTimeout(owner.deadline);
         this.pending = null;
         this.files = owner.files;
         this.#revision = owner.ticket.target;
+        this.#parent = owner.id;
         this.memoryBytes = data.transportMetrics?.memoryBytes ?? 0;
         this.slot.release(owner);
         owner.controller.abort();

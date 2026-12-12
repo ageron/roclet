@@ -76,7 +76,15 @@ export class BrowserPackages {
     } catch(error) {await reader.cancel().catch(()=>{});throw error;}
     finally {reader.releaseLock();}
   }
-  async install(transport,url) {
+  async install(transport,url,resumed) {
+    // A user-selected archive may arrive after slot eviction. Only the same
+    // compiler-resolved URL can consume it. Check the content hash before
+    // caching, and do not issue another automatic download.
+    if (resumed) {
+      await this.load();
+      try { await this.remember(transport,url,resumed.bytes); return 'loaded'; }
+      catch (error) { return this.prompt(transport,url,error,true); }
+    }
     const path=await packageKey(url);
     if(await this.restore(transport,url,path))return 'cached';
     let failure;
@@ -111,22 +119,34 @@ export class BrowserPackages {
       return await download();
     } catch(error) {failure=error;}
     finally {this.onDownload(false);}
+    return this.prompt(transport,url,failure,false);
+  }
+  async prompt(transport,url,failure,retry) {
     if(!this.loadBundle) throw new Error(`Cannot download Roc package ${url}: ${failure.message}`);
-    let retry=false;
     for(;;) {
       const bytes=await this.loadBundle({url,error:failure.message,retry});
       try {await this.remember(transport,url,bytes);return 'loaded';}
       catch(error) {failure=error;retry=true;}
     }
   }
-  async evaluate(transport,request) {
+  async evaluate(transport,request,resumed) {
     const installed=new Set();
     for(;;) {
       const result=await transport(request),required=result.packagesRequired;
-      if(!required?.length) return result;
+      if (!required?.length) {
+        if (resumed) throw new Error('Unexpected package continuation');
+        return result;
+      }
       for(const url of new Set(required.map(packageRequest=>packageRequest.url))) {
         if(typeof url!=='string' || installed.has(url)) throw new Error(`Compiler could not resolve installed package: ${url}`);
-        await this.install(transport,url);installed.add(url);
+        if (resumed && url !== resumed.url) {
+          if (!await this.restore(transport,url,await packageKey(url)))
+            throw new Error('Missing verified dependency during package recovery');
+        } else {
+          await this.install(transport,url,resumed);
+          resumed = null;
+        }
+        installed.add(url);
       }
     }
   }

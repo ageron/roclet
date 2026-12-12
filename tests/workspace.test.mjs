@@ -160,7 +160,7 @@ test('session pauses for file selection and rejects stale selections after worke
   const workers=[];class Worker {constructor(){this.sent=[];workers.push(this);} postMessage(data){this.sent.push(data);} terminate(){this.terminated=true;}}
   const session=new DocumentSession(new ArrayBuffer(1),Worker),waiting=[];let select,signal;
   const request=session.request({source:'one'},{onPackageWaiting:value=>waiting.push(value),loadPackage:details=>{signal=details.signal;return new Promise(resolve=>{select=resolve;});}});
-  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageNeeded:{url:'https://packages.invalid/main.tar.zst',error:'Failed to fetch'}}});
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageNeeded:{token:'test',url:'https://packages.invalid/main.tar.zst',error:'Failed to fetch'}}});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(signal.aborted,false);assert(session.pending);assert.deepEqual(waiting,[true]);
   select(new Uint8Array([1]));await new Promise(resolve=>setImmediate(resolve));
@@ -168,7 +168,7 @@ test('session pauses for file selection and rejects stale selections after worke
   workers[0].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});assert.equal((await request).status,'ok');assert(signal.aborted);
   let late;
   const cancelled=session.request({source:'two'},{loadPackage:details=>{signal=details.signal;return new Promise(resolve=>{late=resolve;});}});
-  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageNeeded:{url:'https://packages.invalid/other.tar.zst'}}});await new Promise(resolve=>setImmediate(resolve));
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageNeeded:{token:'test',url:'https://packages.invalid/other.tar.zst'}}});await new Promise(resolve=>setImmediate(resolve));
   const rejection=assert.rejects(cancelled,{name:'AbortError'});session.stop();await rejection;assert(signal.aborted);
   const count=workers[0].sent.length;late(new Uint8Array([9]));await new Promise(resolve=>setImmediate(resolve));assert.equal(workers[0].sent.length,count);
 });
