@@ -167,6 +167,17 @@ async function faults() {
   }
   try {
     const doc = open(FaultWorker);
+    const path = '/workspace/test.bin';
+    const blob = new Blob(['a']);
+    const digest = await sha256(await blob.arrayBuffer());
+    const read = file => doc.request(evaluate('out_value = 1',[{path,blob:file,sha256:digest}]));
+    assert.equal((await read(blob)).transportMetrics.fileBytes,1);
+    assert.equal((await read(new Blob(['a']))).transportMetrics.fileBytes,0);
+    await assert.rejects(read(new Blob(['b'])),/Attachment hash mismatch/);
+    assert(!doc.worker);
+    await assert.rejects(read(new Blob(['c'])),/Attachment hash mismatch/);
+    assert(!doc.worker);
+    report('PASS replacement handles with the same digest are checked before reuse and on fresh mount');
     const before = evaluate('out_value = 1',[{path:'/workspace/drop.txt',source:'drop'}]);
     const after = imported(8);
     after.files.push({path:'/workspace/added.txt',source:'added'});
