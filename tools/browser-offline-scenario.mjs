@@ -13,7 +13,7 @@ export default async function ({evaluate,send,base}) {
   });
 }
 
-export async function checkOffline({evaluate,go,setOffline,base}) {
+export async function checkOffline({evaluate,go,setOffline,base,beforeRollback}) {
   const wait=async (condition,label)=>{
     for(let attempt=0;attempt<600;attempt++) {
       try {if(await evaluate(condition)) return;}
@@ -57,6 +57,7 @@ export async function checkOffline({evaluate,go,setOffline,base}) {
     await wait(ready+' && location.search.includes('+JSON.stringify(query.split('&')[0])+')','Startup '+query);
   };
   await install();
+  await beforeRollback?.();
   await navigate('test=rollback&controller=previous#editor',true);
   await wait(`navigator.serviceWorker.controller && !location.search.includes('controller') &&
     location.hash==='#editor' && document.lastChild.nodeValue==='previous editor'`,'Whole-release rollback and redirect');
