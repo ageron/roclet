@@ -50,3 +50,18 @@ test('same-id reopen invalidates a delayed file read and save picker', async()=>
   await assert.rejects(saving,/notebook changed/);
   assert.equal(h.writes,0);
 });
+
+test('pending input blocks a picker and aborts a write before commit',async()=>{
+  const {files,n,h}=await opened();
+  n.pendingInput=true;
+  await assert.rejects(files.save(n,()=>assert.fail('opened picker'),{as:true}),/notebook changed/);
+  n.pendingInput=false;
+  let aborted=false;
+  h.createWritable=async()=>({
+    write:async()=>{n.pendingInput=true;},
+    close:()=>assert.fail('committed stale text'),
+    abort:async()=>{aborted=true;},
+  });
+  await assert.rejects(files.save(n),/notebook changed/);
+  assert(aborted);
+});

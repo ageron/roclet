@@ -24,7 +24,14 @@ test('a workspace observation is passive and commands cannot cross a changed pan
   publish();
   assert.equal(observations.length,1);
   assert(!JSON.stringify(observations).includes('private'));
+  bench.holdScheduling=true;
+  command({...before,id:'open-local'});
+  bench.holdScheduling=false;
+  left.notebook.pendingInput=true;
+  command({...before,id:'save'});
+  left.notebook.pendingInput=false;
   bench.active=right;
+  command({...before,id:'new'});
   publish();
   command({...before,id:'open-local'});
   bench.active=left;
@@ -40,6 +47,9 @@ test('a workspace observation is passive and commands cannot cross a changed pan
   assert.deepEqual(commands,[]);
   command({...reopened,id:'undo'});
   assert.deepEqual(commands,['undo']);
+  bench.disposed=true;
+  command({...reopened,id:'open-local'});
+  bench.disposed=false;
   stop();
   command({...reopened,id:'open-local'});
   assert.deepEqual(commands,['undo']);

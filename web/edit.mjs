@@ -44,7 +44,7 @@ const preferences = { engineDetails: readPreference(storage, engineDetailsKey) }
 // Header commands act on the active panel.
 const active = () => bench.active;
 export const workbench = () => bench;
-const ready = () => document.documentElement.dataset.startup === 'ready';
+const ready = () => bench && !bench.disposed && !bench.holdScheduling && document.documentElement.dataset.startup === 'ready';
 // The Recent notebooks dialog lists drafts for the panel active when it was
 // opened. Opening goes through the workbench, so a draft already open in the
 // other panel is refused there with Go to it and an independent copy.
@@ -93,6 +93,8 @@ async function refreshLibrary() {
         const index = [...list.children].indexOf(row);
         remove.disabled = true;
         try {
+          if (!ready() || !$('recent-dialog').open || token !== libraryToken) return;
+          check();
           await target.store.removeFromRecents(record.id);
           await refreshLibrary();
           if ($('recent-dialog').open) (list.children[Math.min(index, list.children.length - 1)]?.querySelector('.remove-recent') ?? $('recent-dialog').querySelector('[data-close]')).focus();
@@ -203,6 +205,7 @@ async function openLocal(target,handle) {
   await localFiles.open(target.notebook,handle);
 }
 function closePanel(slot) {
+  if (!ready()) return;
   const right = bench.right, target = bench.panel(slot);
   if (!right) return;
   if (slot === 'left' && right.notebook.canUndo && !confirm(`Close “${bench.left.title}”? “${right.title}” moves to the left and its undo history is lost.`)) return;
@@ -252,11 +255,12 @@ function bind() {
     dialog.showModal();
     $('gist-form').onsubmit = async event => {
       event.preventDefault();
-      if (button.disabled) return;
+      if (!ready() || button.disabled || !dialog.open) return;
       const submission = $('gist-form').onsubmit;
       const pending = () => dialog.open && $('gist-form').onsubmit === submission;
       button.disabled = true; $('gist-status').textContent = 'Loading Gist…';
       try {
+        check();
         const record = await loadGist($('gist-url').value, {filename:$('gist-file').value.trim() || undefined});
         if (!pending()) return;
         check();
@@ -295,7 +299,7 @@ function bind() {
   let importing;
   $('open').onclick = () => {
     const target = active();
-    if (!target.notebook.state) return false;
+    if (!ready() || !target.notebook.state || target.notebook.pendingInput) return false;
     importing = {target, check:bench.guard(target)};
   };
   $('open').oncancel = () => { importing = null; };
@@ -303,7 +307,7 @@ function bind() {
     const file = $('open').files[0], target = importing?.target ?? active();
     const check = importing?.check ?? bench.guard(target);
     importing = null; $('open').value = '';
-    if (!file || !target.notebook.state) return;
+    if (!ready() || !file || !target.notebook.state || target.notebook.pendingInput) return;
     return target.perform(async () => {
       if (file.name.toLowerCase().endsWith('.zip')) {
         if (file.size > bundleLimit) throw new Error('Roclet bundles are limited to 40 MiB.');
@@ -321,7 +325,15 @@ function bind() {
       if (target === active()) target.focusSelection();
     });
   };
-  toolbarActions['preview'] = () => perform(async () => { const result = await notebook().inspect('export', 'roc'); $('generated').textContent = result.source; closeMenus(); $('generated-dialog').showModal(); });
+  toolbarActions['preview'] = () => perform(async () => {
+    const target = active(), check = bench.guard(target);
+    const result = await target.notebook.inspect('export', 'roc');
+    check();
+    if (target !== active()) return;
+    $('generated').textContent = result.source;
+    closeMenus();
+    $('generated-dialog').showModal();
+  });
   // Dialogs are shared by the page and bound to the panel active when opened.
   const showProjectFile = (target, path) => {
     const files=target.notebook.state.files ?? [], select=$('project-select'); select.replaceChildren();
@@ -469,24 +481,33 @@ try {
   // disposes every panel and the shared highlighter.
   let checkingDisk=false;
   const checkDisk=async()=>{
-    if(!serverProject || checkingDisk || bench.holdScheduling)return;
+    if(!serverProject || checkingDisk || !ready())return;
     checkingDisk=true;
     try {for(const target of bench.panels) {
       const state=target.notebook.state,binding=state && localFiles.get(state);
-      if(!binding?.handle.serverPath)continue;
+      if (!ready()) return;
+      if (!binding?.handle.serverPath || target.notebook.pendingInput) continue;
       const file=await binding.handle.getFile();
+      if (!ready() || !bench.panels.includes(target) || target.notebook.state !== state) continue;
       if(file.exists===false){target.notice('This file no longer exists on disk. Your browser draft is still available; use Save as.');continue;}
       const disk=await file.text();
+      if (!ready() || !bench.panels.includes(target) || target.notebook.pendingInput) continue;
       const action = diskChange(target.notebook.state === state, disk !== binding.source, state.revision === binding.revision);
       if (action === 'ignore') continue;
       if (action === 'reload') {
         await localFiles.open(target.notebook,binding.handle);target.render('document');target.notice('Reloaded changes made on disk.');
       } else target.notice('This file changed on disk. Your unsaved edits are preserved; use Save as to keep both versions.');
-    }}catch(error){bench.left.notice(error.message);}finally{checkingDisk=false;}
+    }}catch(error){if (ready() && error.name !== 'AbortError') bench.left.notice(error.message);}finally{checkingDisk=false;}
   };
   addEventListener('focus',checkDisk);
-  notebook.dispose=()=>{removeEventListener('focus',checkDisk);highlighter.dispose();bench.dispose();studio.unmount();};
-  bind();
+  notebook.dispose=()=>{
+    if (bench.disposed) return;
+    $('notebook-app').inert=true;
+    removeEventListener('focus',checkDisk);
+    highlighter.dispose();
+    bench.dispose();
+    studio.unmount();
+  };
   const layout = parseLayout(location.href);
   const launch = new URL(location.href);
   const id = launch.searchParams.get('notebook'), fresh = launch.searchParams.get('new') === '1';
@@ -532,12 +553,14 @@ try {
   if (layout.right?.error) panel.notice(`The side panel could not be opened: ${layout.right.error}`);
   else if (layout.right) await bench.open('right', layout.right, { focus:false });
   if (layout.right) bench.replaceUrl(bench.panels.length === 2 ? bench.ids() : {});
+  if (bench.disposed) throw new DOMException('Workbench closed', 'AbortError');
+  bind();
   $('notebook-app').inert = false;
   document.documentElement.dataset.startup = 'ready';
   document.documentElement.dataset.ready = 'true';
   bench.holdScheduling = false;
   await checkDisk();
-  for (const target of bench.panels) target.notebook.resumeScheduling();
+  if (!bench.disposed) for (const target of bench.panels) target.notebook.resumeScheduling();
   return notebook;
 } catch (error) {
   // A compiler download can fail before the Signals mount resolves.

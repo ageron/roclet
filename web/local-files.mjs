@@ -39,9 +39,10 @@ export class LocalFiles {
     const {id,revision,format}=notebook.state, generation=notebook.captureGuard?.()?.generation;
     const sameSession=()=>notebook.state.id===id && notebook.captureGuard?.()?.generation===generation;
     const current=this.get(notebook.state);
-    const unchanged=()=>{if(!sameSession() || notebook.state.revision!==revision)throw new Error('The notebook changed during saving. Save again to write the latest version.');};
+    const unchanged=()=>{if(notebook.pendingInput || !sameSession() || notebook.state.revision!==revision)throw new Error('The notebook changed during saving. Save again to write the latest version.');};
     let writable;
     try {
+      unchanged();
       // Invoke the picker before any asynchronous compilation loses user activation.
       const handle=reuseFile(as, current, format) ? current.handle : await pick();
       unchanged();
@@ -51,6 +52,7 @@ export class LocalFiles {
       const same=current && await handle.isSameEntry(current.handle);
       if(same && disk!==current.source)throw new Error('This file changed outside Roclet. Open it again to load those changes, or use Save as to keep your version in a different file.');
       if(handle.queryPermission && await handle.queryPermission({mode:'readwrite'})!=='granted') {
+        unchanged();
         if(await handle.requestPermission({mode:'readwrite'})!=='granted')throw new Error('File write permission was not granted. Your browser draft is still available.');
       }
       unchanged();
@@ -62,11 +64,12 @@ export class LocalFiles {
       writable=await handle.createWritable();
       unchanged();
       await writable.write(result.source);
+      unchanged();
       await writable.close();writable=null;
       if(sameSession())await this.bind(notebook,handle,result.source,revision,format);
       else if(notebook.state.id!==id)this.bindings.set(id,{handle,source:result.source,revision,format});
       // A completed disk write is also a recovery copy if browser storage fails.
-      if(sameSession() && notebook.state.revision===revision)notebook.markDownloaded?.();
+      if(!notebook.pendingInput && sameSession() && notebook.state.revision===revision)notebook.markDownloaded?.();
       return handle.name;
     } finally {
       if(writable)await writable.abort().catch(()=>{});
