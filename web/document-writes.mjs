@@ -1,4 +1,5 @@
-import {EditorSelection,Text} from '@codemirror/state';
+import {ChangeSet,EditorSelection,Text} from '@codemirror/state';
+import {admissible,ranges} from './document-port.mjs';
 import {CellEditor} from './cell-editor.mjs';
 import {Notebook,newDraft,makeCell} from './edit-model.mjs';
 import {DraftStore} from './edit-store.mjs';
@@ -187,6 +188,62 @@ async function crossSession() {
     assert(!notebook.canUndo);
   } finally {editor.destroy();}
 }
+function rangeGrowth() {
+  // Count the actual CM -> Roc data, with setup and CM's own selection
+  // normalization separate from the reads performed by the range adapter.
+  for (const size of [64,128,256,512,1024]) {
+    const before=Text.of(['x'.repeat(size*2)]);
+    const cursor=i=>EditorSelection.cursor(2*i);
+    const coincident=EditorSelection.create(Array.from({length:size},()=>cursor(0)));
+    assert.equal(coincident.ranges.length,1);
+    const total={};
+    for(const [name,changes,selection] of [
+      ['carets',Array.from({length:size},(_,i)=>({from:i*2,to:i*2+1,insert:'y'})),
+        EditorSelection.create(Array.from({length:size},(_,i)=>cursor(i)),size>>1)],
+      ['coincident',{from:0,insert:'x'},coincident],
+      ['combining',{from:0,insert:'a'+'\u0301'.repeat(size)},EditorSelection.single(size+1)],
+      ['paste',{from:0,insert:'🙂'.repeat(size*128)},EditorSelection.single(size*256)],
+    ]) {
+      const patch=ChangeSet.of(changes,before.length), after=patch.apply(before);
+      // Both TextNode.sliceString and Text.toString read leaf slices.
+      // Count each materialized unit once at that boundary.
+      const leaf=Object.getPrototypeOf(before), slice=leaf.sliceString;
+      let copied=0;
+      leaf.sliceString=function(...args){const s=slice.apply(this,args);copied+=s.length;return s;};
+      try {
+        const words=ranges(before,after,patch,selection.toJSON());
+        assert(admissible(words));
+        assert.equal(words[3],selection.mainIndex);
+        const inserted=name==='paste'?size*256:name==='combining'?size+1:name==='carets'?size:1;
+        assert(copied<=inserted+8*selection.ranges.length);
+        assert.equal(words.length,4+6*selection.ranges.length);
+        total[name]={copied,portBytes:words.length*4};
+      } finally {leaf.sliceString=slice;}
+    }
+    report(JSON.stringify({size,...total}));
+  }
+}
+async function historyCost() {
+  await load('');
+  const editor=new CellEditor(document.body,{
+    onChange:(snapshot,phase,selection)=>notebook.editCell(0,snapshot,phase,selection),
+  });
+  const original=Text.prototype.toString;
+  let exposed=0;
+  Text.prototype.toString=function(){exposed+=this.length;return original.call(this);};
+  try {
+    for(let size=1;size<=128;size++) {
+      notebook.endGroup();
+      editor.view.dispatch({changes:{from:size-1,insert:'x'}});
+      assert.equal(notebook.history.length,Math.min(size,100));
+      if([8,16,32,64,128].includes(size)) report(JSON.stringify({groups:size,history:notebook.history.length,exposed}));
+    }
+    assert(exposed<=128*3,'Checkpointing flattened old versions');
+    await notebook.flushEdits();
+    assert.equal(writes.length,1);
+    assert.equal(notebook.history[0].cells[0].source.length,28);
+  } finally {Text.prototype.toString=original;editor.destroy();}
+}
 async function cumulative() {
   for (const size of [256,512,1024,2048,4096]) {
     await load('');
@@ -219,6 +276,8 @@ try {
   report('CodeMirror, selection, CRLF, emoji, rejected batches, composition and stale bases');
   await crossSession();
   report('An edit prepared before reopen cannot write through an identical cell and revision');
+  rangeGrowth();
+  await historyCost();
   await cumulative();
   status.textContent='PASS';
   document.documentElement.dataset.result='pass';
