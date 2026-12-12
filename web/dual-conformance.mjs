@@ -425,10 +425,10 @@ try {
   // Neither the replacement nor the newly active notebook may receive it.
   await show('left');
   const originalFetch=bench.fetch, originalLoad=bench.load;
-  let releaseExample, opening;
+  let releaseExample, exampleRequest;
   try {
     bench.fetch=()=>new Promise(resolve=>{releaseExample=resolve;});
-    bench.load=(...args)=>opening=originalLoad.apply(bench,args);
+    bench.load=(...args)=>exampleRequest=originalLoad.apply(bench,args);
     $('rich-example').click();
     await until(()=>releaseExample,'example request');
     await show('right');
@@ -436,7 +436,7 @@ try {
     const revision=R().state.revision;
     await L().replace({...structuredClone(L().state),title:'Reopened'});
     releaseExample(new Response('# %%\nout_1 = 3'));
-    assert.equal(await opening.then(()=>'opened',error=>error.name),'AbortError');
+    assert.equal(await exampleRequest.then(()=>'opened',error=>error.name),'AbortError');
     assert.deepEqual(bench.ids(),ids);
     assert.equal(L().state.title,'Reopened');
     assert.equal(R().state.revision,revision);
