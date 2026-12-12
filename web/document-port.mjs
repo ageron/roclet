@@ -40,31 +40,29 @@ export function replacement(before, source, positions) {
     0, before.length, source.length, +source.isWellFormed(), ...selectionWords(positions)];
 }
 
-// CM counts one UTF-16 unit per newline. Only CR and CRLF need entries.
-// Positions in this table belong to a particular immutable editor tree.
-export function lineEndings(source) {
-  const endings = [];
-  let extra = 0;
-  for (const match of source.matchAll(/\r\n?/g)) {
-    endings.push({at:match.index-extra, raw:match[0]});
-    extra += match[0].length-1;
-  }
-  return endings;
+// A parallel, persistent Text has one two-unit row per surface newline.
+// LF-only cells need no index. CM's own line tree locates the changed rows,
+// so editing the first character does not shift every later CRLF offset.
+const endings = {L:'\n', R:'\r', C:'\r\n'};
+export function lineEndings(source, Text) {
+  if (!source.includes('\r')) return null;
+  const rows = Array.from(source.matchAll(/\r\n?|\n/g), ([line])=>line==='\n'?'L':line==='\r'?'R':'C');
+  return {Text, convention:rows[0], tree:Text.of([...rows,''])};
 }
-function shiftEndings(endings, changes) {
-  if (!endings.length) return endings;
-  let i=0, shift=0;
-  const result=[];
-  for (let j=4;j<4+changes[2]*4;j+=4) {
-    const from=changes[j], to=changes[j+1];
-    while (i<endings.length && endings[i].at<from) {
-      const {at,raw}=endings[i++]; result.push({at:at+shift,raw});
-    }
-    while (i<endings.length && endings[i].at<to) i++;
-    shift+=changes[j+2]-(to-from);
-  }
-  for (;i<endings.length;i++) result.push({at:endings[i].at+shift,raw:endings[i].raw});
-  return result;
+function shiftEndings(index, before, changes) {
+  if (!index) return null;
+  const {Text, convention} = index;
+  let {tree} = index, shift = 0;
+  changes.iterChanges((from,to,_start,_end,insert)=>{
+    const row = before.lineAt(from).number-1;
+    const removed = before.lineAt(to).number-1-row, added = insert.lines-1;
+    if (!removed && !added) return;
+    const at = (row+shift)*2;
+    const newRows = Text.of([...Array(added).fill(convention),'']);
+    tree = tree.replace(at, at+removed*2, newRows);
+    shift += added-removed;
+  });
+  return {Text, convention, tree};
 }
 function boundary(doc, at) {
   if (at===0 || at===doc.length) return true;
@@ -85,21 +83,38 @@ export function ranges(before, after, changes, positions) {
   return words;
 }
 export const admissible = words => cells([110,...words])[0]===1;
-export function editorSnapshot(doc, previous, words) {
-  const endings=shiftEndings(previous,words);
+// Bind the accepted tree to its exact v1 field. Comparing getter identity
+// avoids flattening the old document for each edit. A new binding after undo
+// or remount can compare strings once, even if the text has mixed endings.
+export function matchesBase(record, name, base) {
+  const field = Object.getOwnPropertyDescriptor(record,name);
+  return base.read ? field?.get === base.read : (record[name] ?? '') === base.initial;
+}
+
+const lengths = new WeakMap();
+export function sourceLength(record, name) {
+  const getter = Object.getOwnPropertyDescriptor(record,name)?.get;
+  return lengths.get(getter) ?? record[name]?.length ?? 0;
+}
+
+function lazyText(doc, index) {
   let text;
   function read() {
     if (text!==undefined) return text;
-    const normalized=doc.toString();
-    if (!endings.length) return text=normalized;
-    let from=0;
-    const parts=[];
-    for (const {at,raw} of endings) {
-      parts.push(normalized.slice(from,at),raw);
-      from=at+1;
-    }
-    parts.push(normalized.slice(from));
-    return text=parts.join('');
+    if (!index) return text = doc.toString();
+    const rows = index.tree.toString(), parts=[];
+    let i=0;
+    for (const chunk of doc) parts.push(chunk==='\n' ? endings[rows[i++ * 2]] : chunk);
+    return text = parts.join('');
   }
-  return {read,words,endings};
+  lengths.set(read,doc.length + (index ? doc.lines-1 : 0));
+  return read;
+}
+export function editorSnapshot(base, before, doc, changes, positions) {
+  if (before !== base.doc) throw new Error('The editor base changed.');
+  const words = ranges(before,doc,changes,positions);
+  if (!admissible(words)) throw new Error('Invalid edit range or size.');
+  const index = shiftEndings(base.index,before,changes);
+  const read = lazyText(doc,index);
+  return {read,words,base,next:{read,doc,index}};
 }

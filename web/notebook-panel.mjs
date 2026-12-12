@@ -82,6 +82,22 @@ export class NotebookPanel {
     };
     // Automatic checks and runs wait until the panel's first document is shown.
     const notebook = this.notebook = new Notebook(bytes, store, {onChange:reason=>{reflect(reason);onChange(panel,reason);},loadPackage,deferScheduling:true});
+    const onComposition = active => {
+      composing = active;
+      notebook.composition(active);
+    };
+    const onConflict = (error,doc) => {
+      notebook.rejectInput();
+      notice(`${error.message} Editing paused. Save the visible text before reloading.`, [
+        ['Download pending text', () => {
+          const link = document.createElement('a');
+          link.download = 'pending-edit.txt';
+          link.href = URL.createObjectURL(new Blob([doc.toString()],{type:'text/plain;charset=utf-8'}));
+          link.click();
+          setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+        }],
+      ]);
+    };
     let previousRun = panelText.status(notebook.status, false, false).stale;
     function markPrevious(block, kind) {
       block.dataset.stale = 'true';
@@ -371,13 +387,13 @@ export class NotebookPanel {
         completions:prefix=>completionOptions(notebook.result ?? notebook.lastChecked,prefix),
         onRename:position=>openRename(index(),position),
         onFocus:()=>{ selection.edit(cell.key); renderSelection(); },
-        onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editCell(index(),value,isComposing || composing,positions),
+        onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editCell(index(),value,isComposing,positions,{...notebook.delivery(index()),cellKey:cell.key}),
         onSelection: positions => {
           // Restoring a saved selection in the constructor is not a user edit.
           if (!cards.has(cell.key) || index() < 0) return;
           notebook.selectCell(index(),positions);
         },
-        onComposition:value=>{ composing=value; if(value) notebook.pauseScheduling(); else notebook.schedule(); },
+        onComposition,onConflict,
         adjacent:(forward,goal)=>{
           const next = selection.adjacent(cell.key, forward);
           if (next === null) { editHeader(goal); return true; }
@@ -583,7 +599,7 @@ export class NotebookPanel {
       // Engine details describe the panel's last completed response.
       if (notebook.result?.workerMs != null) panel.lastResponse = notebook.result;
       part('engine-status').hidden = !panel.preferences.engineDetails; part('engine-status').textContent = engineDetails(panel.lastResponse);
-      const save = panelText.save(localFiles.status(s), notebook.saveStatus);
+      const save = panelText.save(localFiles.status(s), notebook.pendingInput?'Pending editor input · not saved':notebook.saveStatus);
       part('save-status').textContent = part('save-status').title = save.text;
       part('save-status').className = save.error ? 'error' : '';
       part('notebook').hidden = s.mode !== 'notebook'; part('source-pane').hidden = s.mode !== 'source';
@@ -616,7 +632,7 @@ export class NotebookPanel {
     const sourceEditor=new CellEditor(part('source'),{highlighter,
       label:'Roclet notebook source',onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editSource(value,isComposing || composing,positions),
       onSelection:positions=>{if(notebook?.state) {notebook.selectSource(positions);}},
-      onComposition:value=>{composing=value;if(value) notebook.pauseScheduling();else notebook.schedule();},
+      onComposition,onConflict,
     });
     const headerEditor=new CellEditor(part('app-header-source'),{highlighter,label:'Roc app header',
       onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editPreamble(value,isComposing || composing,positions),
@@ -626,7 +642,7 @@ export class NotebookPanel {
         notebook.finishEditing();editCell(first);cards.get(first)?.editor.enter(true,goal);return true;
       },
       onSelection:positions=>{if(notebook?.state){notebook.selectHeader(positions);}},
-      onComposition:value=>{composing=value;if(value)notebook.pauseScheduling();else notebook.schedule();},
+      onComposition,onConflict,
     });
     this.sourceEditor = sourceEditor; this.headerEditor = headerEditor;
 
@@ -799,8 +815,10 @@ export class NotebookPanel {
       }
     };
     const flush = () => { if (document.hidden) void notebook.flushEdits(); };
+    const pageHide = () => void notebook.flushEdits();
+    window.addEventListener('pagehide',pageHide);
     document.addEventListener('visibilitychange',flush);
-    this.disposeEditors = () => { document.removeEventListener('visibilitychange',flush); cancelAnimationFrame(resultsFrame);titleSize.disconnect(); searchWorker?.terminate();clearTimeout(searchTimer);clearTimeout(searchRefresh);searchGeneration++; sourceEditor.destroy(); headerEditor.destroy(); for (const view of cards.values()) {view.editor.destroy();for(const rich of view.results.querySelectorAll('.rich-output'))rich.dispose?.();} };
+    this.disposeEditors = () => { window.removeEventListener('pagehide',pageHide); document.removeEventListener('visibilitychange',flush); cancelAnimationFrame(resultsFrame);titleSize.disconnect(); searchWorker?.terminate();clearTimeout(searchTimer);clearTimeout(searchRefresh);searchGeneration++; sourceEditor.destroy(); headerEditor.destroy(); for (const view of cards.values()) {view.editor.destroy();for(const rich of view.results.querySelectorAll('.rich-output'))rich.dispose?.();} };
   }
   get title() { return this.notebook.state?.title || 'Untitled'; }
   get loading() { return this.root.dataset.loading === 'true'; }

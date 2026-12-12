@@ -1,5 +1,5 @@
 import {admissible, editorSnapshot, lineEndings, ranges} from './document-port.mjs';
-import { EditorState, EditorSelection, Compartment, StateEffect, StateField, Prec, Transaction } from '@codemirror/state';
+import { Text, EditorState, EditorSelection, Compartment, StateEffect, StateField, Prec, Transaction } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, rectangularSelection, crosshairCursor, Decoration, hoverTooltip } from '@codemirror/view';
 import { defaultKeymap, indentWithTab, addCursorAbove, addCursorBelow } from '@codemirror/commands';
 import { selectNextOccurrence, selectSelectionMatches, search, searchKeymap, openSearchPanel } from '@codemirror/search';
@@ -42,8 +42,44 @@ const theme=EditorView.theme({
   '.tok-code':{color:'var(--number, #9a5d37)'},'.tok-strike':{textDecoration:'line-through'},
 });
 export class CellEditor {
-  constructor(parent,{source='',kind='code',label='Cell source',positions,highlighter,onRejected=()=>{},onChange=()=>{},onFocus=()=>{},onSelection=()=>{},onComposition=()=>{},adjacent=()=>false,symbol=()=>null,completions=()=>[],onRename=()=>{}}={}) {
-    this.endings=lineEndings(source);
+  constructor(parent,{source='',kind='code',label='Cell source',positions,highlighter,onConflict=()=>{},onRejected=()=>{},onChange=()=>{},onFocus=()=>{},onSelection=()=>{},onComposition=()=>{},adjacent=()=>false,symbol=()=>null,completions=()=>[],onRename=()=>{}}={}) {
+    // One delivery per native transaction, including all IME pre-edits.
+    // The final DOM mutation can follow compositionend in the same task.
+    const commit = (before, changes) => {
+      const {doc,selection} = this.view.state;
+      const positions = selection.toJSON();
+      try {
+        const snapshot = editorSnapshot(this.base,before,doc,changes,positions);
+        onChange(snapshot,false,positions);
+        this.base = snapshot.next;
+      } catch (error) {
+        this.conflict = true;
+        onConflict(error,doc);
+        return;
+      }
+      this.highlighter?.request(this);
+      if (this.completion) this.completionKey(REFRESH);
+    };
+    const startComposition = () => {
+      if (this.composition) this.finishComposition();
+      this.composition = {before:this.view.state.doc};
+      onComposition(true);
+      return false;
+    };
+    this.finishComposition = () => {
+      clearTimeout(this.compositionTimer);
+      const pending = this.composition;
+      if (!pending) return;
+      this.composition = null;
+      if (this.destroyed) return;
+      onComposition(false);
+      if (pending.changes && !this.view.state.doc.eq(pending.before)) commit(pending.before,pending.changes);
+      else this.base.doc = this.view.state.doc;
+    };
+    const endComposition = () => {
+      this.compositionTimer = setTimeout(this.finishComposition,0);
+      return false;
+    };
     this.completions=completions;
     this.highlighter=highlighter; this.kind=kind; this.syncing=false; this.destroyed=false;
     this.language=new Compartment(); this.accessible=new Compartment();
@@ -72,11 +108,12 @@ export class CellEditor {
         return {pos,above:true,create:()=>{const dom=document.createElement('div');dom.className='roc-type-tooltip';dom.textContent=`${d.name} : ${d.type}`;return {dom};}};
       },{hoverTime:350}),
       this.language.of(kind==='markdown'?markdown:roc),this.accessible.of(EditorView.contentAttributes.of({'aria-label':label,'aria-multiline':'true',spellcheck:'false'})),
-      EditorView.domEventHandlers({scroll:()=>{this.closeCompletion();return false;},blur:()=>{this.closeCompletion();return false;},focus:()=>{onFocus();return false;},compositionstart:()=>{onComposition(true);return false;},compositionend:()=>{onComposition(false);return false;}}),
+      EditorView.domEventHandlers({scroll:()=>{this.closeCompletion();return false;},blur:()=>{this.closeCompletion();return false;},focus:()=>{onFocus();return false;},compositionstart:startComposition,compositionend:endComposition}),
       // Reject before committing to the view. An invalid transaction cannot
       // create a second, unsaved editor state or disturb an active selection.
       EditorState.transactionFilter.of(tr=>{
         if(this.syncing || !tr.docChanged) return tr;
+        if(this.conflict) return [];
         const words=ranges(tr.startState.doc,tr.newDoc,tr.changes,tr.newSelection.toJSON());
         if(admissible(words)) return tr;
         queueMicrotask(()=>onRejected('Edit rejected. Keep changes below 4 Mi UTF-16 units and avoid splitting a character. Your existing text is unchanged.'));
@@ -84,19 +121,19 @@ export class CellEditor {
       }),
       EditorView.updateListener.of(update=>{
         if(this.syncing) return;
-        if(update.docChanged) {
-          const positions=update.state.selection.toJSON();
-          const words=ranges(update.startState.doc,update.state.doc,update.changes,positions);
-          const snapshot=editorSnapshot(update.state.doc,this.endings,words);
-          this.endings=snapshot.endings;
-          onChange(snapshot,update.view.composing,positions);
-          this.highlighter?.request(this);
-          if(this.completion) this.completionKey(REFRESH);
+        if(this.composition) {
+          if(update.docChanged) {
+            const prior = this.composition.changes;
+            this.composition.changes = prior ? prior.compose(update.changes) : update.changes;
+          }
+          return;
         }
+        if(update.docChanged) commit(update.startState.doc,update.changes);
         else if(update.selectionSet) {this.closeCompletion();onSelection(update.state.selection.toJSON());}
       }),
     ];
     this.view=new EditorView({parent,state:EditorState.create({doc:source,extensions})}); owners.set(this.view.dom,this);
+    this.base = {doc:this.view.state.doc,initial:source,index:lineEndings(source,Text)};
     if(positions) this.restoreSelection(positions);
     this.highlighter?.request(this);
   }
@@ -107,10 +144,17 @@ export class CellEditor {
   setHidden(hidden) { if(this.dom.hidden!==hidden) { this.dom.hidden=hidden; if(!hidden) this.view.requestMeasure(); } }
   setLabel(label,description) { if(this.label===label) return; this.label=label; this.view.dispatch({effects:this.accessible.reconfigure(EditorView.contentAttributes.of({'aria-label':label,'aria-describedby':description,'aria-multiline':'true',spellcheck:'false'}))}); }
   sync(source,kind,positions) {
-    if(source!==this.source || kind!==this.kind) this.closeCompletion();
+    if(this.composition || this.conflict) return;
+    const changed = source !== (this.base.read ? this.base.read() : this.base.initial);
+    if(changed || kind!==this.kind) this.closeCompletion();
     this.syncing=true;
     try {
-      if(source!==this.source) { this.endings=lineEndings(source); this.view.dispatch({changes:{from:0,to:this.view.state.doc.length,insert:source},annotations:Transaction.addToHistory.of(false)}); if(positions) this.restoreSelection(positions); this.highlighter?.request(this); }
+      if(changed) {
+        this.view.dispatch({changes:{from:0,to:this.view.state.doc.length,insert:source},annotations:Transaction.addToHistory.of(false)});
+        this.highlighter?.request(this);
+      }
+      this.base = {doc:this.view.state.doc,initial:source,index:lineEndings(source,Text)};
+      if(positions) this.restoreSelection(positions);
       if(kind!==this.kind) { this.kind=kind; this.view.dispatch({effects:[this.language.reconfigure(kind==='markdown'?markdown:roc),colorEffect.of(Decoration.none)]}); this.highlighter?.request(this); }
     } finally { this.syncing=false; }
   }
@@ -181,5 +225,5 @@ export class CellEditor {
     if(!this.completion)return false;this.completion.dom.remove();this.completion=null;
     this.element.removeAttribute('aria-controls');this.element.removeAttribute('aria-activedescendant');return true;
   }
-  destroy() { if(this.destroyed) return; this.destroyed=true; this.closeCompletion(); this.highlighter?.cancel(this); owners.delete(this.dom); this.view.destroy(); }
+  destroy() { if(this.destroyed) return; this.destroyed=true; clearTimeout(this.compositionTimer); this.closeCompletion(); this.highlighter?.cancel(this); owners.delete(this.dom); this.view.destroy(); }
 }

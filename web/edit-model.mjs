@@ -1,4 +1,4 @@
-import {copyRecord, project, replacement} from './document-port.mjs';
+import {copyRecord, project, replacement, matchesBase, sourceLength} from './document-port.mjs';
 import {serverProject} from './server-project.mjs';
 import {inputValues, inputModule} from './input-values.mjs';
 import { DocumentSession } from './document-session.mjs';
@@ -92,6 +92,9 @@ export class Notebook {
   #projection;
   #disposed = false;
   #sequence = 0;
+  #receipt;
+  #pendingInput = false;
+  #inputConflict = false;
   #epoch = 0;
   #epochs = new WeakMap();
   #deferredSave;
@@ -123,6 +126,7 @@ export class Notebook {
   }
   #load(record) {
     this.#sequence = 0;
+    this.#receipt = null;
     this.#epoch++;
     this.state = record;
     const {timer} = this.#step(LOAD, record.revision, +!!record.autoRun, ...viewOf(record));
@@ -143,7 +147,27 @@ export class Notebook {
   get canRedo() { return !!this.#projection?.future; }
   get diagnosticsDeferred() { return this.#projection?.editing ?? false; }
   get saveVersion() { return this.#projection?.guard.saveVersion ?? 0; }
-  get savedCurrent() { return this.#projection?.saved ?? false; }
+  get savedCurrent() { return !this.#pendingInput && !!this.#projection?.saved; }
+  get pendingInput() { return this.#pendingInput; }
+  composition(active) {
+    if (this.#inputConflict) return;
+    this.#pendingInput = active;
+    if (active) {
+      this.endGroup();
+      this.pauseScheduling();
+    } else this.schedule();
+    this.emit();
+  }
+  rejectInput() {
+    this.#pendingInput = this.#inputConflict = true;
+    this.cancelPending();
+    this.emit();
+  }
+  #requireStable() {
+    if (this.#pendingInput) throw new Error(this.#inputConflict
+      ? 'Recover the pending text before continuing.'
+      : 'Finish composing text before continuing.');
+  }
   get downloadedCurrent() { return this.#projection?.downloaded ?? false; }
   get needsBundle() { return !!(this.state?.attachments?.length || this.state?.files?.length); }
   captureGuard() {
@@ -152,13 +176,14 @@ export class Notebook {
     return {...this.#projection.guard};
   }
   isCurrent(guard) {
+    if (this.#pendingInput) return false;
     if (!this.state || !guard) return !this.state && !guard;
     return this.#step(GUARD, ...stamp(guard)).effect === ALLOW;
   }
   endGroup() { if (this.state) this.#step(END_GROUP); }
-  setInputValue(key, value) {
+  setInputValue(key, value, delivery) {
     const values=inputValues({...this.state.inputValues,[key]:value});
-    return this.#write(SET_INPUT, {inputValues:values}, {group:`input:${key}`,changed:this.state.inputValues?.[key]!==value});
+    return this.#write(SET_INPUT, {inputValues:values}, {delivery,group:`input:${key}`,changed:this.state.inputValues?.[key]!==value});
   }
   get runId() { return this.#projection?.runId ?? 0; }
   get automaticActive() { return this.#projection?.automatic ?? false; }
@@ -238,6 +263,7 @@ export class Notebook {
     if (this.state) this.#step(DOWNLOAD, +complete, +!!this.state.attachments?.length, +!!this.state.files?.length);
   }
   async keep() {
+    this.#requireStable();
     const {guard, promise} = this.#beginSave();
     await promise;
     return this.#step(KEEP, ...stamp(guard)).effect === ALLOW;
@@ -257,7 +283,22 @@ export class Notebook {
     this.#epochs.set(snapshot,this.#epoch);
     this.history.push(snapshot);
     const sizes = this.history.map(record => {
-      if (!this.historySizes.has(record)) this.historySizes.set(record, JSON.stringify(record).length);
+      if (!this.historySizes.has(record)) {
+        // Text is immutable. A conservative upper bound on JSON escaping
+        // avoids materializing lazy trees whenever an undo group closes.
+        const metadata = copyRecord(record);
+        let units = sourceLength(record,'source') + sourceLength(record,'preamble');
+        delete metadata.source;
+        delete metadata.preamble;
+        metadata.cells = record.cells.map(cell=>{
+          units += sourceLength(cell,'source');
+          const copy = copyRecord(cell);
+          delete copy.source;
+          return copy;
+        });
+        this.historySizes.set(record, Math.min(0xffffffff,
+          JSON.stringify(metadata).length + 6*units + 16*(metadata.cells.length+2)));
+      }
       return this.historySizes.get(record);
     });
     const [drop] = cellPlan([TRIM, ...sizes]);
@@ -267,8 +308,22 @@ export class Notebook {
   // keystrokes. A retry carries the original generation/base/sequence tuple.
   #write(op, payload, {index=0, group=null, composing=false, changed=true, batch, delivery}={}) {
     if (this.#disposed) throw new DOMException('Notebook closed','AbortError');
-    const guard=this.captureGuard();
-    const {generation,revision,sequence}=delivery ?? {...guard,sequence:this.#sequence+1};
+    this.#requireStable();
+    const {generation,revision,sequence,cellKey}=delivery ?? this.delivery(index);
+    const cell = this.state.cells[index];
+    const text = payload.source ?? payload.preamble;
+    const field = op===EDIT_PREAMBLE ? 'preamble' : 'source';
+    const target = op===EDIT_CELL ? cell : this.state;
+    const retry = sequence===this.#sequence;
+    const prior = this.#receipt;
+    if (![generation,revision,sequence].every(n=>Number.isInteger(n) && n>0 && n<=0xffffffff)
+        || (op===EDIT_CELL && (!cell || cellKey!==cell.key))
+        || (!retry && text?.base && !matchesBase(target,field,text.base)))
+      throw new Error('Notebook changed or edit rejected. The original text was preserved.');
+    if (retry && (!prior || prior.op!==op || prior.index!==index || prior.group!==group
+        || prior.text!==text || prior.positions!==JSON.stringify(payload.editorSelection ?? payload.headerSelection)
+        || prior.input!==JSON.stringify(payload.inputValues)))
+      throw new Error('Edit sequence reused with different content.');
     const now=Date.now();
     const elapsed=Math.max(0,Math.min(0xffffffff,now-(this.groupAt ?? now)));
     const response=cellPlan([WRITE,this.#sequence,generation,revision,sequence,op,index,this.state.cells.length,
@@ -280,6 +335,8 @@ export class Notebook {
     const next=project(this.state,response.slice(28),payload);
     const {effect,timer}=this.#accept(response.slice(4,28));
     this.#sequence=seq;
+    this.#receipt={op,index,group,text,positions:JSON.stringify(payload.editorSelection ?? payload.headerSelection),
+      input:JSON.stringify(payload.inputValues)};
     if (effect===CHECKPOINT) this.#checkpoint();
     if (renew) this.#epoch++;
     this.group=group; this.groupAt=now; this.future=[]; this.otherFormat=null;
@@ -292,7 +349,7 @@ export class Notebook {
     this.#commit(timer,reasons[reason],!!payload.source?.read || !!payload.preamble?.read);
     return {sequence:seq,revision:this.state.revision,duplicate:false};
   }
-  delivery() { return {...this.captureGuard(),sequence:this.#sequence+1}; }
+  delivery(index=0) { return {...this.captureGuard(),cellKey:this.state.cells[index]?.key,sequence:this.#sequence+1}; }
   editCell(index, source, composing=false, positions=null, delivery) {
     const cell=this.state.cells[index];
     const batch=source.words ?? replacement(cell.source,source,positions);
@@ -410,7 +467,7 @@ export class Notebook {
       const checked=projectFiles(files),changed=JSON.stringify(state.files)!==JSON.stringify(checked);
       if(changed){
         this.setProjectFiles(checked);
-        throw new DOMException('Project changed','AbortError');
+        throw Object.assign(new DOMException('Project changed','AbortError'),{projectRevision:this.state.revision});
       }
     }
     if (request.reactivity) this.#step(DISPATCHED);
@@ -430,7 +487,8 @@ export class Notebook {
     }
   }
   async check() { return this.run(undefined,{automatic:true,checkOnly:true}); }
-  async run(selectedCell, { automatic = false, checkOnly = false } = {}) {
+  async run(selectedCell, { automatic = false, checkOnly = false, capturedProject = false } = {}) {
+    if (this.#pendingInput) return null;
     void this.flushEdits();
     const [soft, forceAll, reuseInteraction, reuseSave] = cellPlan(BEGIN, +automatic, +!!this.automaticActive,
       +(selectedCell != null), +(this.interaction?.revision === this.state.revision),
@@ -450,7 +508,7 @@ export class Notebook {
       if (runId !== this.runId) return null;
       this.status = 'Running…'; this.emit();
       if(!(this.session instanceof DocumentSession))armTimeout();
-      const result = await this.request(request,{queue:automatic,onDispatch:()=>{interaction.dispatchedAt=performance.now();armTimeout();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
+      const result = await this.request(request,{queue:automatic,localFile:capturedProject ? null : this.state.serverFile,onDispatch:()=>{interaction.dispatchedAt=performance.now();armTimeout();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
       const {effect: disposition} = this.#step(RECEIVED, runId, epoch, generation, revision, +automatic);
       if (disposition !== PUBLISH) {
         if (disposition === PREVIEW) {
@@ -468,6 +526,11 @@ export class Notebook {
       }
       return result;
     } catch (error) {
+      // A server read that changed the project did not dispatch. Reuse that
+      // immutable capture, replace the scheduled check and preserve Run intent.
+      if (!capturedProject && error.projectRevision === this.state.revision &&
+          generation === this.#projection.guard.generation && !this.#disposed && !this.busy)
+        return this.run(selectedCell,{automatic,checkOnly,capturedProject:true});
       if (runId === this.runId && error.name !== 'AbortError') { this.result = null; this.status = `Run failed: ${error.message}`; this.emit('result'); }
       return null;
     } finally { clearTimeout(timeout); this.finishOperation(runId); }
@@ -515,6 +578,8 @@ export class Notebook {
   }
   setAuto(value) { this.#commit(this.#step(AUTO, +value).timer, 'status'); }
   async inspect(action = 'parse', target = this.state.format, { draft = false, localFile = this.state?.serverFile, record = this.state } = {}) {
+    this.#requireStable();
+    void this.flushEdits();
     this.#applyTimer(this.#step(INSPECT).timer);
     const revision = this.state.revision, id = this.state.id, token = this.runId;
     this.session.invalidate();
@@ -533,6 +598,7 @@ export class Notebook {
     } finally { this.finishOperation(token); }
   }
   async mode(mode) {
+    this.#requireStable();
     const source = +(mode === 'source');
     const {effect} = this.#step(MODE, source);
     if (effect === NONE) return;
@@ -554,6 +620,7 @@ export class Notebook {
     this.#commit(this.#step(SHOWN, source).timer);
   }
   async format(format) {
+    this.#requireStable();
     const markdown = +(format === 'markdown');
     const {effect} = this.#step(FORMAT, markdown);
     if (effect === NONE) return;
@@ -583,6 +650,7 @@ export class Notebook {
     this.#commit(timer);
   }
   undo(redo = false, { editing = false } = {}) {
+    this.#requireStable();
     const snapshot = (redo ? this.future : this.history).at(-1);
     const {effect, timer} = this.#step(TRAVEL, +redo, +editing, ...viewOf(snapshot));
     if (effect === NONE) return;
@@ -591,16 +659,18 @@ export class Notebook {
     to.push(this.state);
     if (this.#epochs.get(snapshot)!==this.#epoch) this.#epoch++;
     this.#invalidate();
-    this.state = {...from.pop(), serverFile: this.state.serverFile};
+    this.state = Object.assign(copyRecord(from.pop()), {serverFile:this.state.serverFile});
     this.group = null; this.otherFormat = null;
     this.#commit(timer);
   }
   async recoveryCopy() {
+    this.#requireStable();
     const record = {...clone(this.state), id:key(), title:`${this.state.title.slice(0,100)} (recovery)`, revision:1};
     delete record._storageVersion; delete record.serverFile;
     this.#invalidate(); this.#load(record); this.emit('document'); await this.persist();
   }
   async replace(record, { discard = false } = {}) {
+    this.#requireStable();
     if (!discard) {
       const {guard, promise} = this.#beginSave();
       await promise;

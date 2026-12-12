@@ -11,6 +11,7 @@ const suites=[
   ['Document parity','document-conformance',null,null,300000],
   ['Reactive evaluation','m4-conformance'],
   ['Notebook lifecycle','edit-conformance'],
+  ['Document transactions','document-writes'],
   ['Home recent notebooks','../index','browser-recents-probe.mjs'],
   ['Home recent notebooks, mobile','../index','browser-recents-probe.mjs','390x960'],
   ['Homepage and file picker under a Pages prefix','../index','browser-home-scenario.mjs',null,30000,'/roclet/'],
