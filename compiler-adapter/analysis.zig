@@ -92,7 +92,7 @@ fn collect(a: A, env: *can.ModuleEnv, tag: can.CIR.Node.Tag, i: usize, patterns:
                 },
                 .e_lookup_associated_local => |e| try facts.types.put(a, @fromBackingInt(e.type_node_idx), {}),
                 .e_lookup_associated => |e| try facts.imports.put(a, e.module_idx, {}),
-                .e_lookup_associated_resolved => |e| if (e.module_identity == env.self_module_identity) {
+                .e_lookup_associated_resolved => |e| if (e.module_identity == env.self_module_identity.get()) {
                     try facts.values.put(a, e.target_def_idx, {});
                 } else try facts.identities.put(a, e.module_identity, {}),
                 .e_type_method_call => |e| try facts.types.put(a, e.type_dispatch_stmt, {}),
@@ -146,7 +146,7 @@ fn dispatch(a: A, env: *can.ModuleEnv, owner: anytype, facts: *Facts) !void {
         .alias => |alias| current = env.types.getAliasBackingVar(alias),
         .structure => |flat| switch (flat) {
             .nominal_type => |nominal| {
-                if (nominal.origin_module != env.self_module_identity) return;
+                if (nominal.origin_module != env.self_module_identity.get()) return;
                 const declaration = nominal.sourceDecl();
                 if (!declaration.present) {
                     facts.dynamic = true;
@@ -308,7 +308,7 @@ pub fn analyze(arena: A, env: *can.ModuleEnv, prefix: u32, user_bytes: u32, expe
             try f.identities.put(arena, identity, {});
         };
         for (f.identities.keys()) |identity| {
-            if (identity == env.self_module_identity or module_names.contains(identity)) continue;
+            if (identity == env.self_module_identity.get() or module_names.contains(identity)) continue;
             const name = try std.mem.concat(arena, u8, &.{ "module:", env.moduleIdentityDisplayText(identity) });
             try module_names.put(arena, identity, name);
             const slot = try modules.getOrPut(arena, name);
