@@ -24,6 +24,7 @@ const cases={
   startup:['web/startup-conformance.html'],
   editor:['web/edit-ui-conformance.html'],
   compact:['web/edit-ui-conformance.html',null,390],
+  touch:['web/edit.html?new=1','touch',390],
   panels:['web/dual-conformance.html'],
   tabs:['web/dual-conformance.html?compact'],
   storage:['web/m3-conformance.html'],
@@ -109,6 +110,22 @@ async function run(context,[path,probe]) {
         const {title,source}=workbench().active.notebook.state;
         return {result:title==='Early upload' && source==='# Early upload 🌱'?'pass':'fail'};
       });
+    } else if(probe==='touch') {
+      await page.waitForFunction(()=>document.documentElement.dataset.ready==='true',undefined,{timeout});
+      const source='out_1 = "🙂 שלום"';
+      const cells=page.getByRole('region',{name:'Notebook cells'});
+      await cells.getByRole('button',{name:'Insert code cell at start'}).tap();
+      await page.keyboard.insertText(source);
+      await page.keyboard.press('Escape');
+      const selected=cells.getByRole('article',{name:'Cell 1, Code, selected'});
+      await selected.getByRole('button',{name:'Select cell 1',pressed:true}).waitFor();
+      if(!await selected.evaluate(node=>node===document.activeElement)) throw Error('Escape lost cell focus');
+      await page.keyboard.press('Enter');
+      const editor=cells.getByRole('textbox',{name:'Cell 1 source'});
+      if(!await editor.evaluate((node,text)=>node===document.activeElement && node.textContent===text,source)) {
+        throw Error('Enter lost source or editor focus');
+      }
+      result={result:'pass',verified:'touch insertion, Unicode input, accessible names, selection and keyboard focus'};
     } else if(probe==='offline') {
       result=await checkOffline({
         base:base.href,
@@ -150,6 +167,7 @@ for(const engine of values.engines.split(',')) {
     const context=await playwright[engine].launchPersistentContext('',{
       executablePath:process.env[engine.toUpperCase()+'_PATH'],
       viewport:{width:cases[suite][2]??1280,height:960},
+      hasTouch:suite==='touch',
     });
     try {
       const result=await run(context,cases[suite]);
