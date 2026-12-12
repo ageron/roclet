@@ -3,7 +3,7 @@
 // clipboard and picker activation.
 export const toolbarActions = Object.create(null);
 let previous, send, binding = 0;
-let left, right;
+let workspace, left, right;
 const generation = panel => panel?.notebook.captureGuard()?.generation;
 function changed(panel, prior) {
   return panel !== prior?.panel || generation(panel) !== prior?.generation;
@@ -28,6 +28,7 @@ function update(next) {
 export function publishToolbar(bench, {engineDetails, serverProject, changingFormat}) {
   // Reopening the same draft and switching away then back both revoke
   // in-flight commands. Tab and close commands also name the other slot.
+  workspace = bench;
   const active = bench.slotOf(bench.active);
   const narrow = !!bench.narrow?.matches;
   if (active !== previous?.active || narrow !== previous.narrow || changed(bench.left,left) || changed(bench.right,right)) {
@@ -56,7 +57,7 @@ export default {
       window.addEventListener('roclet-theme',themeChanged);
       return () => {
         window.removeEventListener('roclet-theme',themeChanged);
-        if (send===emit) { send=undefined; previous=left=right=undefined; }
+        if (send===emit) { send=undefined; previous=workspace=left=right=undefined; }
       };
     },
   },
@@ -64,7 +65,11 @@ export default {
     command: ({id,value,slot,notebook,binding}) => {
       // A delayed DOM event for a replaced tab must never edit its new owner.
       if (!send || !previous || binding!==previous.binding || slot!==previous.active || notebook!==previous[slot].notebook) return;
-      if (changed(left.panel,left) || changed(right.panel,right)) return;
+      // The Signals observation can lag a tab switch, startup or disposal.
+      // Only the live writer may launch work (including native pickers).
+      if (!workspace || workspace.holdScheduling || workspace.disposed || workspace.active !== workspace[slot]) return;
+      if (changed(workspace.left,left) || changed(workspace.right,right)) return;
+      if (workspace.active.notebook.pendingInput && id !== 'activate') return;
       toolbarActions[id](value);
     },
   },
