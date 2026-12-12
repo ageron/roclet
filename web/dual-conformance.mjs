@@ -306,6 +306,9 @@ try {
     await until(entry, 'the recent list');
     assert.equal($('recent-list').querySelector(`[data-notebook-id="${rightId}"]`)?.getAttribute('aria-current'), 'true');
     assert.match(entry().textContent, /Open in the left panel/); entry().click();
+    // A synthetic click can run in the same task as the refusal notice.
+    // Wait for the open to release its slot before clicking the next action.
+    await until(()=>!bench.opening.has('right'), 'the recent open to settle');
   };
   const refusal = () => part('right','notice').textContent.includes('already open in the left panel');
   await chooseLeft(); await until(refusal, 'the refusal notice'); assert.equal(R().state.id, rightId); assert(!$('recent-dialog').open);
@@ -403,7 +406,8 @@ try {
     await openPackages(missing(1));
     const both = Promise.all([L().run(), R().run()]);
     await until(()=>stub.current?.requesters?.length === 2, 'both panels to wait for the package');
-    assert.equal(stub.prompts, 1); assert.deepEqual(stub.current.requesters, ['Package left','Package right']);
+    // Either worker can reach the shared package prompt first.
+    assert.equal(stub.prompts, 1); assert.deepEqual([...stub.current.requesters].sort(), ['Package left','Package right']);
     stub.current.resolve(bundle.slice());
     assert.deepEqual((await both).map(result=>result?.evaluation?.values?.[0]?.text), ['42.0','42.0']);
     assert.equal(stub.prompts, 1);
