@@ -137,8 +137,10 @@ zig build serve
 ```
 
 Open <http://127.0.0.1:4173/web/edit.html>.
-The homepage is built with roc-signals 0.10.1. Use `zig build site` to rebuild it independently.
-Run `zig build test-home` for [roc-star correctness and scaling checks](docs/installation.md#homepage-checks).
+The homepage uses roc-signals 0.10.1. The notebook editor runs Roc interaction
+logic in a separate WebAssembly module. Use `zig build site` to rebuild both,
+or `zig build editor` for the editor module alone. Run `zig build test-home` for
+[roc-star correctness and scaling checks](docs/installation.md#homepage-and-editor-checks).
 The [installation guide](docs/installation.md) covers the compiler checkout,
 offline use, downloads, and sharing. The [design](design.md) describes where
 Roclet is heading.

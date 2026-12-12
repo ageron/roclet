@@ -241,10 +241,11 @@ Open <http://127.0.0.1:4173/web/edit.html>. To choose another port:
 zig build serve -- 4174
 ```
 
-The build uses the pinned compiler to build and prerender the Signals homepage
-from `site/`. Run `zig build site` to rebuild the homepage into `site/dist/`.
-The Roclet server serves this output alongside the editor and its assets.
-`zig build package` assembles both into the Pages and offline distributions.
+The pinned compiler prerenders the Signals homepage into `site/dist/` and builds
+`site/notebook.roc` into `web/editor.wasm`. Run `zig build site` to rebuild both.
+For changes to editor logic alone, run `zig build editor` before running Node
+tests or reloading the editor. The server serves these outputs alongside the
+notebook compiler. `zig build package` includes them in the Pages and offline distributions.
 
 After the first build, `zig build` reuses Zig's build cache. Repeat the preparation
 command when the compiler pin or embedding API patch changes. The default compiler
@@ -308,7 +309,7 @@ node tools/browser-check.mjs --page web/edit-ui-conformance.html --timeout 18000
 node tools/browser-check.mjs --page 'web/edit-ui-conformance.html?compact' --timeout 180000
 ```
 
-### Homepage checks
+### Homepage and editor checks
 
 After preparing the compiler, run `zig build test-home` with Python 3 available.
 It uses the pinned Roc compiler and roc-star 0.9.0. The runner stages the pure
@@ -316,14 +317,31 @@ modules from the resolved roc-signals release so the native test host drives
 the same `Home.program` as the browser. The engine URL in `tests/home/main.roc`
 must match the platform's engine when updating Signals.
 
-The examples exercise recent notebook lists, removal and keyboard focus,
-project links, file opening, failures, retries, and out-of-order replies.
+The editor tests run the Roc modules used by `site/notebook.roc`. They model
+CodeMirror cursor motion, selection, shortcuts and suggestions, notebook
+history, clipboard operations, generated cells, attachments, side-by-side
+panels, worker cancellation, package prompts, snippet insertion and widgets.
+The homepage examples cover recents, removal and focus, project links, file
+opening, failures, retries and out-of-order replies.
+
+The synchronous editor module and the notebook compiler have separate jobs.
+`web/roc.mjs` calls the editor while a browser event is still in progress.
+For example, Roc decides whether an arrow key moves within the current cell
+or crosses to the next one. CodeMirror measures the line and applies the
+selection. The host retains live views, worker instances, drafts, IndexedDB
+transactions and file handles. The compiler still evaluates notebook source
+in a worker. The editor module takes values and returns decisions. The host
+copies the results before the next call reuses the module's scratch memory.
+
 Run `zig build fuzz-home` for 1,000 mutation attempts per property. The runner
 keeps corpora and reports under `.toolchain/home-oracles/`.
 
-CI measures twelve operations on an optimized, uninstrumented build. Each sample
-times a Signals event, excluding fixture construction and DOM checks. The
-sweeps cover 128–2,048 rows and 2,048–32,768 characters for titles, paths and open errors.
+CI measures 24 operations on an optimized, uninstrumented build. Each sample
+times a Signals event or editor operation, excluding fixture construction
+and DOM checks. The five input sizes span at least 16×. The editor sweeps
+include cell reordering, insertion, attachment paths, long CodeMirror lines,
+source offsets, worker events, release URLs, widget source generation and
+snippet name collisions.
 Every workload must receive a roc-star verdict within its linear ceiling.
 The runner also rejects superlinear findings and more than 20% growth over
 the smallest case in allocations, requested bytes or peak live bytes per
@@ -331,9 +349,10 @@ unit. When roc-star uses hardware instructions as its primary metric, per-unit
 instruction counts must also stay within 10% of the smallest case or decrease.
 Inspect `.toolchain/home-oracles/bench/bench.json` for the measurements.
 
-The browser-side tests in `tests/web-scaling.test.mjs` check ordering, result
-indexing and bulk edits with generated inputs. Run them with
-`node --test tests/web-scaling.test.mjs`.
+After building, run `node --test tests/*.test.mjs` for the WebAssembly boundary
+and browser-side logic, including ordering, result indexing and bulk edits.
+`node tools/test-browser.mjs` runs the real CodeMirror views in Chrome on
+desktop and compact layouts. It also checks worker reuse and offline startup.
 
 ## Save, open, and share
 
