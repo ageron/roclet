@@ -56,13 +56,14 @@ async function compare(rounds) {
     assert.deepEqual(outputs(answer),[String(value)]);
     const {fresh=+cold,switched=0,queueMs=dispatch,memoryBytes,requestBytes,responseBytes,fileBytes} = answer.transportMetrics;
     samples.push({panel,value,roundTripMs,workerMs:round(answer.workerMs),queueMs:round(queueMs),
-      fresh,switched,memoryBytes,requestBytes,responseBytes,fileBytes,combinedBytes:capacity()});
+      fresh,switched,memoryBytes,requestBytes,responseBytes,fileBytes});
   }
   // Each notebook has its own immutable version of the same imported path.
   // Race a slider stream with manual evaluations, alternating dispatch order.
   for (let i=0;i<=rounds;i++) {
     const first = i%2;
     await Promise.all([run(first,1000*first+i),run(1-first,1000*(1-first)+i)]);
+    for (const sample of samples.slice(-2)) sample.combinedBytes = capacity();
   }
   const warm = capacity();
   const binary = new Uint8Array(16*1024*1024);
