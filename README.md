@@ -118,9 +118,10 @@ opening partial code. Use smaller files or a bundle if this happens.
 
 ## Early days
 
-Roclet is an experimental alpha. **Only Chrome has been tested.** Other browsers
-may work, but haven't been verified yet. Native builds have been tested on Linux x86_64 and macOS
-with Apple Silicon.
+Roclet is an experimental alpha. **Chrome is the primary test browser.**
+Additional [browser checks](docs/installation.md) run in headless Firefox and
+WebKit on Linux. Safari and mobile devices still need separate testing.
+Native builds have been tested on Linux x86_64 and macOS with Apple Silicon.
 
 Roclet uses a pinned development version of Roc. If something breaks, please open an issue
 with a small notebook that reproduces it, your browser version, and what you expected.
