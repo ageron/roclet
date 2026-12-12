@@ -129,7 +129,8 @@ fn buildSite(init: std.process.Init, root: []const u8, compiler: []const u8) !vo
         .environ_map = init.environ_map,
     });
     const term = try child.wait(init.io);
-    if (term != .exited or term.exited != 0) return error.SignalsBuildFailed;
+    // Roc exits with 2 after a successful run with compiler warnings.
+    if (term != .exited or (term.exited != 0 and term.exited != 2)) return error.SignalsBuildFailed;
 }
 
 pub fn main(init: std.process.Init) !void {

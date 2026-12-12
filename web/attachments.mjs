@@ -14,15 +14,29 @@ export function attachmentRelativePath(path) {
 // reads their contents. Untrusted metadata may repeat a large member many times.
 export function attachmentMetadata(files = [], sources = []) {
   if (!Array.isArray(files) || files.length > 128) throw new Error('A notebook supports up to 128 attachments.');
-  const paths = new Set(sources.map(file => file.path));
+  // A terminal node is a file. Its children, if any, are descendants.
+  // Walk one component at a time so nested paths need no pairwise scans.
+  const root = {children:new Map()};
+  function add(path, check) {
+    let node = root;
+    const overlap = () => new Error(`“${path}” overlaps another file path. Choose a different path.`);
+    for (const part of path.split('/')) {
+      if (check && node.file) throw overlap();
+      if (!node.children.has(part)) node.children.set(part, {children:new Map()});
+      node = node.children.get(part);
+    }
+    if (check && node.file) throw new Error(`“${path}” is already used. Choose a different attachment path.`);
+    if (check && node.children.size) throw overlap();
+    node.file = true;
+  }
+  for (const source of sources) add(source.path, false);
   let size = 0;
   return files.map(file => {
     const path = attachmentRelativePath(file?.path);
-    if (paths.has(path)) throw new Error(`“${path}” is already used. Choose a different attachment path.`);
-    if ([...paths].some(other=>other.startsWith(`${path}/`) || path.startsWith(`${other}/`))) throw new Error(`“${path}” overlaps another file path. Choose a different path.`);
+    add(path, true);
     if (!Number.isSafeInteger(file.size) || file.size<0 || !/^[a-f0-9]{64}$/.test(file.sha256)
       || typeof file.mime!=='string' || file.mime.length>256) throw new Error('Malformed attachment.');
-    paths.add(path); size += file.size;
+    size += file.size;
     if (size > attachmentLimit) throw new Error('Attachments exceed the 16 MiB limit for this notebook.');
     return {path, size:file.size, mime:file.mime, sha256:file.sha256};
   });

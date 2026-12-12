@@ -22,7 +22,8 @@ export async function captureExport(notebook,compiler,{results=false,debug=false
   const document={schema:1,title:state.title,format:state.format,preamble:state.preamble??'',metadata:state.metadata??'',source:state.sourceCurrent?state.source:'',sourceCurrent:!!state.sourceCurrent,mode:state.mode,
     inputValues:inputValues(state.inputValues),files:projectFiles(notebook.state.files),attachments:attachments(state.attachments,notebook.state.files),
     cells:(state.sourceCurrent?(parsed.draft?.cells??parsed.model.cells):state.cells).map(({kind,source,attributes,outputs})=>({kind,source,attributes:attributes??'',outputs:outputs??[]}))};
-  const snapshots=results && ['ok','partial'].includes(current?.status) ? (current.evaluation?.values??[]).map(v=>({cell:current.model.cells.findIndex(c=>c.output===v.root),root:v.root,text:v.text,...(v.display?{display:normalizeDisplay(v.display)}:{})})) : [];
+  const outputCells = new Map(current?.model?.cells?.map((cell, i) => [cell.output, i]));
+  const snapshots=results && ['ok','partial'].includes(current?.status) ? (current.evaluation?.values??[]).map(v=>({cell:outputCells.get(v.root) ?? -1,root:v.root,text:v.text,...(v.display?{display:normalizeDisplay(v.display)}:{})})) : [];
   const events=debug ? (current?.evaluation?.events??[]).map(({cell,root,kind,message})=>({cell,root,kind,message})) : [];
   return {document,source:parsed.source,model:parsed.model,rendering:parsed.rendering??[],snapshots,events,compiler:{commit:compiler.compilerCommit,wasmSha256:compiler.artifacts['roclet.wasm'].sha256,displaySha256:compiler.inputs['vendor/roclet-display/Display.roc']??compiler.inputs['package/Display.roc']},createdAt:new Date().toISOString()};
 }
@@ -109,12 +110,15 @@ export async function exportReport(capture,{source=true}={}) {
   const title=doc.createElement('h1');title.textContent=capture.document.title;doc.body.append(title);
   const provenance=doc.createElement('small');provenance.textContent=`Exported ${capture.createdAt}. Saved results are snapshots, not a live execution. Source SHA-256: ${await sha256(utf8(capture.source))}. Compiler ${capture.compiler.commit}.`;doc.body.append(provenance);
   const add=(section,label,value)=>{const heading=doc.createElement('small'),pre=doc.createElement('pre');heading.textContent=label;pre.textContent=value;section.append(heading,pre);};
+  const renderings = new Map(capture.rendering.map(r => [r.cell, r]));
+  const snapshots = Map.groupBy(capture.snapshots, s => s.cell);
+  const events = Map.groupBy(capture.events, e => e.cell);
   for(const [index,cell] of capture.model.cells.entries()) {
     if(cell.kind==='generated') continue;const section=doc.createElement('section');
-    if(cell.kind==='markdown') {const rendering=capture.rendering.find(r=>r.cell===index);if(rendering) section.append(renderMarkdown(rendering.events,doc));else add(section,'Markdown',cell.source);}
+    if(cell.kind==='markdown') {const rendering=renderings.get(index);if(rendering) section.append(renderMarkdown(rendering.events,doc));else add(section,'Markdown',cell.source);}
     else if(source) add(section,'Roc',cell.source);
-    for(const snapshot of capture.snapshots.filter(s=>s.cell===index)) {const rich=renderDisplay(snapshot.display,snapshot.text,{doc,interactive:false});if(rich) {const label=doc.createElement('small');label.textContent='Result snapshot';section.append(label,rich);}else add(section,'Result snapshot',snapshot.text);}
-    for(const event of capture.events.filter(e=>e.cell===index)) add(section,`Debug snapshot · ${event.kind}`,event.message);
+    for(const snapshot of snapshots.get(index) ?? []) {const rich=renderDisplay(snapshot.display,snapshot.text,{doc,interactive:false});if(rich) {const label=doc.createElement('small');label.textContent='Result snapshot';section.append(label,rich);}else add(section,'Result snapshot',snapshot.text);}
+    for(const event of events.get(index) ?? []) add(section,`Debug snapshot · ${event.kind}`,event.message);
     if(section.childNodes.length) doc.body.append(section);
   }
   const diagnostics=(capture.model.diagnostics??[]).filter(isVisibleDiagnostic);

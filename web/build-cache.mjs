@@ -1,3 +1,4 @@
+import { descendingByNumber } from './ordering.mjs';
 // Compiler artifacts, never evaluated notebook values. The WASM digest and the
 // compiler's cache identity isolate target/ABI/compiler versions.
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal:true});
@@ -58,8 +59,9 @@ function transaction(database,mode,run) {
 }
 function prune(records,maxBytes,maxEntries) {
   const invalid=records.filter(record=>!(record.bytes instanceof Uint8Array) || !Number.isFinite(record.touched));
-  records=records.filter(record=>!invalid.includes(record));
-  records.sort((a,b)=>b.touched-a.touched);let size=0,count=0;
+  const rejected = new Set(invalid);
+  records = descendingByNumber(records.filter(record => !rejected.has(record)), record => record.touched);
+  let size=0,count=0;
   return invalid.concat(records.filter(record=>{size+=record.bytes.byteLength;return ++count>maxEntries || size>maxBytes;}));
 }
 export class BuildCache {

@@ -262,6 +262,7 @@ To test and package a release:
 ```sh
 zig build test
 zig build package
+zig build test-home
 ```
 
 `zig build test` also runs `zig build check`: `zig fmt --check`, the tidy rules in
@@ -289,10 +290,9 @@ Browser checks run separately: open `/web/edit-ui-conformance.html`,
 `/web/document-conformance.html`, `/web/m5-conformance.html`, and
 `/web/math-conformance.html` on your local server. With Node.js 22+ and Chrome,
 `node tools/test-browser.mjs` runs the core browser suites, including startup
-and desktop and compact UI checks. Before running the full suite locally, run
-the commands in the “Fetch pinned CSV test packages” step of
-[the CI workflow](../.github/workflows/ci.yml); the CSV evaluation test needs
-those unchanged release bundles in `artifacts/browser-packages`. `zig build test` publishes the compiler pair and generates
+and desktop and compact UI checks. Run `zig build package` before the local
+server and Chrome tests so the generated homepage and offline assets exist.
+`zig build test` publishes the compiler pair and generates
 parity fixtures but does not launch Chrome. Packages are written to `zig-out/roclet.zip` and `zig-out/roclet-headless.zip`.
 
 With Node.js 22+ and Chrome installed, run the browser-side unit tests and
@@ -307,6 +307,33 @@ node tools/browser-check.mjs --page web/startup-conformance.html --timeout 18000
 node tools/browser-check.mjs --page web/edit-ui-conformance.html --timeout 180000
 node tools/browser-check.mjs --page 'web/edit-ui-conformance.html?compact' --timeout 180000
 ```
+
+### Homepage checks
+
+After preparing the compiler, run `zig build test-home` with Python 3 available.
+It uses the pinned Roc compiler and roc-star 0.9.0. The runner stages the pure
+modules from the resolved roc-signals release so the native test host drives
+the same `Home.program` as the browser. The engine URL in `tests/home/main.roc`
+must match the platform's engine when updating Signals.
+
+The examples exercise recent notebook lists, removal and keyboard focus,
+project links, file opening, failures, retries, and out-of-order replies.
+Run `zig build fuzz-home` for 1,000 mutation attempts per property. The runner
+keeps corpora and reports under `.toolchain/home-oracles/`.
+
+CI measures twelve operations on an optimized, uninstrumented build. Each sample
+times a Signals event, excluding fixture construction and DOM checks. The
+sweeps cover 128–2,048 rows and 2,048–32,768 characters for titles, paths and open errors.
+Every workload must receive a roc-star verdict within its linear ceiling.
+The runner also rejects superlinear findings and more than 20% growth over
+the smallest case in allocations, requested bytes or peak live bytes per
+unit. When roc-star uses hardware instructions as its primary metric, per-unit
+instruction counts must also stay within 10% of the smallest case or decrease.
+Inspect `.toolchain/home-oracles/bench/bench.json` for the measurements.
+
+The browser-side tests in `tests/web-scaling.test.mjs` check ordering, result
+indexing and bulk edits with generated inputs. Run them with
+`node --test tests/web-scaling.test.mjs`.
 
 ## Save, open, and share
 

@@ -1,14 +1,11 @@
 app [main] {
-	pf: platform "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.7.0-rc1/EWXzR62Lkva6BKW4qbvpkHHEsR6ZswDBXi2sef7Sf9Mk.tar.zst",
+	pf: platform "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.10.1/J6Dq7kXvGEmY7EeG4fTz5A2Zz5PNmZn2yk6qaTrqUtVY.tar.zst",
 }
 
 import pf.Engine
 import Home
 
-entries = Engine.entries({ fallback: Some("/") }, [{ path: "/", route: Home }])
-
-main = Engine.program_startup({}, entries, |_| Engine.state(Home.initial, Home.view))
-	.with_ports(Home.registrations)
+main = Home.program
 
 mounted : U64
 mounted = Engine.mounts(main)

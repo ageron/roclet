@@ -111,10 +111,6 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Run JavaScript unit and workspace tests
-        run: |
-          zig build local-server
-          node --test tests/*.test.mjs
       - name: Test package pin updates and installer
         run: |
           python3 tests/test-package-pin.py
@@ -124,6 +120,12 @@ jobs:
           python3 tools/mirror-packages.py --check
       - name: Package the verified site
         run: zig build package $ROCLET_BUILD_FLAGS -Dcached-engines=.engine-cache --summary all
+      - name: Run JavaScript unit and workspace tests against the generated site
+        run: node --test tests/*.test.mjs
+      - name: Check Signals homepage correctness and scaling
+        run: |
+          python3 tests/test-home-oracles.py
+          zig build test-home $ROCLET_BUILD_FLAGS
       - name: Smoke-test the server distribution
         run: |
           python3 tools/release-server.py --site zig-out/roclet-pages.zip --binary zig-out/bin/roclet-serve --platform linux-x64 --version 0.0.0 --output zig-out/server-release

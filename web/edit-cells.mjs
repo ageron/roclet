@@ -66,3 +66,65 @@ export function decodeCells(text, structured = false) {
 export function checkInsertion(existing, additions) {
   if (existing.length + additions.length > 500 || byteLength(JSON.stringify([...existing, ...additions])) > maxBytes) throw new Error('This prototype supports up to 500 cells and 256 KiB per notebook.');
 }
+
+// Build these once per paint. One cell can own many tests and debug events,
+// while roots have at most one current value, type or error.
+export function indexResults(evaluation, transcript, saved) {
+  const first = (items, field) => {
+    const index = new Map();
+    for (const item of items ?? []) if (!index.has(item[field])) index.set(item[field], item);
+    return index;
+  };
+  const grouped = items => Map.groupBy(items ?? [], item => item.cell);
+  return {
+    values: first(evaluation?.values, 'root'),
+    definitions: first(evaluation?.definitions, 'name'),
+    errors: first(evaluation?.root_errors, 'root'),
+    tests: grouped(evaluation?.tests),
+    events: grouped(transcript),
+    snapshots: grouped(saved?.snapshots),
+    debug: grouped(saved?.events),
+  };
+}
+
+// Matches arrive in document order, so even a replace-all with thousands of
+// hits in one cell copies each unchanged slice just once.
+export function replaceMatches(sources, matches) {
+  const result = new Map(sources.map(({key, source}) => [key, source]));
+  let current, source, parts, offset;
+  function finish() {
+    if (parts) result.set(current, parts.concat(source.slice(offset)).join(''));
+  }
+  for (const {key, from, to, insert} of matches) {
+    if (!parts || current !== key) {
+      finish();
+      current = key;
+      source = result.get(key);
+      parts = [];
+      offset = 0;
+    }
+    parts.push(source.slice(offset, from), insert);
+    offset = to;
+  }
+  finish();
+  return result;
+}
+
+// Compiler offsets and displayed columns are both UTF-8 bytes. Walk the
+// cell once even if tests arrive out of order or several share a location.
+export function testLocations(source, bodyStart, tests) {
+  const locations = new Map();
+  if (!tests.length) return locations;
+  const bytes = new TextEncoder().encode(source);
+  const offsets = new Set();
+  const offset = test => Math.min(bytes.length, Math.max(0, test.start - (test.scope === 'source' ? bodyStart : 0)));
+  for (const test of tests) if (test.start != null) offsets.add(offset(test));
+  const positions = new Map();
+  let line = 1, start = 0;
+  for (let i = 0; i <= bytes.length; ++i) {
+    if (offsets.has(i)) positions.set(i, {line, column: i - start + 1});
+    if (bytes[i] === 10) { ++line; start = i + 1; }
+  }
+  for (const test of tests) if (test.start != null) locations.set(test, positions.get(offset(test)));
+  return locations;
+}

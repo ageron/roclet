@@ -1,3 +1,4 @@
+import { byText } from './ordering.mjs';
 // Optional local-server transport. Static hosting never needs this API.
 export class ServerProject {
   constructor(config,{fetch=globalThis.fetch.bind(globalThis)}={}) { this.config=config;this.fetch=fetch; }
@@ -30,7 +31,7 @@ export class ServerProject {
     return (await this.call('workspace',state.serverFile.path)).files;
   }
   async pick({save=false,name='notebook.roc'}={}) {
-    const {paths}=await this.call('list');
+    const paths = byText((await this.call('list')).paths);
     return new Promise((resolve,reject)=>{
       const dialog=document.createElement('dialog');dialog.className='local-project-dialog';
       const heading=document.createElement('h2');heading.textContent=save?'Save notebook':'Open notebook';
@@ -53,7 +54,15 @@ export class ServerProject {
           resolve(this.handle(path));dialog.close();
         }catch(error){message.textContent=error.message;}finally{accept.disabled=false;}
       };
-      const render=()=>{list.replaceChildren();for(const path of paths.sort().filter(p=>p.toLowerCase().includes(input.value.toLowerCase()))){const button=document.createElement('button');button.textContent=path;button.style.textAlign='left';button.onclick=()=>{input.value=path;if(!save)void finish();};list.append(button);}};
+      const render=()=>{
+        list.replaceChildren();
+        const query = input.value.toLowerCase();
+        for (const path of paths) {
+          if (!path.toLowerCase().includes(query)) continue;
+          const button=document.createElement('button');button.textContent=path;button.style.textAlign='left';
+          button.onclick=()=>{input.value=path;if(!save)void finish();};list.append(button);
+        }
+      };
       input.oninput=render;input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();void finish();}};
       accept.onclick=finish;cancel.onclick=()=>dialog.close();
       dialog.onclose=()=>{dialog.remove();reject(new DOMException('Cancelled','AbortError'));};

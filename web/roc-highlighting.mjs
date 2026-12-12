@@ -1,14 +1,11 @@
 import { DocumentSession } from './document-session.mjs';
+import { utf16Positions } from './compiler-tools.mjs';
 
 export function rocSpans(source, facts, offset = 0) {
-  const bytes = new TextEncoder().encode(source), spans = [];
-  // The compiler uses UTF-8 offsets. CodeMirror uses UTF-16 positions.
-  const positions = new Uint32Array(bytes.length + 1); let byte = 0, utf16 = 0;
-  for (const character of source) {
-    const point = character.codePointAt(0), size = point > 0xffff ? 4 : point > 0x7ff ? 3 : point > 0x7f ? 2 : 1;
-    for (let i=0;i<size;i++) positions[byte+i]=utf16;
-    byte+=size; utf16+=character.length; positions[byte]=utf16;
-  }
+  return byteSpans(new TextEncoder().encode(source), facts, offset);
+}
+function byteSpans(bytes, facts, offset) {
+  const spans = [], positions = utf16Positions(bytes);
   const mark = (from,to,kind) => { if (to > from && from >= 0 && to <= bytes.length) spans.push({from:offset+positions[from],to:offset+positions[to],kind}); };
   const commentGap = (from,to) => {
     for (let i=from;i<to;i++) if (bytes[i]===35) {
@@ -27,8 +24,9 @@ export function rocSpans(source, facts, offset = 0) {
 }
 export function syntaxSpans(source, kind, result) {
   if (kind === 'code') return rocSpans(source,result.facts);
-  const bytes=new TextEncoder().encode(source), decoder=new TextDecoder();
-  return (result.blocks??[]).filter(b=>b.kind==='fence' && b.info==='roc').flatMap(b=>rocSpans(decoder.decode(bytes.slice(b.body_start,b.body_end)),b.facts,decoder.decode(bytes.slice(0,b.body_start)).length));
+  const bytes = new TextEncoder().encode(source), positions = utf16Positions(bytes);
+  return (result.blocks ?? []).filter(b => b.kind === 'fence' && b.info === 'roc')
+    .flatMap(b => byteSpans(bytes.subarray(b.body_start, b.body_end), b.facts, positions[b.body_start]));
 }
 // One serial, coalescing syntax worker per Roclet; it never executes user code.
 export class CompilerHighlighter {

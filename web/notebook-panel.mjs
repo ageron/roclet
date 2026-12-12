@@ -7,7 +7,7 @@ import { settleMathStyles } from './math-view.mjs';
 import { renderDisplay } from './display-view.mjs';
 import { prepareSnippet } from './snippets.mjs';
 import { engineDetails, engineStats } from './workbench.mjs';
-import { CellSelection, insertionIndex, commentFinalExpression, cellMime, encodeCells, decodeCells, checkInsertion } from './edit-cells.mjs';
+import { testLocations, indexResults, replaceMatches, CellSelection, insertionIndex, commentFinalExpression, cellMime, encodeCells, decodeCells, checkInsertion } from './edit-cells.mjs';
 
 // Global header menus and dialogs keep page-level ids; panel code never looks
 // up its own elements through them.
@@ -151,28 +151,28 @@ export class NotebookPanel {
       renderSelection(); cards.get(key)?.editor.focus();
     }
     function renderSelection() {
-      const selected = selection.selected;
-      for (const [key, view] of cards) {
-        const cell = notebook.state.cells[cellIndex(key)]; if (!cell) continue;
-        const active = selectionActive && selected.includes(key), editing = active && selection.mode === 'text';
+      const selected = selection.selected, activeKeys = new Set(selected);
+      const cells = editable();
+      const allCollapsed = cells.every(c => !activeKeys.has(c.key) || c.collapsed);
+      for (const [position, cell] of cells.entries()) {
+        const key = cell.key, view = cards.get(key);
+        if (!view) continue;
+        const active = selectionActive && activeKeys.has(key), editing = active && selection.mode === 'text';
         view.card.classList.toggle('selected', active); view.card.classList.toggle('current', active && key === selection.focus); view.card.classList.toggle('command-selected', active && selection.mode === 'cells');
         view.card.classList.toggle('editing', editing); view.card.classList.toggle('markdown-cell', cell.kind === 'markdown');
         view.card.dataset.selected = String(active); view.card.tabIndex = key === selection.focus ? 0 : -1;
-        view.card.setAttribute('aria-label', `Cell ${selection.keys.indexOf(key) + 1}, ${cell.kind === 'markdown' ? 'Markdown' : 'Code'}${active && selection.mode === 'cells' ? ', selected' : ''}`);
+        view.card.setAttribute('aria-label', `Cell ${position + 1}, ${cell.kind === 'markdown' ? 'Markdown' : 'Code'}${active && selection.mode === 'cells' ? ', selected' : ''}`);
         view.gutter.setAttribute('aria-pressed', active && selection.mode === 'cells');
         const sourceCollapsed = cell.collapsed && !editing;
         view.toggle.textContent = sourceCollapsed ? '▸' : '▾';
         view.toggle.setAttribute('aria-expanded',String(!sourceCollapsed));
         view.toggle.title = sourceCollapsed ? 'Expand cell' : 'Collapse cell';
-        view.toggle.setAttribute('aria-label',`${view.toggle.title} ${selection.keys.indexOf(key)+1}`);
+        view.toggle.setAttribute('aria-label',`${view.toggle.title} ${position+1}`);
         view.editor.setHidden(sourceCollapsed || (cell.kind === 'markdown' && !editing));
         view.preview.hidden = cell.kind !== 'markdown' || editing || sourceCollapsed;
         view.expand.hidden = !sourceCollapsed;
-        const keys = actionKeys(key), count = keys.length;
-        const actionCells = keys.map(k => notebook.state.cells[cellIndex(k)]).filter(c => c && c.kind !== 'generated');
-        const collapsed = actionCells.length > 0 && actionCells.every(c => c.collapsed);
-        view.collapse.hidden = actionCells.length === 0;
-        view.collapse.disabled = actionCells.length === 0;
+        const keys = active ? selected : [key], count = keys.length;
+        const collapsed = active ? allCollapsed : cell.collapsed;
         view.up.textContent = count > 1 ? `Move ${count} cells up` : 'Move up';
         view.up.setAttribute('aria-label', count > 1 ? view.up.textContent : 'Move cell up');
         view.down.textContent = count > 1 ? `Move ${count} cells down` : 'Move down';
@@ -182,8 +182,8 @@ export class NotebookPanel {
         view.merge.textContent = count > 1 ? `Merge ${count} cells` : 'Merge with next';
         view.merge.setAttribute('aria-label', view.merge.textContent);
         view.merge.disabled = count === 1 && view.down.disabled;
-        view.collapse.textContent = `${collapsed ? 'Expand' : 'Collapse'} ${actionCells.length > 1 ? `${actionCells.length} cells` : cell.kind === 'markdown' ? 'Markdown' : 'source'}`;
-        view.collapse.setAttribute('aria-label', actionCells.length > 1 ? view.collapse.textContent : `${collapsed ? 'Expand' : 'Collapse'} cell`);
+        view.collapse.textContent = `${collapsed ? 'Expand' : 'Collapse'} ${count > 1 ? `${count} cells` : cell.kind === 'markdown' ? 'Markdown' : 'source'}`;
+        view.collapse.setAttribute('aria-label', count > 1 ? view.collapse.textContent : `${collapsed ? 'Expand' : 'Collapse'} cell`);
       }
       part('selection-status').textContent = !selectionActive || notebook.state.mode !== 'notebook' ? '' : selection.mode === 'text' ? 'Editing · Esc to select cell' : selected.length > 1 ? `${selected.length} cells selected · ⌘ / Ctrl C, X, V` : selected.length ? 'Cell selected · Enter to edit' : 'No cells · A or B to insert';
     }
@@ -201,8 +201,9 @@ export class NotebookPanel {
     }
     function removeCells(keys) {
       if (!keys.length) return;
-      const position = Math.min(...keys.map(key => selection.keys.indexOf(key)));
-      notebook.change(s => { s.cells = s.cells.filter(c => !keys.includes(c.key)); });
+      const removed = new Set(keys);
+      const position = selection.keys.findIndex(key => removed.has(key));
+      notebook.change(s => { s.cells = s.cells.filter(c => !removed.has(c.key)); });
       selection.mode = 'cells'; focusCell(selection.keys[Math.min(position, selection.keys.length - 1)]);
     }
     function moveCells(keys, delta) {
@@ -218,7 +219,7 @@ export class NotebookPanel {
       focusCells(keys);
     }
     function collapseCells(keys, collapse) {
-      const cells = keys.map(key => notebook.state.cells[cellIndex(key)]).filter(c => c && c.kind !== 'generated');
+      const targets = new Set(keys), cells = editable().filter(c => targets.has(c.key));
       if (!cells.length) return;
       const collapsed = collapse ?? !cells.every(c => c.collapsed);
       for (const cell of cells) cell.collapsed = collapsed;
@@ -233,7 +234,8 @@ export class NotebookPanel {
       editCell(next.key);cards.get(next.key).editor.goTo(1);
     }
     async function mergeCells(keys) {
-      let indices=keys.map(cellIndex).sort((a,b)=>a-b);
+      const targets = new Set(keys), indices = [];
+      for (const [index, cell] of notebook.state.cells.entries()) if (targets.has(cell.key)) indices.push(index);
       if(indices.length===1) { const next=selection.keys[selection.keys.indexOf(keys[0])+1];if(next) indices.push(cellIndex(next)); }
       if(indices.length<2) return;
       const cells=indices.map(i=>notebook.state.cells[i]);
@@ -247,7 +249,8 @@ export class NotebookPanel {
         const parsed=await notebook.inspect('parse', notebook.state.format, {draft:true});
         sources=sources.map((source,i)=>i===sources.length-1 ? source : commentFinalExpression(source,parsed.model.cells[indices[i]].facts));
       }
-      notebook.change(s=>{ const first=s.cells[indices[0]];first.source=sources.join('\n');first.attributes=cells.find(c=>c.attributes?.trim())?.attributes??'';first.outputs=[];s.cells=s.cells.filter((c,i)=>!indices.slice(1).includes(i)); });
+      const merged = new Set(indices.slice(1));
+      notebook.change(s=>{ const first=s.cells[indices[0]];first.source=sources.join('\n');first.attributes=cells.find(c=>c.attributes?.trim())?.attributes??'';first.outputs=[];s.cells=s.cells.filter((c,i)=>!merged.has(i)); });
       focusCell(key);
     }
     // Each panel owns its search controls, matches and cancellable worker.
@@ -288,7 +291,7 @@ export class NotebookPanel {
         if(searchSnapshot!==searchIdentity()){updateFind();return;}
         if(data.error){searchStatus(data.error);return;}
         searchMatches=data.matches;searchIndex=searchMatches.length?0:-1;
-        if(preferred){const keys=searchSources().map(c=>c.key), cell=keys.indexOf(preferred.key);const at=searchMatches.findIndex(m=>keys.indexOf(m.key)>cell||(m.key===preferred.key&&m.from>=preferred.from));if(at>=0)searchIndex=at;}
+        if(preferred){const positions=new Map(searchSources().map((c,i)=>[c.key,i])), cell=positions.get(preferred.key) ?? -1;const at=searchMatches.findIndex(m=>positions.get(m.key)>cell||(m.key===preferred.key&&m.from>=preferred.from));if(at>=0)searchIndex=at;}
         searchStatus();if(part('find-bar').contains(document.activeElement))revealMatch();
       };
       worker.postMessage({sources:searchSources(),query:part('find-query').value,caseSensitive:part('find-case').checked,regex:part('find-regex').checked,replacement:part('replace-query').value});
@@ -301,8 +304,7 @@ export class NotebookPanel {
       if(searchSnapshot!==searchIdentity()){updateFind();return;}
       if(!searchMatches.length)return;
       const chosen=all?searchMatches:[searchMatches[searchIndex]], current=chosen[0];
-      const sources=new Map(searchSources().map(c=>[c.key,c.source]));
-      for(const match of [...chosen].reverse()){const source=sources.get(match.key);sources.set(match.key,source.slice(0,match.from)+match.insert+source.slice(match.to));}
+      const sources = replaceMatches(searchSources(), chosen);
       notebook.change(s=>{
         if(s.mode==='source')s.source=sources.get(null);
         else for(const cell of s.cells)if(sources.has(cell.key)&&cell.source!==sources.get(cell.key)){cell.source=sources.get(cell.key);cell.outputs=[];delete cell.editorSelection;}
@@ -416,16 +418,17 @@ export class NotebookPanel {
     function showDependencies(index) {
       closeMenus();
       const result=notebook.result, cell=result?.model?.cells[index];
-      const roots=[cell?.output,...(cell?.expectations ?? [])].filter(Boolean);
-      const items=result?.plan?.explanations?.filter(e=>roots.includes(e.root)) ?? [];
+      const roots=new Set([cell?.output,...(cell?.expectations ?? [])].filter(Boolean));
+      const testNumbers = new Map((cell?.expectations ?? []).map((name, i) => [name, i+1]));
+      const items=result?.plan?.explanations?.filter(e=>roots.has(e.root)) ?? [];
       const content=$('dependencies-content'); content.replaceChildren();
       if (!items.length) content.textContent='Run or check the notebook to inspect this cell’s dependencies.';
       else {
+        const nodes = new Map([...result.graph.definitions,...(result.graph.types ?? [])].map(d => [d.name, d]));
         for(const item of items) {
-          const label=item.root===cell.output?'Output':`Test ${cell.expectations.indexOf(item.root)+1}`;
+          const label=item.root===cell.output?'Output':`Test ${testNumbers.get(item.root)}`;
           const reason=document.createElement('p'); reason.textContent=`${label}: ${item.reason}`;
-          const nodes=[...result.graph.definitions,...(result.graph.types ?? [])];
-          const deps=document.createElement('pre'); deps.textContent=item.dependencies.map(name=>`${name}: ${(nodes.find(d=>d.name===name)?.dependencies ?? []).join(', ') || 'no notebook dependencies'}`).join('\n');
+          const deps=document.createElement('pre'); deps.textContent=item.dependencies.map(name=>`${name}: ${(nodes.get(name)?.dependencies ?? []).join(', ') || 'no notebook dependencies'}`).join('\n');
           content.append(reason,deps);
         }
         const time=document.createElement('p');
@@ -483,48 +486,45 @@ export class NotebookPanel {
       for (const d of showDiagnostics ? result?.evaluation?.diagnostics ?? [] : []) if (isVisibleDiagnostic(d) && !diagnosticTexts.has(d.message)) diagnostics.append(outputBlock(d.title ?? d.severity, d.message, 'diagnostic'));
       if (showDiagnostics && result?.status !== 'partial' && (result?.failure || result?.evaluation?.failure)) diagnostics.append(outputBlock('Run failed', result.failure ?? result.evaluation.failure, 'diagnostic'));
       const transcript = showDiagnostics || result?.status === 'ok' ? result?.evaluation?.events ?? [] : [];
+      const indexed = indexResults(result?.evaluation, transcript, notebook.state.savedResults);
+      let visibleNumber = 0;
       for (const [index, cell] of notebook.state.cells.entries()) {
         const view = cellAt(index); if (!view) continue;
         const analyzed = result?.model?.cells?.[index];
         const inferredId = analyzed?.id && !/(?:^|\s)id=/.test(cell.attributes) ? `id=${analyzed.id}` : '';
-        view.label.textContent = [`Cell ${selection.keys.indexOf(cell.key) + 1}`, inferredId, cell.attributes].filter(Boolean).join(' · ');
+        view.label.textContent = [`Cell ${++visibleNumber}`, inferredId, cell.attributes].filter(Boolean).join(' · ');
         if (cell.kind === 'code') {
           const root = analyzed?.output;
-          const value = result?.graph || result?.status === 'ok' ? result?.evaluation?.values?.find(v => v.root === root) : null;
+          const value = result?.graph || result?.status === 'ok' ? indexed.values.get(root) : null;
           const evaluated = (result?.graph || result?.status === 'ok') && ['ok','partial'].includes(result?.evaluation?.status) && Array.isArray(result.evaluation.values);
           const removedOutput = evaluated && !root;
-          const type = value && result.evaluation.definitions?.find(d => d.name === root)?.type;
+          const type = value && indexed.definitions.get(root)?.type;
           const displayed = value ? { heading:`Result${type ? ` · ${type}` : ''}`, text:value.text, display:value.display } : removedOutput ? null : view.observations.value;
           if(!preview || !['input','slider'].includes(value?.display?.kind)) renderObservation(view, 'value', displayed, !!preview || !value);
           if (!displayed && showDiagnostics) view.meta.textContent = result?.status === 'diagnostic' ? 'Blocked by document diagnostics' : '';
-          const error = result?.evaluation?.root_errors?.find(e=>e.root===root);
+          const error = indexed.errors.get(root);
           if (error && showDiagnostics) view.results.append(outputBlock('Output failed',error.failure ?? error.status,'diagnostic'));
-          const tests = result?.evaluation?.tests?.filter(t=>t.cell===index) ?? [];
+          const tests = indexed.tests.get(index) ?? [];
           const testFailures=tests.filter(t=>!t.passed);
-          const testLocation=test=>{
-            const at=test.scope==='source'?test.start-analyzed.body_start:test.start;
-            if(at==null) return null;
-            const prefix=new TextDecoder().decode(new TextEncoder().encode(cell.source).subarray(0,Math.max(0,at)));
-            const lines=prefix.split('\n');return {line:lines.length,column:new TextEncoder().encode(lines.at(-1)).length+1};
-          };
+          const locations = testLocations(cell.source, analyzed?.body_start, tests);
           const testContent=tests.length ? {
             heading:testFailures.length ? `Tests · ${testFailures.length} failed, ${tests.length-testFailures.length} passed` : `Tests · ${tests.length} passed`,
-            text:tests.map(t=>{const at=testLocation(t);return `${t.passed?'PASS':'FAIL'}${at?` · line ${at.line}:${at.column}`:''}: ${t.message}`;}).join('\n'),
+            text:tests.map(t=>{const at=locations.get(t);return `${t.passed?'PASS':'FAIL'}${at?` · line ${at.line}:${at.column}`:''}: ${t.message}`;}).join('\n'),
           } : evaluated ? null : view.observations.tests;
           renderObservation(view, 'tests', testContent, !!preview || !tests.length);
           view.outputBlocks.tests?.classList.toggle('diagnostic', testFailures.length>0);
           if (tests.length && view.outputBlocks.tests) {
             const heading=view.outputBlocks.tests.querySelector('.result-heading');
             const target=testFailures[0] ?? tests[0];
-            const at=testLocation(target);if(at) heading.append(button('Go to source',()=>{editCell(cell.key);view.editor.goTo(at.line,at.column,true);}));
+            const at=locations.get(target);if(at) heading.append(button('Go to source',()=>{editCell(cell.key);view.editor.goTo(at.line,at.column,true);}));
           }
-          const events = transcript.filter(e => e.cell === index);
+          const events = indexed.events.get(index) ?? [];
           const debug = events.length ? { heading:!error && ['ok','partial'].includes(result.status) ? 'Debug · current result' : 'Debug · failed run', text:events.map(e => `${e.kind === 'dbg' ? 'dbg' : e.kind}: ${e.message}`).join('\n') }
             : value || removedOutput ? null : view.observations.debug;
           renderObservation(view, 'debug', debug, !!preview || !events.length);
-          const imported=notebook.state.savedResults?.snapshots?.filter(s=>s.cell===index)??[];
+          const imported=indexed.snapshots.get(index)??[];
           if(!displayed) for(const saved of imported) view.results.append(outputBlock('Imported result · unverified',saved.text,'unverified',saved.display));
-          const importedDebug=notebook.state.savedResults?.events?.filter(e=>e.cell===index)??[];
+          const importedDebug=indexed.debug.get(index)??[];
           if(!debug && !notebook.result?.evaluation && importedDebug.length) view.results.append(outputBlock('Imported debug · unverified',importedDebug.map(e=>`${e.kind}: ${e.message}`).join('\n'),'unverified'));
           const snapshots = analyzed?.outputs ?? cell.outputs;
           if (!displayed && snapshots?.length) view.results.append(outputBlock('Saved snapshot · unverified', snapshots.map(o => o.source).join('\n'), 'unverified'));
@@ -677,7 +677,7 @@ export class NotebookPanel {
     const ownsClipboard = event => !panel.loading && notebook.state?.mode === 'notebook' && selection.mode === 'cells' && part('notebook').contains(event.target) && !textTarget(event.target) && !event.target.closest?.('details,button,a');
     for (const action of ['copy','cut']) root.addEventListener(action, event => {
       if (!ownsClipboard(event) || !selection.selected.length || !event.clipboardData || window.getSelection()?.toString()) return;
-      const keys = selection.selected, cells = editable().filter(c => keys.includes(c.key)), encoded = encodeCells(cells);
+      const keys = selection.selected, picked = new Set(keys), cells = editable().filter(c => picked.has(c.key)), encoded = encodeCells(cells);
       try {
         // A plain-text envelope also preserves boundaries in browsers that strip custom MIME data.
         event.clipboardData.setData('text/plain', encoded);

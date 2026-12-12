@@ -1,3 +1,4 @@
+import { byText } from './ordering.mjs';
 import { DraftStore } from './edit-store.mjs';
 import { serverProjectReady } from './server-project.mjs';
 
@@ -66,7 +67,7 @@ export default {
         const { paths } = await project.call('list');
         return { ProjectFiles: {
           root: project.config.root,
-          entries: paths.sort().map(path => ({ path, href: editorLink('file', path) })),
+          entries: byText(paths).map(path => ({ path, href: editorLink('file', path) })),
         } };
       } catch (error) {
         return { ProjectFailed: error.message };

@@ -82,7 +82,8 @@ export class AttachmentDialog {
       // completely or leaves the notebook unchanged.
       const existing=(notebook.state.attachments??[]).filter(file=>file.path!==replace);
       const planned=files.map(file=>({path:replace??attachmentPath(file),blob:file,sha256:'0'.repeat(64)}));
-      const collision=planned.find(file=>existing.some(other=>other.path===file.path));
+      const existingPaths = new Set(existing.map(file => file.path));
+      const collision = planned.find(file => existingPaths.has(file.path));
       if(collision)throw new Error(`“${collision.path}” is already attached. Select it and choose Replace file… to update its contents.`);
       attachments([...existing,...planned],notebook.state.files);
       const imported=await Promise.all(planned.map(file=>attachment(file.path,file.blob)));

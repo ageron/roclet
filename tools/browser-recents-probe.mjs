@@ -38,8 +38,16 @@
   assert(more.textContent==='Show all 8 notebooks','Show all announces the full count');
   more.click();
   await until(()=>document.querySelectorAll('#recents li').length===8);
+  const buttons = () => document.querySelectorAll('#recents .remove-recent');
+  buttons()[7].click();
+  await until(()=>buttons().length===7);
+  assert(document.activeElement===buttons()[6], 'Removing the last row focuses its predecessor');
   more.click();
   await until(()=>document.querySelectorAll('#recents li').length===6);
+  const next = document.querySelectorAll('#recents a')[1].href;
+  buttons()[0].click();
+  await until(()=>more.hidden && document.querySelector('#recents a').href===next);
+  assert(document.activeElement===buttons()[0], 'Removing the first row follows the next draft');
   store.close();editor.close();reopened.close();
   return {result:'pass',verified:'home removal, empty state, focus, draft preservation, persistence, and concurrent autosave'};
 })()

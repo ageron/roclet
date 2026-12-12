@@ -1,3 +1,4 @@
+import { descendingByNumber } from './ordering.mjs';
 // Transactional browser recovery with optimistic concurrency: a stale tab cannot
 // overwrite a draft saved by another tab. Export/fork preserves its local edits.
 export class DraftStore {
@@ -52,7 +53,7 @@ export class DraftStore {
   async list() {
     const records = await this.transact('readonly', store => store.getAll());
     for(const record of records) if(!this.versions.has(record.id)) this.versions.set(record.id,record._storageVersion??null);
-    return records.filter(record => !record._hiddenFromRecents).sort((a, b) => b.updatedAt - a.updatedAt);
+    return descendingByNumber(records.filter(record => !record._hiddenFromRecents), record => record.updatedAt);
   }
   // History visibility is separate from draft contents and concurrency tokens.
   // An autosave from an already-open tab must not undo removal from recents.

@@ -1,3 +1,4 @@
+import {byText} from './ordering.mjs';
 export const validInputKey = key => typeof key==='string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key);
 export function inputValues(raw={}) {
   if(!raw || typeof raw!=='object' || Array.isArray(raw) || Object.keys(raw).length>128) throw new Error('Malformed notebook inputs.');
@@ -6,7 +7,7 @@ export function inputValues(raw={}) {
   return Object.fromEntries(entries);
 }
 export function inputModule(raw) {
-  const entries=Object.entries(inputValues(raw)).sort(([a],[b])=>a.localeCompare(b));
+  const entries=byText(Object.entries(inputValues(raw)), ([key]) => key);
   const number=n=>Number.isInteger(n) && !String(n).includes('e')?`${n}.0`:String(n);
   const body=entries.reduceRight((rest,[key,value])=>`if key == "${key}" { ${number(value)} } else { ${rest} }`,'default');
   return {name:'InputValues',content:`InputValues := [].{\n    get : Str, F64 -> F64\n    get = |${entries.length?'key':'_key'}, default| ${body}\n}\n`};

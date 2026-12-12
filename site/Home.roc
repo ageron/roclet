@@ -43,6 +43,7 @@ Home := [].{
 		open : Engine.Outbox(Engine.File),
 		open_status : Str,
 		project : Project,
+		focus_slot : Str,
 		focus : Engine.Outbox(Str),
 		navigate : Engine.Outbox(Navigation),
 	}
@@ -65,6 +66,7 @@ Home := [].{
 		open: Engine.outbox({}),
 		open_status: "",
 		project: NoProject,
+		focus_slot: "",
 		focus: Engine.outbox({}),
 		navigate: Engine.outbox({}),
 	}
@@ -75,9 +77,6 @@ Home := [].{
 	recent_status : List(Recent) -> Str
 	recent_status = |recents| if (recents.is_empty()) Home.empty_recents else ""
 
-	remove_ref : Str -> Str
-	remove_ref = |id| "remove-recent-${id}"
-
 	removed : Model, Str, Try({}, Port.Error) -> Model
 	removed = |model, id, result| match result {
 		Err(_) => { ..model, removing: False, recent_status: "Could not remove this notebook from recent history. Please try again." }
@@ -86,11 +85,11 @@ Home := [].{
 			recents = model.recents.drop_if(|recent| recent.id == id)
 			updated = { ..model, recents, recent_status: Home.recent_status(recents), removing: False, refresh: model.refresh + 1 }
 			remaining = Home.visible(updated)
-			target = if (remaining.is_empty()) Home.open_ref else {
-				recent = remaining.get(if (index < remaining.len()) index else remaining.len() - 1) ?? crash "A visible recent notebook was expected"
-				Home.remove_ref(recent.id)
-			}
-			{ ..updated, focus: updated.focus.post(target) }
+			# Only one removal button ever needs a focus reference. Registering
+			# every row makes batch disposal and reference changes quadratic.
+			focus_slot = if (remaining.is_empty()) "" else index.min(remaining.len() - 1).to_str()
+			target = if (focus_slot.is_empty()) Home.open_ref else "next-remove"
+			{ ..updated, focus_slot, focus: updated.focus.post(target) }
 		}
 	}
 
@@ -225,11 +224,13 @@ Home := [].{
 					[Engine.attr("id", "recents"), Engine.class("recent-list")],
 					[
 						Engine.each(
-							model.map(Home.visible),
-							|recent| recent.id,
+							# A refresh can permute every draft. Slots keep reconciliation
+							# linear. Actions and focus use the current item in each slot.
+							model.map(|current| Engine.Rows.by_position(Home.visible(current))),
 							|row| {
 								title = row.field(|recent| if (recent.title.is_empty()) "Untitled" else recent.title)
-								remove = state.lift_row().update_by(row.key(), |current, id|
+								draft_id = row.field(|recent| recent.id)
+								remove = state.lift_row().update_by(draft_id, |current, id|
 									{ ..current, removing: True, remove: current.remove.post(id) })
 								Engine.element(
 									"li",
@@ -263,7 +264,7 @@ Home := [].{
 												Engine.attr("type", "button"),
 												Engine.attr("title", "Remove from recent notebooks"),
 												Engine.attr_s("aria-label", title.map(|name| "Remove ${name} from recent notebooks")),
-												Engine.ref_s(row.key().map(Home.remove_ref)),
+												Engine.ref_s(row.key().map2(model.lift_row(), |key, current| if (key == current.focus_slot) "next-remove" else "")),
 												Html.disabled(model.lift_row().map(|current| current.removing)),
 												Engine.on_click(remove),
 											],
@@ -329,8 +330,7 @@ Home := [].{
 							[Engine.class("recent-list")],
 							[
 								Engine.each(
-									entries,
-									|entry| entry.path,
+									entries.map(|list| Engine.Rows.distinct(list, |entry| entry.path)),
 									|row| Engine.element(
 										"li",
 										[],
@@ -378,4 +378,8 @@ Home := [].{
 			Landing.footer({}).to_elem(),
 		].concat(Home.effects(state)),
 	)
+
+	program : Engine.Program({})
+	program = Engine.program_startup({}, Engine.entries({ fallback: Some("/") }, [{ path: "/", route: Home }]), |_| Engine.state(Home.initial, Home.view))
+		.with_ports(Home.registrations)
 }

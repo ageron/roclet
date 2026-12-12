@@ -302,8 +302,17 @@ export class Notebook {
     const edits = renameEdits(result,cell,position,name);
     if (!edits.length) return;
     const candidate = clone(this.state), revision=this.state.revision, id=this.state.id, token=this.runId;
-    for (const edit of edits) {
-      const c=candidate.cells[edit.cell]; c.source=c.source.slice(0,edit.from)+edit.insert+c.source.slice(edit.to); c.outputs=[];
+    // Edits are in descending source order. Assemble each cell once.
+    for (const [index, group] of Map.groupBy(edits, edit => edit.cell)) {
+      const c = candidate.cells[index], slices = [];
+      let offset = 0;
+      for (const edit of group.reverse()) {
+        slices.push(c.source.slice(offset, edit.from), edit.insert);
+        offset = edit.to;
+      }
+      slices.push(c.source.slice(offset));
+      c.source = slices.join('');
+      c.outputs = [];
     }
     candidate.sourceCurrent=false;
     const checked = await this.request(requestFor(candidate,'analyze'));
@@ -311,9 +320,13 @@ export class Notebook {
     if (checked.status!=='ok') throw new Error('The renamed document does not type-check. No changes were applied.');
     const original=edits.find(e=>e.cell===cell && e.from<=position && position<=e.to);
     const oldName=result.model.cells[cell].source.slice(original.from,original.to);
-    const expected=result.graph.definitions.map(d=>d.name===oldName?name:d.name).sort();
-    const actual=checked.graph.definitions.map(d=>d.name).sort();
-    if (JSON.stringify(expected)!==JSON.stringify(actual)) throw new Error('The rename would change other bindings (for example, an annotation). No changes were applied.');
+    const counts = new Map();
+    for (const definition of result.graph.definitions) {
+      const key = definition.name === oldName ? name : definition.name;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const {name:key} of checked.graph.definitions) counts.set(key, (counts.get(key) ?? 0) - 1);
+    if ([...counts.values()].some(count => count !== 0)) throw new Error('The rename would change other bindings (for example, an annotation). No changes were applied.');
     this.change(s=>{s.cells=candidate.cells;});
   }
   stop(message = 'Stopped · automatic execution paused') {

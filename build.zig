@@ -56,6 +56,17 @@ pub fn build(b: *std.Build) void {
     site.addFileArg(roc.namedLazyPath("roclet-roc"));
     site.has_side_effects = true;
     b.step("site", "Build the prerendered Signals homepage").dependOn(&site.step);
+    inline for (.{ false, true }) |fuzz| {
+        const oracle = b.addSystemCommand(&.{ "python3", "tools/home-oracles.py" });
+        oracle.addFileArg(roc.namedLazyPath("roclet-roc"));
+        if (fuzz) oracle.addArg("--fuzz-runs=1000");
+        oracle.has_side_effects = true;
+        const step = if (fuzz)
+            b.step("fuzz-home", "Explore Signals homepage properties with roc-star")
+        else
+            b.step("test-home", "Check homepage behavior and linear growth with roc-star");
+        step.dependOn(&oracle.step);
+    }
     b.step("adapter", "Build native and browser compiler workspace engines").dependOn(ready);
     const launcher = b.addExecutable(.{ .name = "roclet", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/cli.zig"),
@@ -146,7 +157,18 @@ pub fn build(b: *std.Build) void {
     const test_llvm = b.option(bool, "test-llvm", "Use LLVM for in-process compiler tests (default: self-hosted on x86_64)") orelse
         if (host.result.cpu.arch == .x86_64) false else use_llvm;
     const test_max_rss = if (test_llvm orelse true) compiler_max_rss else 0;
-    const image_tests = b.addTest(.{ .use_llvm = test_llvm, .root_module = adapterModule(b, roc, options, host, optimize, "compiler-adapter/image.zig") });
+    // Image tests have no document layer to supply md4c's callbacks.
+    const image_tests = b.addTest(.{ .use_llvm = test_llvm, .root_module = b.createModule(.{
+        .root_source_file = b.path("compiler-adapter/image.zig"),
+        .target = host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "lir", .module = roc.module("lir") },
+            .{ .name = "base", .module = roc.module("base") },
+            .{ .name = "roclet_options", .module = options },
+        },
+    }) });
     image_tests.step.max_rss = test_max_rss;
     unit_step.dependOn(&b.addRunArtifact(image_tests).step);
     // The document layer calls the engine's typed API.
