@@ -30,12 +30,10 @@ export function syntaxSpans(source, kind, result) {
 }
 // One serial, coalescing syntax worker per Roclet; it never executes user code.
 export class CompilerHighlighter {
-  constructor(bytes) { this.session=new DocumentSession(bytes); this.pending=new Map(); this.cache=new Map(); this.closed=false; }
+  constructor(bytes) { this.session=new DocumentSession(bytes); this.pending=new Set(); this.cache=new Map(); this.closed=false; }
   request(editor) {
     if (this.closed) return;
-    const source=editor.source, kind=editor.kind, key=kind+'\0'+source;
-    if (this.cache.has(key)) { const spans=this.cache.get(key); queueMicrotask(()=>{if(!editor.destroyed && editor.source===source && editor.kind===kind) editor.highlight(source,spans);}); return; }
-    this.pending.set(editor,{source,kind,key}); clearTimeout(this.timer);
+    this.pending.add(editor); clearTimeout(this.timer);
     this.timer=setTimeout(()=>this.drain(),100);
   }
   cancel(editor) { this.pending.delete(editor); }
@@ -43,7 +41,11 @@ export class CompilerHighlighter {
     if (this.running || this.closed) return;
     this.running=true;
     while(this.pending.size && !this.closed) {
-      const [editor,request]=this.pending.entries().next().value; this.pending.delete(editor);
+      const editor=this.pending.values().next().value; this.pending.delete(editor);
+      if (editor.destroyed) continue;
+      const source=editor.source, kind=editor.kind, key=kind+'\0'+source;
+      if (this.cache.has(key)) { editor.highlight(source,this.cache.get(key)); continue; }
+      const request={source,kind,key};
       const timeout=setTimeout(()=>this.session.stop(),5000);
       try {
         const result=await this.session.request({operation:'syntax',source:request.source});

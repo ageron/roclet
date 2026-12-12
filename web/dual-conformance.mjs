@@ -224,7 +224,7 @@ try {
   assert(Object.values(byRoot(commented)).every(value=>value.reused), 'A comment edit re-evaluated a root');
   assert.deepEqual(commented.evaluation.evaluated_roots, []);
   const scope = commented.graph.scope;
-  R().change(s=>{ s.cells.push(makeCell('code', 'Point := { x : F64, y : F64 }')); });
+  fixture(R(),s=>{ s.cells.push(makeCell('code', 'Point := { x : F64, y : F64 }')); });
   const typed = await R().run(undefined, {automatic:true});
   assert(typed && typed.status !== 'diagnostic', `The type declaration did not check: ${JSON.stringify(typed?.model?.diagnostics ?? typed?.failure)}`);
   assert.equal((await L().run(undefined, {automatic:true})).graph.scope, scope);
@@ -427,3 +427,8 @@ try {
   post({status:`PASS — ${count} side-by-side contracts`,log,result:'pass'});
 } catch (error) { post({status:'FAIL',log:log+(error.stack??error.message),result:'fail'}); }
 finally { notebook?.dispose(); store.close(); WebAssembly.compile = compile; }
+function fixture(notebook, prepare) {
+  const draft=structuredClone(notebook.state);
+  prepare(draft);
+  notebook.replaceCells(draft.cells,draft.preamble);
+}

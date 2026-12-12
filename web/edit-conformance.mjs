@@ -108,11 +108,11 @@ try {
   report('wall-area notebook evaluates forward references and attributes debug to its root cell');
   notebook.editCell(2,'width = 8\nheight = 3');
   result = await notebook.run(); assert.deepEqual(result.evaluation.values.map(v=>v.text),['24.0','24.0']);
-  notebook.change(s=>{ s.cells = [...s.cells].reverse(); });
+  fixture(notebook,s=>{ s.cells = [...s.cells].reverse(); });
   result = await notebook.run(); assert.deepEqual(result.evaluation.values.map(v=>v.text),['24.0','24.0']); assert.equal(result.evaluation.events[0].cell,0);
   report('editing width updates both results; moving cells preserves computation and moves debug attribution');
   const dimensions = notebook.state.cells.findIndex(c=>c.source.startsWith('width'));
-  notebook.change(s=>{s.cells.splice(dimensions,1);}); result = await notebook.run();
+  fixture(notebook,s=>{s.cells.splice(dimensions,1);}); result = await notebook.run();
   assert.equal(result.status,'diagnostic'); assert.deepEqual(result.evaluation.values,[]);
   notebook.undo(); result = await notebook.run(); assert.equal(result.status,'ok');
   report('deletion fails visibly with no stale values; undo restores a runnable snapshot');
@@ -125,19 +125,19 @@ try {
   await recovered.format('markdown'); await recovered.format('roc'); assert.equal(recovered.state.source,original);
   await recovered.mode('notebook'); assert(recovered.state.cells.some(c=>c.source.includes('width = 8')));
   report('source/notebook views and two format switches retain document contents');
-  recovered.change(s=>{s.cells=[makeCell('code','# still a code cell'),makeCell('markdown','# A heading')];});
+  fixture(recovered,s=>{s.cells=[makeCell('code','# still a code cell'),makeCell('markdown','# A heading')];});
   result=await recovered.inspect('view'); assert.equal(result.model.cells[0].kind,'code'); assert.match(result.source,/# %% code/);
   report('code-cell kind stays stable while it contains only comments');
   const opened = '# %%\nout_1 = 2 # => saved\n';
   await recovered.open(opened,'snapshots.roc'); recovered.setAuto(false);
-  recovered.change(s=>{s.cells.push(makeCell('markdown','Notes'));}); result=await recovered.run(); assert.equal(result.status,'ok');
+  fixture(recovered,s=>{s.cells.push(makeCell('markdown','Notes'));}); result=await recovered.run(); assert.equal(result.status,'ok');
   assert(!result.model.diagnostics.some(d=>d.code==='duplicate-snapshot'));
   report('imported saved-output comments survive editing without duplicate snapshots');
 
   status.textContent = 'Checking deferred reactive execution';
-  recovered.change(s=>{s.cells=[makeCell('code','a = 3\nb')];});
+  fixture(recovered,s=>{s.cells=[makeCell('code','a = 3\nb')];});
   result=await recovered.run(0);assert.equal(result.status,'diagnostic');
-  recovered.change(s=>{s.cells.push(makeCell('code','b = a + 1\na'));});
+  fixture(recovered,s=>{s.cells.push(makeCell('code','b = a + 1\na'));});
   assert.equal(recovered.state.autoRun,false);assert.equal(recovered.result,null);
   // A manual-mode check may finish while the user is deciding what to run.
   await recovered.check();assert.equal(recovered.result.status,'ok');assert.deepEqual(recovered.result.evaluation.values,[]);
@@ -145,10 +145,10 @@ try {
   assert.deepEqual(result.evaluation.values.map(v=>v.text),['4.0','3.0']);
   recovered.editCell(0,'a = 8\nb');assert.equal(recovered.result,null);
   result=await recovered.run(1);assert.deepEqual(result.evaluation.values.map(v=>v.text),['9.0','8.0']);
-  recovered.change(s=>{s.cells.reverse();});
+  fixture(recovered,s=>{s.cells.reverse();});
   result=await recovered.run(0);assert.deepEqual(result.evaluation.values.map(v=>v.text),['8.0','9.0']);
   report('manual Run cell repairs a missing dependency and refreshes both outputs after edits, independent of cell order');
-  recovered.change(s=>{s.cells=[makeCell('code','a = 3'),makeCell('code','b = a + 1\nb'),makeCell('code','b * 2')];});
+  fixture(recovered,s=>{s.cells=[makeCell('code','a = 3'),makeCell('code','b = a + 1\nb'),makeCell('code','b * 2')];});
   result=await recovered.run(0);assert.deepEqual(result.evaluation.values.map(v=>v.text),['4.0','8.0']);
   recovered.editCell(0,'a = 5');assert.equal(recovered.result,null);
   result=await recovered.run(0);assert.deepEqual(result.evaluation.values.map(v=>v.text),['6.0','12.0']);
@@ -158,7 +158,7 @@ try {
   report('running an edited definition-only cell updates transitive outputs and agrees with a complete automatic run');
 
   status.textContent = 'Checking manual cell result retention';
-  recovered.change(s=>{s.cells=[
+  fixture(recovered,s=>{s.cells=[
     makeCell('code','a = 5\nout_a = {\n    dbg b\n    b + 1\n}'),
     makeCell('code','b = 10\nout_b = {\n    dbg a\n    a + 2\n}'),
     makeCell('code','unused = 0'),
@@ -198,17 +198,17 @@ try {
   markdownSession.stop();
 
   status.textContent = 'Checking failure transcripts and limits';
-  recovered.change(s=>{s.cells=[makeCell('code','out_1 = {\n    dbg "before failure"\n    crash "boom"\n    0\n}')];});
+  fixture(recovered,s=>{s.cells=[makeCell('code','out_1 = {\n    dbg "before failure"\n    crash "boom"\n    0\n}')];});
   result=await recovered.run(); assert.notEqual(result.status,'ok'); assert.deepEqual(result.evaluation.values,[]);
   assert(result.evaluation.events.some(e=>e.kind==='dbg'&&e.message==='"before failure"'&&e.cell===0));
   report('evaluation failures retain attributed debug messages without publishing partial values');
-  recovered.change(s=>{s.cells=[makeCell('code','out_1 = {\n    var $n = 0\n    while $n < 1100 {\n        dbg $n\n        $n = $n + 1\n    }\n    $n\n}')];});
+  fixture(recovered,s=>{s.cells=[makeCell('code','out_1 = {\n    var $n = 0\n    while $n < 1100 {\n        dbg $n\n        $n = $n + 1\n    }\n    $n\n}')];});
   result=await recovered.run(); assert.equal(result.status,'ok'); assert(result.evaluation.events.some(e=>e.kind==='truncated'));
   assert(result.evaluation.events.length<=1001); assert.equal(result.evaluation.values[0].text,'1100.0');
   report('debug transcripts are bounded and truncation is explicit');
 
   status.textContent = 'Checking Stop during nontermination';
-  recovered.change(s=>{s.cells=[makeCell('code','out_1 : U64\nout_1 = {\n    var $n = 0\n    while True {\n        $n = $n + 1\n    }\n    $n\n}')];});
+  fixture(recovered,s=>{s.cells=[makeCell('code','out_1 : U64\nout_1 = {\n    var $n = 0\n    while True {\n        $n = $n + 1\n    }\n    $n\n}')];});
   let finished=false; const infinite=recovered.run().finally(()=>{finished=true;});
   await sleep(800); assert(!finished,'The nontermination fixture finished before Stop'); recovered.stop(); await infinite;
   assert.equal(recovered.result,null); assert.equal(recovered.state.autoRun,false);
@@ -222,3 +222,8 @@ try {
 } catch(error) {
   status.textContent='FAIL'; log.textContent += error.stack??error.message; document.documentElement.dataset.result='fail';
 } finally { notebook?.dispose(); recovered?.dispose(); markdownSession?.stop(); store?.close(); }
+function fixture(notebook, prepare) {
+  const draft=structuredClone(notebook.state);
+  prepare(draft);
+  notebook.replaceCells(draft.cells,draft.preamble);
+}

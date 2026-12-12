@@ -1,3 +1,4 @@
+import {admissible, editorSnapshot, lineEndings, ranges} from './document-port.mjs';
 import { EditorState, EditorSelection, Compartment, StateEffect, StateField, Prec, Transaction } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, rectangularSelection, crosshairCursor, Decoration, hoverTooltip } from '@codemirror/view';
 import { defaultKeymap, indentWithTab, addCursorAbove, addCursorBelow } from '@codemirror/commands';
@@ -41,7 +42,8 @@ const theme=EditorView.theme({
   '.tok-code':{color:'var(--number, #9a5d37)'},'.tok-strike':{textDecoration:'line-through'},
 });
 export class CellEditor {
-  constructor(parent,{source='',kind='code',label='Cell source',positions,highlighter,onChange=()=>{},onFocus=()=>{},onSelection=()=>{},onComposition=()=>{},adjacent=()=>false,symbol=()=>null,completions=()=>[],onRename=()=>{}}={}) {
+  constructor(parent,{source='',kind='code',label='Cell source',positions,highlighter,onRejected=()=>{},onChange=()=>{},onFocus=()=>{},onSelection=()=>{},onComposition=()=>{},adjacent=()=>false,symbol=()=>null,completions=()=>[],onRename=()=>{}}={}) {
+    this.endings=lineEndings(source);
     this.completions=completions;
     this.highlighter=highlighter; this.kind=kind; this.syncing=false; this.destroyed=false;
     this.language=new Compartment(); this.accessible=new Compartment();
@@ -71,9 +73,26 @@ export class CellEditor {
       },{hoverTime:350}),
       this.language.of(kind==='markdown'?markdown:roc),this.accessible.of(EditorView.contentAttributes.of({'aria-label':label,'aria-multiline':'true',spellcheck:'false'})),
       EditorView.domEventHandlers({scroll:()=>{this.closeCompletion();return false;},blur:()=>{this.closeCompletion();return false;},focus:()=>{onFocus();return false;},compositionstart:()=>{onComposition(true);return false;},compositionend:()=>{onComposition(false);return false;}}),
+      // Reject before committing to the view. An invalid transaction cannot
+      // create a second, unsaved editor state or disturb an active selection.
+      EditorState.transactionFilter.of(tr=>{
+        if(this.syncing || !tr.docChanged) return tr;
+        const words=ranges(tr.startState.doc,tr.newDoc,tr.changes,tr.newSelection.toJSON());
+        if(admissible(words)) return tr;
+        queueMicrotask(()=>onRejected('Edit rejected. Keep changes below 4 Mi UTF-16 units and avoid splitting a character. Your existing text is unchanged.'));
+        return [];
+      }),
       EditorView.updateListener.of(update=>{
         if(this.syncing) return;
-        if(update.docChanged) { onChange(this.source,update.view.composing,update.state.selection.toJSON()); this.highlighter?.request(this); if(this.completion) this.completionKey(REFRESH); }
+        if(update.docChanged) {
+          const positions=update.state.selection.toJSON();
+          const words=ranges(update.startState.doc,update.state.doc,update.changes,positions);
+          const snapshot=editorSnapshot(update.state.doc,this.endings,words);
+          this.endings=snapshot.endings;
+          onChange(snapshot,update.view.composing,positions);
+          this.highlighter?.request(this);
+          if(this.completion) this.completionKey(REFRESH);
+        }
         else if(update.selectionSet) {this.closeCompletion();onSelection(update.state.selection.toJSON());}
       }),
     ];
@@ -91,7 +110,7 @@ export class CellEditor {
     if(source!==this.source || kind!==this.kind) this.closeCompletion();
     this.syncing=true;
     try {
-      if(source!==this.source) { this.view.dispatch({changes:{from:0,to:this.view.state.doc.length,insert:source},annotations:Transaction.addToHistory.of(false)}); if(positions) this.restoreSelection(positions); this.highlighter?.request(this); }
+      if(source!==this.source) { this.endings=lineEndings(source); this.view.dispatch({changes:{from:0,to:this.view.state.doc.length,insert:source},annotations:Transaction.addToHistory.of(false)}); if(positions) this.restoreSelection(positions); this.highlighter?.request(this); }
       if(kind!==this.kind) { this.kind=kind; this.view.dispatch({effects:[this.language.reconfigure(kind==='markdown'?markdown:roc),colorEffect.of(Decoration.none)]}); this.highlighter?.request(this); }
     } finally { this.syncing=false; }
   }

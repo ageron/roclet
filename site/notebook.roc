@@ -1,6 +1,7 @@
 app [accept, cells, editor, positions, session, text, workbench] { pf: platform "./platform/main.roc" }
 
 import Editor
+import Document
 import Cells
 import Session
 import Workbench
@@ -21,6 +22,9 @@ cells : List(U32) -> List(U32)
 cells = |args| match args {
 	[100, .. as request] => Panel.dispatch(request)
 	[101, .. as request] => Editor.columns(request)
+	[108, .. as request] => Document.dispatch(request)
+	[109, .. as request] => Document.view(request)
+	[110, .. as request] => if (Document.valid(request)) [1] else [0]
 	_ => Cells.dispatch(args)
 }
 

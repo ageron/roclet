@@ -14,9 +14,9 @@ export class LocalFiles {
   async bind(notebook,handle,source,revision,format) {
     this.bindings.set(notebook.state.id,{handle,source,revision,format});
     if(handle.serverPath) {
-      notebook.state.serverFile={project:handle.projectRoot,path:handle.serverPath,source,revision,format};
+      notebook.bindServer({project:handle.projectRoot,path:handle.serverPath,source,revision,format});
       await notebook.persist();
-    } else delete notebook.state.serverFile;
+    } else if (notebook.state.serverFile) notebook.bindServer(undefined);
   }
   status(state) {
     const file=this.get(state);

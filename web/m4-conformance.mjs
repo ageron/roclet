@@ -29,7 +29,7 @@ try {
   notebook.session.stop();await notebook.run();
   assert.deepEqual(notebook.result.plan.reused,[]);assert(notebook.result.evaluation.values.every(v=>!v.reused));
   report('a restarted worker has no baseline: every root is evaluated once');
-  notebook.change(s=>{s.cells=[makeCell('code','# 🙂 a in a comment\na = 2\ntext = "a stays text"\nout_left = a + 3'),makeCell('code','b = 7\nout_right = b * 2')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','# 🙂 a in a comment\na = 2\ntext = "a stays text"\nout_left = a + 3'),makeCell('code','b = 7\nout_right = b * 2')];});
   await notebook.run();
   const a=symbols(notebook.result).find(d=>d.name==='a');assert.equal(a.locations.length,2);assert.equal(a.type,'Dec');
   const pos=notebook.state.cells[0].source.indexOf('a =');
@@ -49,3 +49,8 @@ try {
   status.textContent='PASS — native/WASM parity, reactive model, rename, and benchmark';document.documentElement.dataset.result='pass';
 } catch(error) {status.textContent='FAIL';log.textContent+=error.stack??error.message;document.documentElement.dataset.result='fail';}
 finally{session?.stop();notebook?.dispose();}
+function fixture(notebook, prepare) {
+  const draft=structuredClone(notebook.state);
+  prepare(draft);
+  notebook.replaceCells(draft.cells,draft.preamble);
+}

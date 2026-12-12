@@ -40,11 +40,16 @@
   assert(forced.workspaceCache.frontend_builds===0 && forced.workspaceCache.lowerings===0 && forced.workspaceCache.executions===2,'A selected test rerun rebuilt the checked graph/image');
   report.push('dependency edits, assertion edits, selected test cells and independent value reuse');
   await setup(['expect True','expect False']);await notebook.run();
-  notebook.change(s=>s.cells.reverse());notebook.cancelPending();result=await notebook.run(undefined,{automatic:true});
+function fixture(notebook, prepare) {
+  const draft=structuredClone(notebook.state);
+  prepare(draft);
+  notebook.replaceCells(draft.cells,draft.preamble);
+}
+  fixture(notebook,s=>s.cells.reverse());notebook.cancelPending();result=await notebook.run(undefined,{automatic:true});
   assert(same(passed(result),[false,true]),'Reordering tests reused the wrong outcomes');
-  notebook.change(s=>s.cells.unshift(makeCell('code','expect 1 == 1')));notebook.cancelPending();result=await notebook.run(undefined,{automatic:true});
+  fixture(notebook,s=>s.cells.unshift(makeCell('code','expect 1 == 1')));notebook.cancelPending();result=await notebook.run(undefined,{automatic:true});
   assert(same(notebook.result.evaluation.tests.map(t=>t.passed),[true,false,true]),'Inserting a test reused another test outcome');
-  notebook.change(s=>s.cells.splice(1,1));notebook.cancelPending();await notebook.run(undefined,{automatic:true});
+  fixture(notebook,s=>s.cells.splice(1,1));notebook.cancelPending();await notebook.run(undefined,{automatic:true});
   assert(notebook.result.evaluation.tests.length===2 && notebook.result.evaluation.tests.every(t=>t.passed),'Deleted failed test survived');
   report.push('test reorder, insertion and deletion preserve correct result identities');
   await setup(['import Numbers\nexpect Numbers.answer == 42'],[{path:'Numbers.roc',source:'module [answer]\nanswer = 42\nexpect False\n'}]);result=await notebook.run();

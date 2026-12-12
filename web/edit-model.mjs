@@ -1,3 +1,4 @@
+import {copyRecord, project, replacement} from './document-port.mjs';
 import {serverProject} from './server-project.mjs';
 import {inputValues, inputModule} from './input-values.mjs';
 import { DocumentSession } from './document-session.mjs';
@@ -11,7 +12,10 @@ import {cells as cellPlan} from './roc.mjs';
 // Blob, worker, clock and IndexedDB handles used to fulfil its effects.
 const TRIM = 12, BEGIN = 16, SUMMARY = 19, DRAFT = 24;
 const PREVIEW = 15, PUBLISH = 16;
-const LOAD = 0, EDIT = 1, TRAVEL = 2, TRIMMED = 3, END_GROUP = 4, SAVE = 5, SETTLED = 6;
+const WRITE = 108, VIEW = 109;
+const EDIT_CELL=1, EDIT_SOURCE=2, EDIT_PREAMBLE=3, SET_INPUT=4, TITLE=5, CELLS=6, SNIPPET=7, REPLACE_SOURCE=8, PROJECT=9, ATTACHMENTS=10;
+const reasons=['document','edit','input','project','attachments'];
+const LOAD = 0, TRAVEL = 2, TRIMMED = 3, END_GROUP = 4, SAVE = 5, SETTLED = 6;
 const DOWNLOAD = 7, KEEP = 8, GUARD = 9, MODE = 10, SHOWN = 11, FORMAT = 12, CONVERTED = 13;
 const SCHEDULE = 14, FINISH = 15, AUTO = 16, FIRE = 17, CANCEL_TIMER = 18, RESUME = 19, EVALUATE = 20;
 const INSPECT = 21, ABORT = 22, FINISHED = 23, DISPATCHED = 24, RECEIVED = 25, PUBLISHED = 26;
@@ -87,6 +91,10 @@ export class Notebook {
   #token;
   #projection;
   #disposed = false;
+  #sequence = 0;
+  #epoch = 0;
+  #epochs = new WeakMap();
+  #deferredSave;
   constructor(bytes, store, { session = new DocumentSession(bytes), debounce = 550, timeout = 15000, onChange = () => {}, loadPackage, deferScheduling = false } = {}) {
     this.store = store; this.session = session; this.debounce = debounce; this.timeout = timeout; this.onChange = onChange;
     this.loadPackage = loadPackage;
@@ -98,20 +106,24 @@ export class Notebook {
   }
   #step(event, ...args) {
     if (!this.#projection && event !== LOAD) this.#load(this.state);
-    const [effect, timer, ...token] = cellPlan([DRAFT, ...this.#token, event, ...args]);
+    return this.#accept(cellPlan([DRAFT, ...this.#token, event, ...args]));
+  }
+  #accept([effect, timer, ...token]) {
     const [generation, revision, saveVersion, auto, source, current, markdown, editing, downloaded, past, saved,
       runId, epoch, active, automatic, baseline, preview] = token;
     this.#token = token;
     if (!preview) this.presentation = null;
     this.#projection = {
       runId, epoch, active: !!active, automatic: !!automatic, baseline: !!baseline,
-      guard: {generation, revision, saveVersion}, editing: !!editing, downloaded: !!downloaded, past, saved: !!saved,
+      guard: {generation, revision, saveVersion}, editing: !!editing, downloaded: !!downloaded, past, future:token[18], saved: !!saved,
       fields: {revision, autoRun: !!auto, mode: source ? 'source' : 'notebook',
         sourceCurrent: !!current, format: markdown ? 'markdown' : 'roc'},
     };
     return {effect, timer};
   }
   #load(record) {
+    this.#sequence = 0;
+    this.#epoch++;
     this.state = record;
     const {timer} = this.#step(LOAD, record.revision, +!!record.autoRun, ...viewOf(record));
     this.#applyTimer(timer);
@@ -119,12 +131,16 @@ export class Notebook {
     this.interaction = null; this.lastPersist = null; this.group = null;
     this.lastChecked = null;
   }
-  #commit(timer, reason = 'document') {
-    Object.assign(this.state, this.#projection.fields);
+  #commit(timer, reason = 'document', defer = false) {
+    this.state = Object.assign(copyRecord(this.state), this.#projection.fields);
     this.#applyTimer(timer);
     this.emit(reason);
-    void this.persist();
+    if (defer) this.#queueSave();
+    else void this.persist();
   }
+  get widgetEpoch() { return String(this.#epoch); }
+  get canUndo() { return !!this.#projection?.past; }
+  get canRedo() { return !!this.#projection?.future; }
   get diagnosticsDeferred() { return this.#projection?.editing ?? false; }
   get saveVersion() { return this.#projection?.guard.saveVersion ?? 0; }
   get savedCurrent() { return this.#projection?.saved ?? false; }
@@ -142,8 +158,7 @@ export class Notebook {
   endGroup() { if (this.state) this.#step(END_GROUP); }
   setInputValue(key, value) {
     const values=inputValues({...this.state.inputValues,[key]:value});
-    if(this.state.inputValues?.[key]===value) return;
-    this.change(s=>{s.inputValues=values;}, {group:`input:${key}`,source:this.state.sourceCurrent,reason:'input'});
+    return this.#write(SET_INPUT, {inputValues:values}, {group:`input:${key}`,changed:this.state.inputValues?.[key]!==value});
   }
   get runId() { return this.#projection?.runId ?? 0; }
   get automaticActive() { return this.#projection?.automatic ?? false; }
@@ -183,10 +198,22 @@ export class Notebook {
     if (operation !== this.runId) throw new DOMException('Notebook changed', 'AbortError');
     if (this.isCurrent(guard)) this.schedule();
   }
+  // Coalesce only unsent editor snapshots. Explicit save/export/switch
+  // barriers always force a write. The store issues the CAS ticket after
+  // the previous acknowledgement, even if that revision is now stale.
+  #queueSave() {
+    clearTimeout(this.#deferredSave);
+    this.#deferredSave=setTimeout(()=>this.flushEdits(),150);
+    this.saveStatus='Saving in this browser…';
+    this.emit();
+  }
+  flushEdits() { if (this.#deferredSave) return this.persist(); }
   #beginSave() {
+    clearTimeout(this.#deferredSave);
+    this.#deferredSave=null;
     this.#step(SAVE);
     const guard = this.captureGuard();
-    const record = clone(this.state);
+    const record = copyRecord(this.state);
     record.updatedAt = Date.now();
     const saved = this.saveChain.catch(() => {}).then(() => this.store.save(record));
     this.saveChain = saved;
@@ -226,7 +253,8 @@ export class Notebook {
     this.#cancelWorker(soft);
     this.result = null; this.status = 'Changed · results need updating';
   }
-  #checkpoint(snapshot = clone(this.state)) {
+  #checkpoint(snapshot = this.state) {
+    this.#epochs.set(snapshot,this.#epoch);
     this.history.push(snapshot);
     const sizes = this.history.map(record => {
       if (!this.historySizes.has(record)) this.historySizes.set(record, JSON.stringify(record).length);
@@ -235,34 +263,84 @@ export class Notebook {
     const [drop] = cellPlan([TRIM, ...sizes]);
     if (drop) this.history.splice(0, drop);
   }
-  change(update, { group = null, source = false, composing = false, reason = 'document', editing = false } = {}) {
-    const now = Date.now();
-    const elapsed = Math.max(0, Math.min(0xffffffff, now - (this.groupAt ?? now)));
-    const {effect, timer} = this.#step(EDIT, +!!group, +(!!group && this.group === group), elapsed,
-      +composing, +(reason === 'input'), +editing, +source);
-    if (effect === CHECKPOINT) this.#checkpoint();
-    this.group = group; this.groupAt = now; this.future = []; this.otherFormat = null;
+  // This call is synchronous. There is no second queue of unacknowledged
+  // keystrokes. A retry carries the original generation/base/sequence tuple.
+  #write(op, payload, {index=0, group=null, composing=false, changed=true, batch, delivery}={}) {
+    if (this.#disposed) throw new DOMException('Notebook closed','AbortError');
+    const guard=this.captureGuard();
+    const {generation,revision,sequence}=delivery ?? {...guard,sequence:this.#sequence+1};
+    const now=Date.now();
+    const elapsed=Math.max(0,Math.min(0xffffffff,now-(this.groupAt ?? now)));
+    const response=cellPlan([WRITE,this.#sequence,generation,revision,sequence,op,index,this.state.cells.length,
+      +(group===this.group),elapsed,+composing,+changed,...this.#token,...(batch ?? [])]);
+    const [status,seq,renew,reason]=response;
+    if (status===2) return {sequence:seq,revision:renew,duplicate:true};
+    if (status===3) return;
+    if (status!==1 || seq!==sequence) throw new Error('Notebook changed or edit rejected. The original text was preserved.');
+    const next=project(this.state,response.slice(28),payload);
+    const {effect,timer}=this.#accept(response.slice(4,28));
+    this.#sequence=seq;
+    if (effect===CHECKPOINT) this.#checkpoint();
+    if (renew) this.#epoch++;
+    this.group=group; this.groupAt=now; this.future=[]; this.otherFormat=null;
     this.#invalidate({soft:this.automaticActive});
-    update(this.state);
+    this.state=next;
     delete this.state.savedResults;
-    this.interaction = {id:++this.interactionId, revision:this.#projection.fields.revision, receivedAt:performance.now()};
-    trimAttachmentHistory(this.history, this.state);
-    if (this.history.length !== this.#projection.past) this.#step(TRIMMED, this.history.length);
-    this.#commit(timer, reason);
+    this.interaction={id:++this.interactionId,revision:this.#projection.fields.revision,receivedAt:performance.now()};
+    trimAttachmentHistory(this.history,this.state);
+    if (this.history.length!==this.#projection.past) this.#step(TRIMMED,this.history.length);
+    this.#commit(timer,reasons[reason],!!payload.source?.read || !!payload.preamble?.read);
+    return {sequence:seq,revision:this.state.revision,duplicate:false};
   }
-  editCell(index, source, composing = false, positions = null) {
-    this.change(s => { s.cells[index].source = source; s.cells[index].outputs = []; if (positions) s.cells[index].editorSelection = positions; }, { group: this.state.cells[index].key, composing, editing: true, reason: 'edit' });
+  delivery() { return {...this.captureGuard(),sequence:this.#sequence+1}; }
+  editCell(index, source, composing=false, positions=null, delivery) {
+    const cell=this.state.cells[index];
+    const batch=source.words ?? replacement(cell.source,source,positions);
+    return this.#write(EDIT_CELL,{source,...(positions && {editorSelection:positions})},
+      {index,group:cell.key,composing,batch,delivery});
   }
-  editPreamble(preamble, composing = false, positions = null) {
-    this.change(s => { s.preamble = preamble; if (positions) s.headerSelection = positions; }, { group: 'app-header', composing, editing: true, reason: 'edit' });
+  editPreamble(preamble, composing=false, positions=null) {
+    const batch=preamble.words ?? replacement(this.state.preamble,preamble,positions);
+    return this.#write(EDIT_PREAMBLE,{preamble,...(positions && {headerSelection:positions})},{group:'app-header',composing,batch});
   }
-  editSource(source, composing = false, positions = null) {
-    this.change(s => { s.source = source; if (positions) s.editorSelection = positions; }, { group: 'raw', source: true, composing, editing: true, reason: 'edit' });
+  editSource(source, composing=false, positions=null) {
+    const batch=source.words ?? replacement(this.state.source,source,positions);
+    return this.#write(EDIT_SOURCE,{source,...(positions && {editorSelection:positions})},{group:'raw',composing,batch});
+  }
+  setTitle(title) { this.#write(TITLE,{title},{group:'title'}); }
+  replaceCells(cells, preamble) {
+    if (preamble===undefined) this.#write(CELLS,{cells});
+    else this.#write(SNIPPET,{cells,preamble});
+  }
+  replaceMatches(sources) {
+    if (this.state.mode==='source') return this.#write(REPLACE_SOURCE,{source:sources.get(null)});
+    this.replaceCells(this.state.cells.map(cell=>{
+      if (!sources.has(cell.key) || cell.source===sources.get(cell.key)) return cell;
+      const {editorSelection,...rest}=cell;
+      return {...rest,source:sources.get(cell.key),outputs:[]};
+    }));
+  }
+  #view(payload,...facts) {
+    const slots=cellPlan([VIEW,...facts]);
+    if (slots.length) this.state=project(this.state,slots,payload);
+  }
+  selectCell(index,editorSelection) { this.#view({editorSelection},1,index,this.state.cells.length); this.endGroup(); }
+  selectSource(editorSelection) { this.#view({editorSelection},2); this.endGroup(); }
+  selectHeader(headerSelection) { this.#view({headerSelection},3); this.endGroup(); }
+  expandHeader(headerExpanded) { this.#view({headerExpanded},4); void this.persist(); }
+  collapse(targets,collapsed) {
+    this.#view({cells:this.state.cells.map(c=>targets.has(c.key)?{...c,collapsed}:c)},5);
+    void this.persist();
+  }
+  bindServer(serverFile) { this.#view({serverFile},6); }
+  hydrate(parsed) {
+    this.#view({cells:cellsFrom(parsed,this.state.cells),preamble:parsed.model.preamble,metadata:parsed.model.metadata},
+      7,+this.state.sourceCurrent,+(this.state.mode==='source'));
   }
   setProjectFiles(files) {
     const checked = projectFiles(files);
     attachments(this.state.attachments, checked);
-    this.change(s => { s.files = checked; }, { source:this.state.sourceCurrent, reason:'project' });
+    this.#write(PROJECT,{files:checked});
   }
   setProjectFile(path, source) {
     projectPath(path);
@@ -274,7 +352,7 @@ export class Notebook {
   }
   setAttachments(files) {
     const checked = shareAttachmentBlobs(attachments(files, this.state.files),[this.state,...this.history,...this.future]);
-    this.change(s => { s.attachments = checked; }, {source:this.state.sourceCurrent, reason:'attachments'});
+    this.#write(ATTACHMENTS,{attachments:checked});
   }
   removeAttachment(path) {
     this.setAttachments((this.state.attachments ?? []).filter(file => file.path !== path));
@@ -328,15 +406,16 @@ export class Notebook {
     const state=this.state;
     if(serverProject && localFile?.project===serverProject.config.root) {
       const files=await serverProject.files({serverFile:localFile});
-      if(this.state!==state || this.runId!==runId)throw new DOMException('Notebook changed','AbortError');
+      if(this.state?.id!==state.id || this.runId!==runId)throw new DOMException('Notebook changed','AbortError');
       const checked=projectFiles(files),changed=JSON.stringify(state.files)!==JSON.stringify(checked);
-      state.files=checked;
-      if(changed){this.result=null;void this.persist();}
-      request.files=state.files.map(file=>({...file,path:`/workspace/${file.path}`}));
+      if(changed){
+        this.setProjectFiles(checked);
+        throw new DOMException('Project changed','AbortError');
+      }
     }
     if (request.reactivity) this.#step(DISPATCHED);
     try {
-      return await this.session.request(request,{queue,onDispatch,loadPackage:this.loadPackage,onPackageProgress:details=>{
+      return await this.session.request(request,{queue,onDispatch,notebook:state?.id,generation:this.#projection?.guard.generation,revision:state?.revision,loadPackage:this.loadPackage,onPackageProgress:details=>{
         if(runId!==this.runId)return;
         this.status=packageProgressText(details);this.emit();
       },onPackageWaiting:(waiting,details)=>{
@@ -345,12 +424,14 @@ export class Notebook {
         this.status=waiting?(details?.kind==='download'?'Preparing package…':'Waiting for package bundle…'):'Running…';this.emit();
       }});
     } catch(error) {
+      if(runId===this.runId && error.compilerLost && error.name!=='AbortError') this.stop('Compiler stopped · automatic execution paused. Run again to rebuild.');
       if(runId===this.runId && error.name==='AbortError') {this.status='Package loading cancelled · run to retry';this.emit();}
       throw error;
     }
   }
   async check() { return this.run(undefined,{automatic:true,checkOnly:true}); }
   async run(selectedCell, { automatic = false, checkOnly = false } = {}) {
+    void this.flushEdits();
     const [soft, forceAll, reuseInteraction, reuseSave] = cellPlan(BEGIN, +automatic, +!!this.automaticActive,
       +(selectedCell != null), +(this.interaction?.revision === this.state.revision),
       +(this.lastPersist?.id === this.state.id && this.lastPersist.revision === this.state.revision));
@@ -425,7 +506,7 @@ export class Notebook {
     }
     for (const {name:key} of checked.graph.definitions) counts.set(key, (counts.get(key) ?? 0) - 1);
     if ([...counts.values()].some(count => count !== 0)) throw new Error('The rename would change other bindings (for example, an annotation). No changes were applied.');
-    this.change(s=>{s.cells=candidate.cells;});
+    this.replaceCells(candidate.cells);
   }
   stop(message = 'Stopped · automatic execution paused') {
     const {timer} = this.#step(STOP);
@@ -460,16 +541,15 @@ export class Notebook {
       const token = this.runId;
       const result = await pending;
       if (token !== this.runId) throw new DOMException('Document changed', 'AbortError');
-      if (effect === RENDER_SOURCE) this.state.source = result.source;
+      if (effect === RENDER_SOURCE) this.state = {...this.state, source:result.source};
       else {
         if (result.model.diagnostics.some(d => ['generated-conflict', 'handwritten-main'].includes(d.code))) {
           this.result = result; this.status = 'Generated code conflict · resolve it in source view'; this.emit('result'); return;
         }
-        this.state.cells = cellsFrom(result, this.state.cells);
+        this.state = {...this.state,cells:cellsFrom(result, this.state.cells)};
         this.result = result;
       }
-      this.state.preamble = result.model.preamble;
-      this.state.metadata = result.model.metadata;
+      this.state = {...this.state, preamble:result.model.preamble, metadata:result.model.metadata};
     }
     this.#commit(this.#step(SHOWN, source).timer);
   }
@@ -498,7 +578,7 @@ export class Notebook {
     this.otherFormat = before;
     this.state = {...this.state, source: converted.source, preamble: converted.preamble, metadata: converted.metadata,
       cells: converted.cells ? clone(converted.cells) : this.state.cells};
-    this.#checkpoint(before); this.future = []; this.group = null;
+    this.#checkpoint(before); this.#epoch++; this.future = []; this.group = null;
     if (this.history.length !== this.#projection.past) this.#step(TRIMMED, this.history.length);
     this.#commit(timer);
   }
@@ -507,7 +587,9 @@ export class Notebook {
     const {effect, timer} = this.#step(TRAVEL, +redo, +editing, ...viewOf(snapshot));
     if (effect === NONE) return;
     const [from, to] = effect === FORWARD ? [this.future, this.history] : [this.history, this.future];
-    to.push(clone(this.state));
+    this.#epochs.set(this.state,this.#epoch);
+    to.push(this.state);
+    if (this.#epochs.get(snapshot)!==this.#epoch) this.#epoch++;
     this.#invalidate();
     this.state = {...from.pop(), serverFile: this.state.serverFile};
     this.group = null; this.otherFormat = null;
@@ -546,6 +628,7 @@ export class Notebook {
     await this.mode('notebook');
   }
   dispose() {
+    void this.flushEdits();
     this.#disposed = true;
     if (this.state) this.#applyTimer(this.#step(DISPOSE).timer);
     this.session.stop();

@@ -10,6 +10,7 @@ const suites=[
   // three-minute budget on shared CI runners. Keep other suites bounded as before.
   ['Document parity','document-conformance',null,null,300000],
   ['Reactive evaluation','m4-conformance'],
+  ['Compiler service','compiler-service-conformance',null,null,180000],
   ['Notebook lifecycle','edit-conformance'],
   ['Home recent notebooks','../index','browser-recents-probe.mjs'],
   ['Home recent notebooks, mobile','../index','browser-recents-probe.mjs','390x960'],

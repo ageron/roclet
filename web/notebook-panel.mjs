@@ -1,5 +1,5 @@
 import { localFiles } from './local-files.mjs';
-import { Notebook, makeCell, cellsFrom } from './edit-model.mjs';
+import { Notebook, makeCell } from './edit-model.mjs';
 import { CellEditor, editorFor } from './cell-editor.mjs';
 import { editor as editorDecision, panelText } from './roc.mjs';
 import { symbolAt, completionOptions, isVisibleDiagnostic } from './compiler-tools.mjs';
@@ -202,7 +202,7 @@ export class NotebookPanel {
     }
     function insertCells(position, additions, edit = false) {
       checkInsertion(notebook.state.cells, additions);
-      notebook.change(s => s.cells.splice(insertionIndex(s.cells, position), 0, ...additions));
+      notebook.replaceCells(notebook.state.cells.toSpliced(insertionIndex(notebook.state.cells, position), 0, ...additions));
       selection.select(additions[0].key); selection.select(additions.at(-1).key, true);
       renderSelection();
       if (edit) editCell(additions[0].key); else cards.get(selection.focus)?.card.focus();
@@ -213,25 +213,25 @@ export class NotebookPanel {
     function removeCells(keys) {
       const plan = removePlan(notebook.state.cells, selection.position(keys[0]) - 1, keys.length);
       if (!plan) return;
-      notebook.change(s => { s.cells = plan.cells; });
+      notebook.replaceCells(plan.cells);
       selection.mode = 'cells';
       focusCell(selection.keys[plan.focus - 1]);
     }
     function moveCells(keys, delta) {
       const order = reorderCells(notebook.state.cells, selection.position(keys[0]) - 1, keys.length, delta > 0);
       if (!order) return;
-      notebook.change(s => { s.cells = order; });
+      notebook.replaceCells(order);
       focusCells(keys);
     }
     function collapseCells(keys, collapse) {
       const targets = new Set(keys), cells = editable().filter(c => targets.has(c.key));
       if (!cells.length) return;
       const collapsed = collapseValue(cells, collapse);
-      for (const cell of cells) cell.collapsed = collapsed;
-      focusCells(keys); void notebook.persist();
+      notebook.collapse(targets,collapsed);
+      focusCells(keys);
     }
     function commitCells(edit) {
-      notebook.change(s => { s.cells = edit.cells; });
+      notebook.replaceCells(edit.cells);
     }
     function splitCell(key) {
       const editor = cards.get(key)?.editor;
@@ -256,7 +256,7 @@ export class NotebookPanel {
     // Each panel owns its search controls, matches and cancellable worker.
     let searchWorker, searchTimer, searchGeneration=0, searchMatches=[], searchIndex=-1, searchSnapshot='', searchRefresh;
     const searchSources=()=>notebook.state.mode==='source'?[{key:null,source:notebook.state.source}]:editable().map(({key,source})=>({key,source}));
-    const searchIdentity=()=>JSON.stringify([notebook.state.id,notebook.state.mode,searchSources()]);
+    const searchIdentity=()=>JSON.stringify([notebook.state.id,notebook.state.mode,notebook.state.revision]);
     function findNotebook() {
       closeMenus();part('find-bar').hidden=false;part('find-query').focus();part('find-query').select();updateFind();
     }
@@ -305,10 +305,7 @@ export class NotebookPanel {
       if(!searchMatches.length)return;
       const chosen=all?searchMatches:[searchMatches[searchIndex]], current=chosen[0];
       const sources = replaceMatches(searchSources(), chosen);
-      notebook.change(s=>{
-        if(s.mode==='source')s.source=sources.get(null);
-        else for(const cell of s.cells)if(sources.has(cell.key)&&cell.source!==sources.get(cell.key)){cell.source=sources.get(cell.key);cell.outputs=[];delete cell.editorSelection;}
-      },{source:notebook.state.mode==='source'});
+      notebook.replaceMatches(sources);
       clearTimeout(searchRefresh);
       updateFind(all?null:{key:current.key,from:current.from+current.insert.length+(current.from===current.to?1:0)});
     }
@@ -374,12 +371,11 @@ export class NotebookPanel {
         completions:prefix=>completionOptions(notebook.result ?? notebook.lastChecked,prefix),
         onRename:position=>openRename(index(),position),
         onFocus:()=>{ selection.edit(cell.key); renderSelection(); },
-        onChange:(value,isComposing,positions)=>notebook.editCell(index(),value,isComposing || composing,positions),
+        onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editCell(index(),value,isComposing || composing,positions),
         onSelection: positions => {
           // Restoring a saved selection in the constructor is not a user edit.
           if (!cards.has(cell.key) || index() < 0) return;
-          notebook.state.cells[index()].editorSelection = positions;
-          notebook.endGroup();
+          notebook.selectCell(index(),positions);
         },
         onComposition:value=>{ composing=value; if(value) notebook.pauseScheduling(); else notebook.schedule(); },
         adjacent:(forward,goal)=>{
@@ -592,11 +588,11 @@ export class NotebookPanel {
       part('save-status').className = save.error ? 'error' : '';
       part('notebook').hidden = s.mode !== 'notebook'; part('source-pane').hidden = s.mode !== 'source';
       part('app-header').hidden = s.mode !== 'notebook';
-      const preamble=s.preamble ?? '';headerEditor.sync(preamble,'code',s.headerSelection);
+      if (reason==='document') headerEditor.sync(s.preamble ?? '','code',s.headerSelection);
       if(s.mode==='notebook' && headerDocumentId!==s.id) {
         headerDocumentId=s.id;part('app-header').open=s.headerExpanded ?? false;
       }
-      if (s.mode === 'source') sourceEditor.sync(s.source,s.format==='roc'?'code':'markdown',s.editorSelection);
+      if (reason==='document' && s.mode === 'source') sourceEditor.sync(s.source,s.format==='roc'?'code':'markdown',s.editorSelection);
       // Raw edits can change cell boundaries; do not attach retained observations to
       // newly parsed cells merely because they occupy the same source positions.
       if (reason === 'edit' && s.mode === 'source') for (const view of cards.values()) clearObservations(view, renderObservation);
@@ -618,18 +614,18 @@ export class NotebookPanel {
       if(!part('find-bar').hidden && searchSnapshot!==searchIdentity()){searchMatches=[];searchStatus('Searching…');clearTimeout(searchRefresh);searchRefresh=setTimeout(()=>updateFind(),120);}
     }
     const sourceEditor=new CellEditor(part('source'),{highlighter,
-      label:'Roclet notebook source',onChange:(value,isComposing,positions)=>notebook.editSource(value,isComposing || composing,positions),
-      onSelection:positions=>{if(notebook?.state) {notebook.state.editorSelection=positions;notebook.endGroup();}},
+      label:'Roclet notebook source',onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editSource(value,isComposing || composing,positions),
+      onSelection:positions=>{if(notebook?.state) {notebook.selectSource(positions);}},
       onComposition:value=>{composing=value;if(value) notebook.pauseScheduling();else notebook.schedule();},
     });
     const headerEditor=new CellEditor(part('app-header-source'),{highlighter,label:'Roc app header',
-      onChange:(value,isComposing,positions)=>notebook.editPreamble(value,isComposing || composing,positions),
+      onRejected:notice,onChange:(value,isComposing,positions)=>notebook.editPreamble(value,isComposing || composing,positions),
       onFocus:()=>{notebook.finishEditing();selection.deactivate();renderSelection();},
       adjacent:(forward,goal)=>{
         const first = selection.adjacent(null, forward); if (!first) return false;
         notebook.finishEditing();editCell(first);cards.get(first)?.editor.enter(true,goal);return true;
       },
-      onSelection:positions=>{if(notebook?.state){notebook.state.headerSelection=positions;notebook.endGroup();}},
+      onSelection:positions=>{if(notebook?.state){notebook.selectHeader(positions);}},
       onComposition:value=>{composing=value;if(value)notebook.pauseScheduling();else notebook.schedule();},
     });
     this.sourceEditor = sourceEditor; this.headerEditor = headerEditor;
@@ -659,12 +655,12 @@ export class NotebookPanel {
         }
       });
     });
-    part('title').oninput = () => notebook.change(s => { s.title = part('title').value; }, {group:'title',source:notebook.state.sourceCurrent,reason:'edit'});
+    part('title').oninput = () => notebook.setTitle(part('title').value);
     part('run').onclick = () => perform(() => notebook.run()); part('stop').onclick = () => notebook.stop();
     part('auto').onchange = () => notebook.setAuto(part('auto').checked);
     part('app-header').ontoggle=()=>{
       if(!notebook?.state || notebook.state.mode!=='notebook')return;
-      notebook.state.headerExpanded=part('app-header').open;void notebook.persist();
+      notebook.expandHeader(part('app-header').open);
       if(part('app-header').open)headerEditor.view.requestMeasure();
     };
     part('back-notebook').onclick = () => this.setMode('notebook');
@@ -767,7 +763,7 @@ export class NotebookPanel {
     this.insertSnippet = (snippet,urls,position) => {
       const recipe=prepareSnippet(notebook.state,snippet,urls), cell=makeCell('code',recipe.source);
       checkInsertion(notebook.state.cells,[cell]);
-      notebook.change(s=>{ s.preamble=recipe.preamble;s.cells.splice(insertionIndex(s.cells,position),0,cell); });
+      notebook.replaceCells(notebook.state.cells.toSpliced(insertionIndex(notebook.state.cells,position),0,cell),recipe.preamble);
       editCell(cell.key);
       if(recipe.selection)cards.get(cell.key)?.editor.selectMatch(recipe.selection.anchor,recipe.selection.head);
     };
@@ -785,10 +781,7 @@ export class NotebookPanel {
       try {
         if (notebook.state) {
           const parsed = notebook.result?.model ? notebook.result : await notebook.inspect('parse');
-          if (notebook.state.sourceCurrent && notebook.state.mode === 'notebook') {
-            notebook.state.cells = cellsFrom(parsed, notebook.state.cells);
-            notebook.state.preamble = parsed.model.preamble; notebook.state.metadata = parsed.model.metadata;
-          }
+          notebook.hydrate(parsed);
           notebook.publish(parsed); reflect('document'); reflect('result');
           if (root.querySelector('.roclet-math')) {
             await settleMathStyles();
@@ -805,7 +798,9 @@ export class NotebookPanel {
         if (schedule) notebook.resumeScheduling();
       }
     };
-    this.disposeEditors = () => { cancelAnimationFrame(resultsFrame);titleSize.disconnect(); searchWorker?.terminate();clearTimeout(searchTimer);clearTimeout(searchRefresh);searchGeneration++; sourceEditor.destroy(); headerEditor.destroy(); for (const view of cards.values()) {view.editor.destroy();for(const rich of view.results.querySelectorAll('.rich-output'))rich.dispose?.();} };
+    const flush = () => { if (document.hidden) void notebook.flushEdits(); };
+    document.addEventListener('visibilitychange',flush);
+    this.disposeEditors = () => { document.removeEventListener('visibilitychange',flush); cancelAnimationFrame(resultsFrame);titleSize.disconnect(); searchWorker?.terminate();clearTimeout(searchTimer);clearTimeout(searchRefresh);searchGeneration++; sourceEditor.destroy(); headerEditor.destroy(); for (const view of cards.values()) {view.editor.destroy();for(const rich of view.results.querySelectorAll('.rich-output'))rich.dispose?.();} };
   }
   get title() { return this.notebook.state?.title || 'Untitled'; }
   get loading() { return this.root.dataset.loading === 'true'; }

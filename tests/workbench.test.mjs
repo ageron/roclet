@@ -230,7 +230,7 @@ test('closing the left panel moves the right document into the left slot',async(
   const {bench,history}=fakeWorkbench(new Map([[a.id,a],[b.id,b]]));
   const left=await bench.addPanel('left');await left.notebook.initialize({id:a.id});
   const right=await bench.open('right',{id:b.id});
-  right.notebook.change(s=>{s.title='Beta edited';});
+  right.notebook.setTitle('Beta edited');
   await bench.close('left');
   assert.equal(bench.panels.length,1);assert(right.disposed);assert(right.store.closed);
   assert.equal(left.notebook.state.id,b.id);assert.equal(left.notebook.state.title,'Beta edited');
@@ -277,7 +277,7 @@ test('closing a panel whose draft another tab changed offers a download or closi
   refusal.actions[0][1]();assert.equal(await bench.close('right'),true);assert.equal(bench.panels.length,1);
   // Closing without saving the failing panel only; the other is still saved.
   const again=await bench.open('right',{id:b.id});
-  again.notebook.change(s=>{s.title='Beta edited';});
+  again.notebook.setTitle('Beta edited');
   assert.equal(await bench.close('left'),false);
   await again.notices.at(-1).actions[1][1]();
   assert.equal(bench.panels.length,1);assert(again.disposed);assert.equal(left.notebook.state.id,b.id);assert.equal(left.notebook.state.title,'Beta');

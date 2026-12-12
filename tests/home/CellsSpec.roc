@@ -1,6 +1,7 @@
 import star.Fuzz
 import star.Bench
 import Cells
+import Document
 
 CellsSpec := [].{
 	command : List(U32), List(U32) -> {}
@@ -409,10 +410,70 @@ CellsSpec := [].{
 		Fuzz.keep
 	}
 
+	## Send real write envelopes through the same entry point as CodeMirror.
+	## The oracle independently checks the output slots and effect counts.
+	write : List(U32), U32, U32, List(U32) -> List(U32)
+	write = |turn, seq, op, words| {
+		gen = turn.get(2) ?? crash "generation"
+		base = turn.get(3) ?? crash "revision"
+		Document.dispatch([seq - 1, gen, base, seq, op, 0, 1, 0, 0, 0, 1].concat(turn.drop_first(2)).concat(words))
+	}
+
+	transactions : U8 -> Fuzz.Outcome
+	transactions = |order| {
+		six = write(initial_draft, 1, 4, [])
+		if (six.drop_first(28) != [8] or six.take_first(6) != [1, 1, 0, 2, 1, 3]) crash "wrong slider mutation"
+		start = six.drop_first(4).take_first(24)
+		duplicate = Document.dispatch([1, 1, 1, 1, 4, 0, 1, 0, 0, 0, 1].concat(start.drop_first(2)))
+		if (duplicate != [2, 1, 2]) crash "lost acknowledgement duplicated edit"
+		pending = send(start, [5])
+		running = send(pending, [20, 1])
+		seven = write(running, 2, 4, [])
+		second = seven.drop_first(4).take_first(24)
+		late = send(second, [6].concat(stamp(pending)).append(1))
+		if (late.get(0) != Ok(0) or late.get(12) != Ok(0)) crash "late save cleaned a newer revision"
+		saving = send(late, [5])
+		active = send(saving, [20, 1])
+		early = order % 2 == 0
+		first = send(active, response(if (early) running else active))
+		last = send(first, response(if (early) active else running))
+		if ((if (early) last else first).get(0) != Ok(16)) crash "current result lost"
+		if ((if (early) first else last).get(0) == Ok(16)) crash "late result published"
+		current = send(last, [6].concat(stamp(saving)).append(1))
+		if (current.get(0) != Ok(5)) crash "current save lost"
+		undo = send(current, [2, 0, 0, 0, 0, 0])
+		if (undo.get(0) != Ok(3)) crash "missing inverse"
+		# Replace one code unit. Reverse selection refers to the new text.
+		width = order.to_u32() + 1
+		valid = [3.U32, 2 + width, 1, 0, 1, 2, width, 1, 2 + width, 0]
+		cell = write(undo, 3, 1, valid)
+		if (cell.drop_first(28) != [1, 0, 2, 3]) crash "cell and selection must commit together"
+		if (write(undo, 3, 1, [1, 2, 1, 0, 0, 2, 3, 1, 0, 0]) != [0]) crash "bad range accepted"
+		if (write(undo, 3, 1, [0, 4194305, 1, 0, 0, 0, 4194305, 1, 0, 0]) != [0]) crash "oversized paste accepted"
+		module_change = write(active, 3, 9, [])
+		if (module_change.drop_first(28) != [11]) crash "missing module change"
+		stale = send(module_change.drop_first(4).take_first(24), response(active))
+		if (stale.get(0) != Ok(0)) crash "unchanged text reused a stale module"
+		Fuzz.keep
+	}
+
+	typing : U64 -> List(U32)
+	typing = |n| {
+		var $turn = initial_draft
+		for step in (0.U64).until(n) {
+			at = step.to_u32_wrap()
+			next = write($turn, at + 1, 1, [at, at + 1, 1, 0, at, at, 1, 1, at + 1, at + 1])
+			$turn = next.drop_first(4).take_first(24)
+		}
+		$turn
+	}
+
 	sizes : List(U64)
 	sizes = [256, 512, 1024, 2048, 4096]
 
 	suite = [
+		Fuzz.target_with({ name: "document-writes", generator: Fuzz.u8, examples: [Fuzz.example({ name: "older-first", revision: "1", make: || 0.U8 }), Fuzz.example({ name: "newer-first", revision: "1", make: || 1.U8 })], test: transactions, show: Str.inspect }),
+		Bench.workload({ name: "document-Typing", cases: sizes, setup: |n| n, run: typing, max_growth: Linear }),
 		Fuzz.target_with({
 			name: "notebook-transitions",
 			generator: Fuzz.list(Fuzz.u8, 80),

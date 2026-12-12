@@ -7,7 +7,7 @@ import { localFiles } from './local-files.mjs';
 import { AttachmentDialog } from './attachment-dialog.mjs';
 import { SnippetDialog } from './snippet-dialog.mjs';
 import { bundleLimit } from './attachments.mjs';
-import { prepareOffline, offlineStatus, storageStatus } from './offline.mjs';
+import { confirmOfflineBoot, prepareOffline, offlineStatus, storageStatus } from './offline.mjs';
 import { captureExport, exportBundle, importBundle, exportReport, exportSite, download, downloadName } from './sharing.mjs';
 import { validDraft, independentCopy } from './edit-model.mjs';
 import { editorFor } from './cell-editor.mjs';
@@ -217,7 +217,7 @@ async function openLocal(target,handle) {
 function closePanel(slot) {
   const right = bench.right, target = bench.panel(slot);
   if (!right) return;
-  if (slot === 'left' && right.notebook.history.length && !confirm(`Close “${bench.left.title}”? “${right.title}” moves to the left and its undo history is lost.`)) return;
+  if (slot === 'left' && right.notebook.canUndo && !confirm(`Close “${bench.left.title}”? “${right.title}” moves to the left and its undo history is lost.`)) return;
   void target.perform(() => bench.close(slot));
 }
 function bind() {
@@ -502,6 +502,7 @@ try {
   bench.holdScheduling = false;
   await checkDisk();
   for (const target of bench.panels) target.notebook.resumeScheduling();
+  await confirmOfflineBoot(hash);
   return notebook;
 } catch (error) {
   // A compiler download can fail before the Signals mount resolves.

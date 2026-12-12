@@ -140,6 +140,8 @@ pub fn main(init: std.process.Init) !void {
         "web/notebook-panel.mjs",
         "web/workbench.mjs",
         "web/edit-model.mjs",
+        "web/document-port.mjs",
+        "web/compiler-service.mjs",
         "web/compiler-tools.mjs",
         "web/edit-store.mjs",
         "web/ordering.mjs",

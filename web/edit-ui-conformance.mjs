@@ -92,7 +92,7 @@ try {
   inputs()[1].focus(); key('Escape'); const failure=new Event('cut',{bubbles:true,cancelable:true}); Object.defineProperty(failure,'clipboardData',{value:{setData(){throw new Error('denied');}}}); document.activeElement.dispatchEvent(failure); assert.equal(cards().length,4); assert.match($('notice').textContent,/kept/);
   report('clipboard failure never deletes selected cells');
   // Empty and hidden generated-cell boundaries must behave exactly like visible positions.
-  notebook.change(s=>{s.cells.push(makeCell('generated',''));});
+  fixture(notebook,s=>{s.cells.push(makeCell('generated',''));});
   document.querySelector('[aria-label="Insert code cell at start"]').click(); assert(document.activeElement===inputs()[0]); input(inputs()[0],'100');
   document.querySelector('[aria-label="Insert markdown cell after cell 2"]').click(); assert.equal(notebook.state.cells[2].kind,'markdown'); input(inputs()[2],'# Inserted'); key('Enter',{metaKey:true}); await until(()=>cards()[2].querySelector('h1')?.textContent==='Inserted');
   assert(isHidden(inputs()[2])); assert(document.activeElement===cards()[2]);
@@ -117,10 +117,10 @@ try {
   assert(cellRect.left >= 0 && cellRect.right <= innerWidth, 'Cell menu overflowed the viewport'); cellPopup.open=false;
   report('document controls and menus fit the current viewport');
   // Hit testing the full rectangle also covers the gap that used to break :hover.
-  notebook.change(s=>{s.cells=[makeCell('code','1'),makeCell('markdown','A short note.'),makeCell('markdown','')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','1'),makeCell('markdown','A short note.'),makeCell('markdown','')];});
   cards()[0].querySelector('.gutter').click(); $('title').focus();
   for (const collapsed of [false,true]) {
-    notebook.change(s=>{s.cells[1].collapsed=collapsed;});
+    fixture(notebook,s=>{s.cells[1].collapsed=collapsed;});
     assert.equal(cards()[1].querySelector('.cell-preview').hidden,collapsed);
     assert.equal(cards()[1].querySelector('.expand-cell').hidden,!collapsed);
     assert.equal(cards()[1].querySelector('.cell-disclosure').getAttribute('aria-expanded'),String(!collapsed));
@@ -154,7 +154,7 @@ try {
   const generatedCells=Array.from({length:3},()=>makeCell('generated',''));
   const groupOrder=()=>notebook.state.cells.filter(c=>c.kind!=='generated').map(c=>c.key);
   const originalOrder=groupCells.map(c=>c.key);
-  notebook.change(s=>{s.cells=[generatedCells[0],groupCells[0],groupCells[1],generatedCells[1],groupCells[2],groupCells[3],generatedCells[2]];});
+  fixture(notebook,s=>{s.cells=[generatedCells[0],groupCells[0],groupCells[1],generatedCells[1],groupCells[2],groupCells[3],generatedCells[2]];});
   assert(!document.querySelector('[aria-label="Edit source"]'));
   selectRange(1,2); cellAction(1,'Move 2 cells up');
   assert.deepEqual(groupOrder(),[originalOrder[1],originalOrder[2],originalOrder[0],originalOrder[3]]);
@@ -178,7 +178,7 @@ try {
   assert.deepEqual(selected(),[1]); assert(document.activeElement===cards()[1]);
   assert(menuButton(3,'Merge with next').disabled);
   report('group boundaries disable movement; a menu outside the selection acts only on its own cell');
-  notebook.change(s=>{s.cells=[makeCell('code','a = 1'),makeCell('markdown','# Notes'),makeCell('code','b = 2')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','a = 1'),makeCell('markdown','# Notes'),makeCell('code','b = 2')];});
   selectRange(0); cellAction(0,'Collapse source'); assert(isHidden(inputs()[0]));
   selectRange(0,2); cellAction(1,'Collapse 3 cells');
   assert(notebook.state.cells.every(c=>c.collapsed)); assert(inputs().every(isHidden));
@@ -213,17 +213,17 @@ try {
   }
   assert(!cards()[1].querySelector('.cell-preview').hidden);
   report('every cell has a persistent keyboard-focusable disclosure control, including rendered Markdown');
-  notebook.change(s=>{s.cells=[...['a','b','c','d'].map(name=>makeCell('code',`${name} = 1`))];});
+  fixture(notebook,s=>{s.cells=[...['a','b','c','d'].map(name=>makeCell('code',`${name} = 1`))];});
   selectRange(1,3); const beforeMerge=notebook.state.cells.map(c=>c.key);
   cellAction(2,'Merge 3 cells'); await until(()=>cards().length===2); assert.equal(source(inputs()[1]),'b = 1\nc = 1\nd = 1');
   assert.deepEqual(selected(),[1]); assert(document.activeElement===cards()[1]);
   key('z',{metaKey:true}); assert.deepEqual(notebook.state.cells.map(c=>c.key),beforeMerge);
   selectRange(0); cellAction(0,'Merge with next'); await until(()=>cards().length===3); assert.equal(source(inputs()[0]),'a = 1\nb = 1');
-  notebook.change(s=>{s.cells[0].attributes='id=first';s.cells[1].attributes='id=second';});
+  fixture(notebook,s=>{s.cells[0].attributes='id=first';s.cells[1].attributes='id=second';});
   selectRange(0,1); cellAction(0,'Merge 2 cells'); await until(()=>$('notice').textContent.includes('separate attributes')); assert.equal(cards().length,3);
   report('menu merge combines exactly the selected cells in document order, supports undo and retains attribute protection and single-cell behavior');
   const expressionSources=['# Résumé 🙂\na = 3\na # previous value\n# Keep this note','b = a + 1\n{\n    dbg b\n    b\n}','a + b'];
-  notebook.change(s=>{s.cells=expressionSources.map(text=>makeCell('code',text));});
+  fixture(notebook,s=>{s.cells=expressionSources.map(text=>makeCell('code',text));});
   selectRange(2,0); cellAction(1,'Merge 3 cells'); await until(()=>cards().length===1);
   const mergedExpressions='# Résumé 🙂\na = 3\n# a # previous value\n# Keep this note\nb = a + 1\n# {\n#     dbg b\n#     b\n# }\na + b';
   assert.equal(source(inputs()[0]),mergedExpressions);
@@ -232,17 +232,17 @@ try {
   key('z',{metaKey:true}); assert.deepEqual(notebook.state.cells.map(c=>c.source),expressionSources);
   key('z',{metaKey:true,shiftKey:true}); assert.equal(source(inputs()[0]),mergedExpressions);
   report('group merge comments complete earlier expressions, preserves Unicode and notes, keeps only the last value and restores exact sources with undo');
-  notebook.change(s=>{s.cells=[makeCell('code','1 + 1'),makeCell('code','2 + 2')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','1 + 1'),makeCell('code','2 + 2')];});
   selectRange(0); key('m',{shiftKey:true}); await until(()=>cards().length===1);
   assert.equal(source(inputs()[0]),'# 1 + 1\n2 + 2'); await notebook.run(); assert.equal(notebook.result.evaluation.values[0].text,'4.0');
-  notebook.change(s=>{s.cells=[makeCell('code','a = 1\na'),makeCell('code','b = a + 1')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','a = 1\na'),makeCell('code','b = a + 1')];});
   selectRange(0); cellAction(0,'Merge with next'); await until(()=>cards().length===1);
   assert.equal(source(inputs()[0]),'a = 1\n# a\nb = a + 1'); await notebook.run(); assert.equal(notebook.result.status,'ok'); assert.deepEqual(notebook.result.evaluation.values,[]);
-  notebook.change(s=>{s.cells=[makeCell('code','increment = |x| {\n    x + 1\n}'),makeCell('code','increment(2)')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','increment = |x| {\n    x + 1\n}'),makeCell('code','increment(2)')];});
   selectRange(0); cellAction(0,'Merge with next'); await until(()=>cards().length===1);
   assert.equal(source(inputs()[0]),'increment = |x| {\n    x + 1\n}\nincrement(2)'); await notebook.run(); assert.equal(notebook.result.status,'ok'); assert.equal(notebook.result.evaluation.values[0].text,'3.0');
   report('keyboard and single-cell merge keep the final cell unchanged even without an output, and preserve multiline definitions');
-  notebook.change(s=>{s.cells=[makeCell('markdown','# First\nSome prose.'),makeCell('markdown','# Last\nMore prose.')];});
+  fixture(notebook,s=>{s.cells=[makeCell('markdown','# First\nSome prose.'),makeCell('markdown','# Last\nMore prose.')];});
   selectRange(0,1); cellAction(0,'Merge 2 cells'); assert.equal(source(inputs()[0]),'# First\nSome prose.\n# Last\nMore prose.');
   await notebook.open('# %%\na = 3\na # => saved\n\n# %%\nb = a + 1\nb\n','merge.roc'); notebook.setAuto(false);
   assert(notebook.state.sourceCurrent); const importedSources=notebook.state.cells.map(c=>c.source);
@@ -252,7 +252,7 @@ try {
   key('z',{metaKey:true}); assert.deepEqual(notebook.state.cells.map(c=>c.source),importedSources);
   report('Markdown merges remain literal; imported Roc with saved snapshots uses current editable spans and stays runnable');
   // Navigation fixtures deliberately mix short lines, tabs, Unicode and cell kinds.
-  notebook.change(s=>{s.preamble='app [main!] {}';s.cells=[makeCell('code','abcdefghij\nx\nabcdefghij'),makeCell('markdown','first line\nsecond line'),makeCell('code','0123456789\nlast line')];});
+  fixture(notebook,s=>{s.preamble='app [main!] {}';s.cells=[makeCell('code','abcdefghij\nx\nabcdefghij'),makeCell('markdown','first line\nsecond line'),makeCell('code','0123456789\nlast line')];});
   const viewAt=i=>editorFor(inputs()[i]).view;
   const setCursor=(i,line,column)=>{const view=viewAt(i);inputs()[i].focus();view.dispatch({selection:{anchor:view.state.doc.line(line).from+column}});};
   const at=i=>{const view=viewAt(i),r=view.state.selection.main,l=view.state.doc.lineAt(r.head);return [l.number,r.head-l.from];};
@@ -353,7 +353,7 @@ try {
   const before=notebook.state.cells.length;key('ArrowUp',{isComposing:true});assert.equal(notebook.state.cells.length,before);assert(document.activeElement===inputs()[1]);
   report('enhanced editors retain notebook Escape/Enter modes and IME guards');
   const commentSource='  alpha = 1\n    beta = 2\nlast = 3';
-  notebook.change(s=>{s.cells=[makeCell('code',commentSource),makeCell('markdown','First line\nSecond line')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code',commentSource),makeCell('markdown','First line\nSecond line')];});
   setCursor(0,1,7); assert(key('/',{metaKey:true}).defaultPrevented);
   assert.equal(source(inputs()[0]),'  # alpha = 1\n    beta = 2\nlast = 3');
   key('/',{metaKey:true}); assert.equal(source(inputs()[0]),commentSource); assert(document.activeElement===inputs()[0]);
@@ -376,7 +376,7 @@ try {
   cellKind.value='markdown'; cellKind.dispatchEvent(new Event('change')); input(inputs()[1],'Paragraph'); key('/',{metaKey:true});
   assert.equal(source(inputs()[1]),'<!-- Paragraph -->');
   report('comment toggling uses Markdown comments for prose and switches syntax when a cell changes kind');
-  notebook.change(s=>{s.cells=[makeCell('code','alpha = 1\nbeta = 2'),makeCell('markdown','# Notes')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','alpha = 1\nbeta = 2'),makeCell('markdown','# Notes')];});
   setCursor(0,2,0);key('-',{metaKey:true,shiftKey:true});assert.equal(cards().length,3);assert.equal(source(inputs()[1]),'beta = 2');assert(document.activeElement===inputs()[1]);
   key('z',{metaKey:true});assert.equal(cards().length,2);assert.equal(source(inputs()[0]),'alpha = 1\nbeta = 2');
   setCursor(0,2,0);key('-',{metaKey:true,shiftKey:true});key('Escape');key('ArrowUp',{shiftKey:true});key('m',{shiftKey:true});await until(()=>cards().length===2);assert.match(source(inputs()[0]),/alpha = 1\s+beta = 2/);
@@ -392,7 +392,7 @@ try {
   $('find-close').click();assert($('find-bar').hidden);key('z',{metaKey:true});assert.match(source(inputs()[0]),/beta = 2/);
   key('f',{metaKey:true,shiftKey:true});assert(!$('find-bar').hidden);key('Escape');assert($('find-bar').hidden);
   report('notebook Find & Replace navigates, replaces, undoes and closes with either search shortcut');
-  notebook.change(s=>{s.cells=Array.from({length:24},(_,i)=>makeCell('code',`value_${i} = ${i}`));});
+  fixture(notebook,s=>{s.cells=Array.from({length:24},(_,i)=>makeCell('code',`value_${i} = ${i}`));});
   inputs().at(-1).focus();key('f',{metaKey:true});
   $('find-query').value='value_23';$('find-query').dispatchEvent(new Event('input'));
   await until(()=>$('find-results').textContent==='1 of 1');await measure();
@@ -406,7 +406,7 @@ try {
   $('find-close').click();
   report('Find & Replace stays fully below the sticky title when searching beyond the first page');
 
-  notebook.change(s=>{s.cells=[makeCell('code','a = 3\nb')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','a = 3\nb')];});
   inputs()[0].focus();key('Enter',{metaKey:true});await until(()=>notebook.result?.status==='diagnostic');
   assert.equal(document.querySelectorAll('.value').length,0);
   document.querySelector('[aria-label="Insert code cell after cell 1"]').click();input(inputs()[1],'b = a + 1\na');
@@ -419,7 +419,7 @@ try {
   cards()[1].querySelector('[aria-label="Run cell"]').click();await until(()=>notebook.status.startsWith('Current'));
   assert.deepEqual(cards().map(c=>c.querySelector('.value pre')?.textContent),['9.0','8.0']);
   report('with Auto-run off, adding the missing b then running cell 2 refreshes both outputs; later edits propagate on manual Run');
-  notebook.change(s=>{s.cells=[
+  fixture(notebook,s=>{s.cells=[
     makeCell('code','a = 5\nout_a = {\n    dbg b\n    b + 1\n}'),
     makeCell('code','b = 10\nout_b = {\n    dbg a\n    a + 2\n}'),
   ];});
@@ -433,7 +433,7 @@ try {
   assert.match($('status').textContent,/2 results/);
   report('manual Cmd+Enter and Run cell retain both mutually dependent cell outputs without duplicating debug');
   const largeSource = value => `${'# A long cell\n'.repeat(80)}out_1 = {\n    dbg ${value}\n    ${value}\n}`;
-  notebook.change(s=>{s.cells=[makeCell('code',largeSource(21)),makeCell('code','out_2 = 84')];});await notebook.run();
+  fixture(notebook,s=>{s.cells=[makeCell('code',largeSource(21)),makeCell('code','out_2 = 84')];});await notebook.run();
   const retainedValue=cards()[0].querySelector('.value'),retainedText=retainedValue.querySelector('pre'),retainedDebug=cards()[0].querySelector('.debug');
   const currentColor=getComputedStyle(retainedText).color,spinner=retainedValue.querySelector('.output-spinner');
   assert.equal(getComputedStyle(spinner).visibility,'hidden');
@@ -458,12 +458,12 @@ try {
   assert.equal(retainedText.textContent,'45.0');assert.equal(retainedValue.dataset.stale,'true');
   await notebook.run();assert.equal(retainedText.textContent,'46.0');assert.equal(retainedValue.dataset.stale,'false');
   assert(!cards()[0].querySelector('.diagnostic'));
-  notebook.change(s=>{s.cells.reverse();});assert(cards()[1].querySelector('.value')===retainedValue);assert.deepEqual(cards().map(c=>c.querySelector('.value pre')?.textContent),['84.0','46.0']);
+  fixture(notebook,s=>{s.cells.reverse();});assert(cards()[1].querySelector('.value')===retainedValue);assert.deepEqual(cards().map(c=>c.querySelector('.value pre')?.textContent),['84.0','46.0']);
   input(inputs()[1],'answer = 0');await notebook.run();assert(!cards()[1].querySelector('.value'));assert(!cards()[1].querySelector('.debug'));
   assert.equal(cards()[0].querySelector('.value pre').textContent,'84.0');
   await notebook.recoveryCopy();assert.equal(document.querySelectorAll('.value,.debug').length,0);
   report('errors and cancellation retain labeled old outputs; cell moves keep attribution, removed outputs and document switches clear old displays');
-  notebook.change(s=>{s.cells=[makeCell('code','a = 3\na'),makeCell('code','a + 1')];});await notebook.run();
+  fixture(notebook,s=>{s.cells=[makeCell('code','a = 3\na'),makeCell('code','a + 1')];});await notebook.run();
   inputs()[0].focus();notebook.setAuto(true);input(inputs()[0],'a =');
   await until(()=>notebook.result?.status==='diagnostic');
   assert.equal(document.querySelectorAll('.diagnostic').length,0);assert(!$('status').classList.contains('error'));
@@ -502,10 +502,10 @@ try {
   raw.focus();input(raw,'# %%\nout_1 = 2');assert.equal(document.querySelectorAll('.diagnostic').length,0);
   await notebook.mode('notebook');
   report('text undo/redo and raw-source typing defer errors too; Escape reveals source diagnostics');
-  notebook.change(s=>{s.cells=[makeCell('code','out_1 = {\n    missing_name\n}')];});await notebook.run();
+  fixture(notebook,s=>{s.cells=[makeCell('code','out_1 = {\n    missing_name\n}')];});await notebook.run();
   assert.equal(notebook.result.status,'diagnostic');const jump=cards()[0].querySelector('.diagnostic button');assert(jump);jump.click();await measure();assert(document.activeElement===inputs()[0]);assert.deepEqual(at(0),[2,4]);
   report('diagnostic source links focus the failing cell and exact source position');
-  notebook.change(s=>{s.cells=[makeCell('code','width = 3\nout_area = width * 5'),makeCell('code','out_other = 7')];});await notebook.run();
+  fixture(notebook,s=>{s.cells=[makeCell('code','width = 3\nout_area = width * 5'),makeCell('code','out_other = 7')];});await notebook.run();
   const stable=cards()[1].querySelector('.value');
   input(inputs()[0],'width = 4\nout_area = width * 5');await notebook.check();
   assert(cards()[1].querySelector('.value')===stable);assert.equal(stable.dataset.stale,'false');
@@ -540,7 +540,7 @@ try {
   // Exercise the visible project dialog, including worker invalidation when an
   // imported file changes or is removed from this notebook.
   notebook.setAuto(false);
-  notebook.change(s=>{s.cells=[makeCell('code','import Geometry\nout_project = Geometry.value')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','import Geometry\nout_project = Geometry.value')];});
   const openProject=()=>{$('document-menu').querySelector('summary').click();$('project-files').click();assert($('project-dialog').open);};
   const closeProject=()=>{$('project-dialog').querySelector('[data-close]').click();assert(!$('project-dialog').open);};
   openProject();$('project-path').value='Geometry.roc';$('project-source').value='Geometry := [].{ value : U64\nvalue = 7 }';$('project-save').click();
@@ -586,7 +586,7 @@ try {
   report('menu hover rows have an inset and separation, and panels fit vertically in this viewport');
 
   const formatChoice=value=>document.querySelector(`[data-format="${value}"]`);
-  await notebook.format('roc');notebook.change(s=>{s.cells=[makeCell('code','out_format = 42')];});
+  await notebook.format('roc');fixture(notebook,s=>{s.cells=[makeCell('code','out_format = 42')];});
   assert.equal(formatChoice('roc').getAttribute('aria-pressed'),'true');
   formatChoice('markdown').click();assert(formatChoice('roc').disabled && formatChoice('markdown').disabled);
   await until(()=>notebook.state.format==='markdown' && !formatChoice('markdown').disabled);
@@ -594,7 +594,7 @@ try {
   await notebook.persist();assert.equal((await store.get(notebook.state.id)).format,'markdown');
   $('undo').click();assert.equal(notebook.state.format,'roc');
   await until(()=>formatChoice('roc').getAttribute('aria-pressed')==='true');
-  notebook.change(s=>{s.cells=[makeCell('code','out_bad = {')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','out_bad = {')];});
   const malformed=notebook.state.cells[0].source;
   formatChoice('markdown').click();await until(()=>notebook.status.startsWith('Fix diagnostics before switching format') && !formatChoice('markdown').disabled);
   assert.equal(notebook.state.format,'roc');assert.equal(notebook.state.cells[0].source,malformed);assert.equal(formatChoice('roc').getAttribute('aria-pressed'),'true');
@@ -654,7 +654,7 @@ try {
 
   // Keep the browser presentation real while holding the save/worker boundary.
   // This makes every toolbar phase observable without relying on a slow machine.
-  notebook.change(s=>{s.cells=[makeCell('code','out_toolbar = 42')];});
+  fixture(notebook,s=>{s.cells=[makeCell('code','out_toolbar = 42')];});
   const toolbarResult=await notebook.run();await notebook.persist();
   const originalSession=notebook.session,originalSave=store.save.bind(store),originalTimeout=notebook.timeout;
   let pending,releaseSave;
@@ -732,3 +732,8 @@ try {
   parent.postMessage({rocletUiTest:true,status:`PASS — ${count} Roclet UI contracts`,log,result:'pass'},new URL(document.baseURI).origin);
 } catch(error) { parent.postMessage({rocletUiTest:true,status:'FAIL',log:log+(error.stack??error.message),result:'fail'},new URL(document.baseURI).origin); }
 finally { notebook?.dispose(); store.close(); }
+function fixture(notebook, prepare) {
+  const draft=structuredClone(notebook.state);
+  prepare(draft);
+  notebook.replaceCells(draft.cells,draft.preamble);
+}
