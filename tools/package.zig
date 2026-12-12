@@ -100,7 +100,7 @@ fn siteAssets(gpa: std.mem.Allocator, io: std.Io, root: []const u8, paths: *std.
     if (try entries.next(io) != null) return error.InvalidSignalsAssets;
 
     try paths.append(gpa, "index.html");
-    for ([_][]const u8{ "app.wasm", "environment.mjs", "file-service.mjs", "handoffs.mjs", "runtime.mjs", "startup.mjs", "worker.mjs", "LICENSE" }) |name| {
+    for ([_][]const u8{ "app.wasm", "environment.mjs", "file-service.mjs", "handoffs.mjs", "runtime.mjs", "startup.mjs", "worker.mjs" }) |name| {
         try paths.append(gpa, try std.fmt.allocPrint(gpa, "assets/{s}/{s}", .{ hash_dir, name }));
     }
 }
