@@ -152,9 +152,9 @@ export class Notebook {
   #commit(timer, reason = 'document', defer = false) {
     this.state = Object.assign(copyRecord(this.state), this.#projection.fields);
     this.#applyTimer(timer);
-    this.emit(reason);
     if (defer) this.#queueSave();
-    else this.#beginSave(true);
+    else this.#beginSave(true, false);
+    this.emit(reason);
   }
   get widgetEpoch() { return String(this.#epoch); }
   get canUndo() { return !!this.#projection?.past; }
@@ -251,10 +251,9 @@ export class Notebook {
     clearTimeout(this.#deferredSave);
     this.#deferredSave=setTimeout(()=>this.flushEdits(),150);
     this.saveStatus='Saving in this browser…';
-    this.emit();
   }
   flushEdits() { if (this.#deferredSave) return this.persist(); }
-  #beginSave(automatic=false) {
+  #beginSave(automatic=false, notify=true) {
     clearTimeout(this.#deferredSave);
     this.#deferredSave=null;
     this.#step(SAVE);
@@ -283,7 +282,8 @@ export class Notebook {
       saved.then(()=>settle(true),error=>settle(false,error));
     }
     this.lastPersist = {id: record.id, revision: guard.revision, promise};
-    this.saveStatus = 'Saving in this browser…'; this.emit();
+    this.saveStatus = 'Saving in this browser…';
+    if (notify) this.emit();
     return {guard, promise};
   }
   #settleSave(guard,success,error) {

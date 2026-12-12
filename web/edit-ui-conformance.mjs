@@ -1,5 +1,5 @@
 import { activateHover, closeHoverTooltips } from '@codemirror/view';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, Text } from '@codemirror/state';
 import { openSearchPanel } from '@codemirror/search';
 import { editorFor } from './cell-editor.mjs';
 import { startNotebook } from './edit.mjs';
@@ -744,6 +744,28 @@ try {
     $('open-local').click();await until(()=>cancelled);await measure();assert.equal(notebook.state.id,before);
     report('Open file and Save edit the original, external changes block overwrite, Save as reconnects and cancellation keeps the draft');
   } finally {window.showOpenFilePicker=oldOpen;window.showSaveFilePicker=oldSave;}
+
+  // Count synchronous view work separately from the one eventual v1 save.
+  // The limit cases use synthetic ASCII sources, one byte per UTF-16 unit.
+  notebook.setAuto(false);
+  for (const [count,untouched] of [[2,256*1024],[500,12]]) {
+    fixture(notebook,s=>{s.cells=[makeCell(),...Array.from({length:count-1},()=>makeCell('code','x'.repeat(untouched)))];});
+    await notebook.saveChain;
+    const view=editorFor(inputs()[0]).view, others=cards().slice(1);
+    const changes=new MutationObserver(()=>{});
+    for (const card of others) changes.observe(card,{subtree:true,childList:true,attributes:true,characterData:true});
+    const original=Text.prototype.toString;
+    let units=0;
+    Text.prototype.toString=function(){units+=this.length;return original.call(this);};
+    try {
+      for(let i=0;i<64;i++) view.dispatch({changes:{from:i,insert:'a'}});
+      assert(units<=64*3,'The panel repeatedly extracted editor text: '+units);
+      assert.equal(changes.takeRecords().length,0,'The panel rewrote unrelated cells');
+    } finally {changes.disconnect();Text.prototype.toString=original;}
+    await notebook.flushEdits();
+    assert.equal((await store.get(notebook.state.id)).cells[0].source,'a'.repeat(64));
+    report(`Panel with ${count} cells, ${untouched} untouched bytes per neighbor, 64 inserted bytes, ${units} synchronous units read and no unrelated DOM writes`);
+  }
 
   await notebook.persist(); notebook.dispose(); store.close();
   await new Promise((resolve,reject)=>{const request=indexedDB.deleteDatabase(name); request.onsuccess=resolve;request.onerror=()=>reject(request.error);});

@@ -113,10 +113,11 @@ export class NotebookPanel {
       block.richKey=block.binding=block.displayValue=undefined;
     }
     function markPrevious(block, kind) {
-      block.dataset.stale = 'true';
-      block.dataset.updating = String(previousRun.updating);
-      block.setAttribute('aria-label', previousRun[kind]);
-      block.title = previousRun.title;
+      if (block.dataset.stale!=='true') block.dataset.stale = 'true';
+      const updating=String(previousRun.updating);
+      if (block.dataset.updating!==updating) block.dataset.updating=updating;
+      if (block.getAttribute('aria-label')!==previousRun[kind]) block.setAttribute('aria-label', previousRun[kind]);
+      if (block.title!==previousRun.title) block.title=previousRun.title;
     }
     // Presentation only: keep the same output nodes while an edited revision is
     // pending. The model still invalidates results immediately for execution/export.
@@ -208,6 +209,7 @@ export class NotebookPanel {
     }
     function renderSelection() {
       const cells = editable(), plan = cardPlan(selection, cells);
+      let revealPreview = false;
       const group = plan.count > 1 && panelText.group(plan.count, plan.allCollapsed);
       for (const [position, cell] of cells.entries()) {
         const view = cards.get(cell.key);
@@ -227,6 +229,7 @@ export class NotebookPanel {
         view.toggle.title = row.collapsed ? 'Expand cell' : 'Collapse cell';
         view.toggle.setAttribute('aria-label', `${view.toggle.title} ${position + 1}`);
         view.editor.setHidden(!row.editor);
+        if (row.preview && view.preview.hidden && view.previewSource!==cell.source) revealPreview=true;
         view.preview.hidden = !row.preview;
         view.expand.hidden = !row.collapsed;
         view.up.textContent = row.group ? group.up : 'Move up';
@@ -242,6 +245,7 @@ export class NotebookPanel {
         view.collapse.textContent = row.group ? group.collapse : `${action} ${row.markdown ? 'Markdown' : 'source'}`;
         view.collapse.setAttribute('aria-label', row.group ? group.collapse : `${action} cell`);
       }
+      if (revealPreview) renderResults();
       part('selection-status').textContent = panelText.selection(selection.active, notebook.state.mode, selection.mode, plan.count);
     }
     function insertCells(position, additions, edit = false) {
@@ -528,7 +532,7 @@ export class NotebookPanel {
       diagnostics.replaceChildren();
       for (const view of cards.values()) {
         for (const child of [...view.results.children]) if (!Object.values(view.outputBlocks).includes(child)) child.remove();
-        view.meta.textContent = '';
+        if (view.meta.firstChild) view.meta.textContent = '';
       }
       const cellAt = index => cards.get(notebook.state.cells[index]?.key);
       const failures = plan.diagnostics ? result?.model?.diagnostics ?? [] : [];
@@ -551,7 +555,8 @@ export class NotebookPanel {
         const view = cellAt(index); if (!view) continue;
         const analyzed = result?.model?.cells?.[index];
         const inferredId = analyzed?.id && !/(?:^|\s)id=/.test(cell.attributes) ? `id=${analyzed.id}` : '';
-        view.label.textContent = [`Cell ${++visibleNumber}`, inferredId, cell.attributes].filter(Boolean).join(' · ');
+        const label = [`Cell ${++visibleNumber}`, inferredId, cell.attributes].filter(Boolean).join(' · ');
+        if (view.label.textContent!==label) view.label.textContent=label;
         const row = plan.row(index);
         if (row.markdown) {
           view.preview.replaceChildren(renderMarkdown(plan.rendering.get(index)));
