@@ -68,7 +68,7 @@ try {
   delayed.window.Worker=class extends NativeWorker {
     postMessage(message,transfer) {
       if(message.request?.action==='evaluate') {
-        delayed.window.queueMicrotask(()=>this.onmessage({data:{packageNeeded:{url:'https://example.invalid/package.tar.zst',error:'Host blocks browser downloads'}}}));
+        delayed.window.queueMicrotask(()=>this.onmessage({data:{ticket:message.ticket,packageNeeded:{url:'https://example.invalid/package.tar.zst',error:'Host blocks browser downloads'}}}));
       } else super.postMessage(message,transfer);
     }
   };

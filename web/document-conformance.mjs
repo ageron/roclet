@@ -29,15 +29,10 @@ try {
   // including possible linear-memory addresses above 2 GiB.
   for (const fixture of native.cases.filter(c => ['run', 'evaluate'].includes(c.request.action))) {
     status.textContent = `Checking fresh worker: ${fixture.name}`;
-    worker = new Worker('./format-worker.mjs', { type: 'module' });
-    const result = await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error(`Fresh worker timeout: ${fixture.name}`)), 60000);
-      worker.onmessage = ({ data }) => { clearTimeout(timeout); data.error ? reject(new Error(data.error)) : resolve(data.result); };
-      worker.onerror = error => { clearTimeout(timeout); reject(error); };
-      worker.postMessage({ bytes, request: fixture.request });
-    });
+    worker = new DocumentSession(bytes);
+    const result = await worker.request(fixture.request);
     assert.deepEqual(compilerSemantics(result), compilerSemantics(fixture.result));
-    worker.terminate();
+    worker.stop();
     freshWorkerRuns++;
     log.textContent += `PASS fresh worker: ${fixture.name}\n`;
   }
@@ -89,4 +84,4 @@ try {
 } catch (error) {
   status.textContent = 'FAIL'; log.textContent += error.stack ?? error.message;
   document.documentElement.dataset.result = 'fail';
-} finally { worker?.terminate(); paritySession?.stop(); }
+} finally { worker?.stop(); paritySession?.stop(); }

@@ -23,7 +23,7 @@ test('session mounts unchanged files once and remounts after worker restart',asy
   const workers=[];
   class Worker {constructor(){workers.push(this);this.sent=[];} postMessage(data){this.sent.push(data);} terminate(){}}
   const session=new DocumentSession(new ArrayBuffer(1),Worker),files=[{path:'/workspace/Geometry.roc',source:'area = 2'}];
-  const run=async request=>{const result=session.request(request),worker=workers.at(-1);worker.onmessage({data:{result:{status:'ok'}}});await result;return worker.sent.at(-1);};
+  const run=async request=>{const result=session.request(request),worker=workers.at(-1);worker.onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});await result;return worker.sent.at(-1);};
   assert.equal((await run({source:'a',files})).workspace.put.length,1);
   const second=await run({source:'b',files});assert.equal(second.workspace.put.length,0);assert.equal(second.request.files,undefined);
   session.stop();assert.equal((await run({source:'c',files})).workspace.put.length,1);
@@ -33,7 +33,7 @@ test('session mounts unchanged files once and remounts after worker restart',asy
 test('session forwards reactivity untouched and never adds a baseline graph',async()=>{
   let worker;class Worker {constructor(){worker=this;} postMessage(data){this.sent=data;} terminate(){}}
   const session=new DocumentSession(new ArrayBuffer(1),Worker),graph={context:'one',scope:'definitions',definitions:[]};
-  const send=async request=>{const result=session.request(request);const sent=worker.sent.request;worker.onmessage({data:{result:{status:'ok',workspaceCache:{hits:0},graph}}});await result;return sent;};
+  const send=async request=>{const result=session.request(request);const sent=worker.sent.request;worker.onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok',workspaceCache:{hits:0},graph}}});await result;return sent;};
   assert.deepEqual(await send({operation:'document',reactivity:{reset:true}}),{operation:'document',reactivity:{reset:true}});
   assert.deepEqual(await send({operation:'document',reactivity:{}}),{operation:'document',reactivity:{}});
   session.stop();
@@ -51,9 +51,9 @@ test('real-worker boot shares a compiled module across restarts without copying 
     const request=session.request({source:'one'});
     while(!workers[0].sent) await new Promise(resolve=>setImmediate(resolve));
     const first=workers[0].sent;assert(first.module instanceof WebAssembly.Module);assert.equal(first.bytes,undefined);assert.match(first.compilerDigest,/^[a-f0-9]{64}$/);
-    workers[0].onmessage({data:{result:{status:'ok'}}});await request;session.stop();
+    workers[0].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});await request;session.stop();
     const restarted=session.request({source:'two'});while(!workers[1].sent) await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(workers[1].sent.module,first.module);workers[1].onmessage({data:{result:{status:'ok'}}});await restarted;session.stop();
+    assert.equal(workers[1].sent.module,first.module);workers[1].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});await restarted;session.stop();
   } finally {if(original===undefined)delete globalThis.Worker;else globalThis.Worker=original;}
 });
 
@@ -160,15 +160,15 @@ test('session pauses for file selection and rejects stale selections after worke
   const workers=[];class Worker {constructor(){this.sent=[];workers.push(this);} postMessage(data){this.sent.push(data);} terminate(){this.terminated=true;}}
   const session=new DocumentSession(new ArrayBuffer(1),Worker),waiting=[];let select,signal;
   const request=session.request({source:'one'},{onPackageWaiting:value=>waiting.push(value),loadPackage:details=>{signal=details.signal;return new Promise(resolve=>{select=resolve;});}});
-  workers[0].onmessage({data:{packageNeeded:{url:'https://packages.invalid/main.tar.zst',error:'Failed to fetch'}}});
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageNeeded:{url:'https://packages.invalid/main.tar.zst',error:'Failed to fetch'}}});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(signal.aborted,false);assert(session.pending);assert.deepEqual(waiting,[true]);
   select(new Uint8Array([1]));await new Promise(resolve=>setImmediate(resolve));
   assert.equal(workers[0].sent.at(-1).packageBundle.bytes[0],1);assert.deepEqual(waiting,[true,false]);
-  workers[0].onmessage({data:{result:{status:'ok'}}});assert.equal((await request).status,'ok');assert(signal.aborted);
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});assert.equal((await request).status,'ok');assert(signal.aborted);
   let late;
   const cancelled=session.request({source:'two'},{loadPackage:details=>{signal=details.signal;return new Promise(resolve=>{late=resolve;});}});
-  workers[0].onmessage({data:{packageNeeded:{url:'https://packages.invalid/other.tar.zst'}}});await new Promise(resolve=>setImmediate(resolve));
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageNeeded:{url:'https://packages.invalid/other.tar.zst'}}});await new Promise(resolve=>setImmediate(resolve));
   const rejection=assert.rejects(cancelled,{name:'AbortError'});session.stop();await rejection;assert(signal.aborted);
   const count=workers[0].sent.length;late(new Uint8Array([9]));await new Promise(resolve=>setImmediate(resolve));assert.equal(workers[0].sent.length,count);
 });
@@ -183,20 +183,20 @@ test('a stale callback on a reused worker cannot pause, publish or terminate its
   const session=new DocumentSession(new ArrayBuffer(1),Worker);
   const first=session.request({source:'first'});
   const oldMessage=worker.onmessage, oldError=worker.onerror;
-  oldMessage({data:{result:{value:1}}});
+  oldMessage({data:{ticket:session.pending?.ticket,result:{value:1}}});
   await first;
   const second=session.request({source:'second'});
   const third=session.request({source:'third'},{queue:true});
-  oldMessage({data:{packageDownloading:true}});
-  oldMessage({data:{result:{value:99}}});
+  oldMessage({data:{ticket:session.pending?.ticket,packageDownloading:true}});
+  oldMessage({data:{ticket:session.pending?.ticket,result:{value:99}}});
   oldError({message:'late worker error'});
   assert.equal(session.waiting,false);
   assert(!worker.terminated);
   assert.deepEqual(worker.sent,['first','second']);
-  worker.onmessage({data:{result:{value:2}}});
+  worker.onmessage({data:{ticket:session.pending?.ticket,result:{value:2}}});
   assert.equal((await second).value,2);
   assert.deepEqual(worker.sent,['first','second','third']);
-  worker.onmessage({data:{result:{value:3}}});
+  worker.onmessage({data:{ticket:session.pending?.ticket,result:{value:3}}});
   assert.equal((await third).value,3);
   session.stop();
 });
@@ -211,13 +211,13 @@ test('a synchronous dispatch failure rejects its ticket and permits a clean rest
   const session=new DocumentSession(new ArrayBuffer(1),Worker);
   const first=session.request({source:'first'});
   const broken=session.request({source:'broken'},{queue:true});
-  worker.onmessage({data:{result:{value:1}}});
+  worker.onmessage({data:{ticket:session.pending?.ticket,result:{value:1}}});
   await first;
   await assert.rejects(broken,/post failed/);
   assert(worker.terminated);
   assert(!session.pending && !session.queued);
   const retry=session.request({source:'retry'});
-  worker.onmessage({data:{result:{value:2}}});
+  worker.onmessage({data:{ticket:session.pending?.ticket,result:{value:2}}});
   assert.equal((await retry).value,2);
   session.stop();
 });

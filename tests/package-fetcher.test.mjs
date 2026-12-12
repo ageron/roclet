@@ -58,11 +58,11 @@ test('download progress pauses execution budget without opening the manual picke
   const workers=[];class Worker {constructor(){workers.push(this);}postMessage(){}terminate(){}}
   const session=new DocumentSession(new ArrayBuffer(1),Worker),waiting=[];let prompts=0;
   const result=session.request({source:'out = 42'},{onPackageWaiting:value=>waiting.push(value),loadPackage:()=>{prompts++;}});
-  workers[0].onmessage({data:{packageDownloading:true}});assert.equal(session.waiting,true);
-  workers[0].onmessage({data:{packageDownloading:false}});assert.equal(session.waiting,false);
-  workers[0].onmessage({data:{result:{status:'ok'}}});assert.equal((await result).status,'ok');
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageDownloading:true}});assert.equal(session.waiting,true);
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageDownloading:false}});assert.equal(session.waiting,false);
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});assert.equal((await result).status,'ok');
   assert.deepEqual(waiting,[true,false]);assert.equal(prompts,0);
-  session.stop();workers[0].onmessage({data:{packageDownloading:true}});assert.deepEqual(waiting,[true,false]);
+  session.stop();workers[0].onmessage({data:{ticket:session.pending?.ticket,packageDownloading:true}});assert.deepEqual(waiting,[true,false]);
 });
 
 test('pausing execution time does not allow an indefinitely stalled original host',async()=>{
