@@ -338,8 +338,10 @@ PLAYWRIGHT_PATH="$checks/node_modules/playwright" node tools/test-browser-engine
 Each suite uses a fresh browser profile and prints one JSON record. Pass
 `--engines firefox --suites writes,editor,compact` to rerun a subset.
 `FIREFOX_PATH` and `WEBKIT_PATH` override the Playwright executable paths.
-The compact checks use a narrow viewport. Safari, physical mobile keyboards
-and assistive technologies need separate device checks.
+The compact checks use a narrow viewport. The `touch` suite emulates a tap,
+enters mixed-direction text, then verifies accessible names and keyboard focus.
+Safari, physical mobile keyboards and assistive technologies need separate
+device checks.
 
 ### Homepage and editor checks
 
