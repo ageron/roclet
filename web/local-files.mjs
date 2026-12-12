@@ -29,7 +29,7 @@ export class LocalFiles {
     if(file.exists===false)throw new Error('This file no longer exists on disk. Use Save as to keep your recovered edits.');
     if(file.size>256*1024)throw new Error('Roclet notebooks are limited to 256 KiB.');
     const source=await file.text();
-    if (stamp && !notebook.isCurrent(stamp)) throw new DOMException('The notebook changed while opening the file.', 'AbortError');
+    if (stamp && !notebook.isRevision(stamp)) throw new DOMException('The notebook changed while opening the file.', 'AbortError');
     await notebook.open(source,file.name);
     await this.bind(notebook,handle,source,notebook.state.revision,notebook.state.format);
   }

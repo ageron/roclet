@@ -155,7 +155,7 @@ async function openSideDialog() {
 async function downloadCopy(target) {
   const {notebook} = target;
   const guard = notebook.captureGuard(), result = await notebook.inspect('export');
-  if (!notebook.isCurrent(guard)) throw new Error('The notebook changed during export. Download again to keep the latest changes.');
+  if (!notebook.isRevision(guard)) throw new Error('The notebook changed during export. Download again to keep the latest changes.');
   if (!canExport(notebook.state.format, result.status)) throw new Error('Fix the errors before downloading runnable Roc, or switch to Markdown to save unfinished source.');
   download(new Blob([result.source], {type:'text/plain;charset=utf-8'}), downloadName(notebook.state.title) + extensionFor(notebook.state.format));
   notebook.markDownloaded();
@@ -170,8 +170,8 @@ async function downloadRecovery(target) {
   const guard = notebook.captureGuard();
   const capture = await captureExport(notebook, compilerManifest);
   const bundle = await exportBundle(capture);
-  download(bundle, downloadName(capture.document.title) + '.roclet.zip');
-  if (notebook.isCurrent(guard)) {
+  if (notebook.isRevision(guard)) {
+    download(bundle, downloadName(capture.document.title) + '.roclet.zip');
     notebook.markDownloaded({complete:true});
     target.notice('Roclet bundle requested with project files and attachments. Check your download before closing.');
   } else {
@@ -367,14 +367,16 @@ function bind() {
       $('share-gist-description').textContent = `Anyone with the link can open ${version} in Roclet. To share your local edits, download a bundle below.`;
       $('share-gist-copy').onclick = () => copyGistLink('share-gist', gist.reference, gist.filename);
     }
-    const target=active();closeMenus();$('share-dialog').showModal();$('share-results').checked=!!target.notebook.result?.evaluation?.values?.length;$('share-debug').checked=false;$('share-type').dispatchEvent(new Event('change'));
+    const target=active(), check=bench.guard(target);
+    closeMenus();$('share-dialog').showModal();$('share-results').checked=!!target.notebook.result?.evaluation?.values?.length;$('share-debug').checked=false;$('share-type').dispatchEvent(new Event('change'));
     $('export-share').onclick=()=>target.perform(async()=>{
-      const exported = target.notebook.captureGuard();
+      check();
       const button=$('export-share');button.disabled=true;$('share-status').textContent='Preparing export…';
       try {const type=$('share-type').value,capture=await captureExport(target.notebook,compilerManifest,{results:$('share-results').checked,debug:$('share-debug').checked});
         const blob=type==='report'?await exportReport(capture,{source:$('share-source').checked}):type==='site'?await exportSite(capture,{source:$('share-source').checked}):await exportBundle(capture);
+        check();
         download(blob,`${downloadName(capture.document.title)}${type==='report'?'.html':type==='site'?'.site.zip':'.roclet.zip'}`);
-        if(type!=='report' && target.notebook.isCurrent(exported))target.notebook.markDownloaded({complete:true});
+        if(type!=='report')target.notebook.markDownloaded({complete:true});
         $('share-status').textContent=`Download requested · ${capture.snapshots.length} result snapshots, ${capture.events.length} debug messages. ${type==='site'?'Extract and serve over HTTPS or localhost.':''}`;
       }finally {button.disabled=false;}
     });

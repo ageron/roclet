@@ -40,7 +40,7 @@ test('concurrent saves are refused and a failed write aborts its stream',async()
 test('same-id reopen invalidates a delayed file read and save picker', async()=>{
   const {files,n,h}=await opened();
   let generation=1;
-  n.captureGuard=()=>({generation});n.isCurrent=guard=>generation===guard.generation;
+  n.captureGuard=()=>({generation});n.isRevision=guard=>generation===guard.generation;
   const reading=files.open(n,handle('other.roc'));
   generation++;
   await assert.rejects(reading,{name:'AbortError'});

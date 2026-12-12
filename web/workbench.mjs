@@ -214,7 +214,7 @@ export class Workbench {
   guard(panel) {
     const stamp = panel.notebook.captureGuard();
     return () => {
-      if (this.disposed || !this.panels.includes(panel) || !panel.notebook.isCurrent(stamp)) {
+      if (this.disposed || !this.panels.includes(panel) || !panel.notebook.isRevision(stamp)) {
         throw new DOMException('The notebook changed. Try again.', 'AbortError');
       }
     };
@@ -266,10 +266,14 @@ export class Workbench {
     throw new Error('Nothing to open.');
   }
   refuse(panel, otherSlot) {
-    const other = this.panel(otherSlot);
+    const other = this.panel(otherSlot), checkSource = this.guard(other), checkTarget = this.guard(panel);
     panel.notice(`This notebook is already open in the ${otherSlot} panel. A notebook can be open in only one panel at a time.`, [
-      ['Go to it', () => { this.activate(other); other.focus(); }],
-      ['Open an independent copy here', async () => { await this.load(panel, { record: independentCopy(other.notebook.state) }); this.layout(); this.writeUrl(); }],
+      ['Go to it', () => { checkSource(); this.activate(other); other.focus(); }],
+      ['Open an independent copy here', async () => {
+        checkSource();
+        checkTarget();
+        await this.open(this.slotOf(panel), {record:independentCopy(other.notebook.state)});
+      }],
     ]);
   }
   // Both panels stay mounted until the last asynchronous read succeeds.

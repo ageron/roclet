@@ -29,7 +29,7 @@ export class SnippetDialog {
     };
     this.$('insert').onclick=()=>{
       try {
-        if(!this.target.notebook.isCurrent(this.stamp))throw Error('The notebook changed. Close and reopen Insert.');
+        if(!this.target.notebook.isRevision(this.stamp))throw Error('The notebook changed. Close and reopen Insert.');
         this.target.insertSnippet(this.selected,this.urls,this.position);
         this.inserted=true;this.dialog.close();this.target.editSelection();
       } catch(error){this.$('status').textContent=error.message;}
@@ -37,7 +37,7 @@ export class SnippetDialog {
     this.dialog.addEventListener('close',()=>{
       if(this.dialog.open)return; // Ignore a queued close event after reopening.
       this.disposePreview();
-      if(!this.inserted && this.target?.notebook.isCurrent(this.stamp))this.target.focusSelection();
+      if(!this.inserted && this.target?.notebook.isRevision(this.stamp))this.target.focusSelection();
     });
   }
   async open(target,category='all',position) {
@@ -64,7 +64,7 @@ export class SnippetDialog {
         return urls;
       })();
     } catch(error){target.notice(error.message);return;}
-    if (epoch!==this.epoch || !target.notebook.isCurrent(this.stamp)) return;
+    if (epoch!==this.epoch || !target.notebook.isRevision(this.stamp)) return;
     this.selected=null;this.renderList();this.dialog.showModal();this.$('search').focus();
   }
   renderList() {
