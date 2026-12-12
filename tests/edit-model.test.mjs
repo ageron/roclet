@@ -504,3 +504,25 @@ test('superseded startup cannot restart the clock after stop or disposal', async
     assert.equal(notebook.timer, null);
   }
 });
+
+test('a delayed durable write retains just the newest unsent automatic snapshot',async t=>{
+  const {notebook}=pendingNotebook(t);
+  const first=deferred(), last=deferred(), sent=[];
+  notebook.store.save=record=>{
+    sent.push(record.inputValues.width);
+    return sent.length===1 ? first.promise : last.promise;
+  };
+  notebook.setInputValue('width',5);
+  await waitFor(()=>sent.length===1);
+  notebook.setInputValue('width',6);
+  const superseded=notebook.lastPersist.promise;
+  notebook.setInputValue('width',7);
+  assert.equal(await superseded,false);
+  first.resolve();
+  await waitFor(()=>sent.length===2);
+  assert.equal(notebook.savedCurrent,false);
+  assert.deepEqual(sent,[5,7]);
+  last.resolve();
+  assert.equal(await notebook.lastPersist.promise,true);
+  assert.equal(notebook.savedCurrent,true);
+});

@@ -107,6 +107,9 @@ export class Notebook {
   #timeline = [0];
   #handle = 0;
   #deferredSave;
+  #writing = false;
+  #unsent;
+  #resumeAfterComposition = false;
   constructor(bytes, store, { session = new DocumentSession(bytes), debounce = 550, timeout = 15000, onChange = () => {}, loadPackage, deferScheduling = false } = {}) {
     this.store = store; this.session = session; this.debounce = debounce; this.timeout = timeout; this.onChange = onChange;
     this.loadPackage = loadPackage;
@@ -151,7 +154,7 @@ export class Notebook {
     this.#applyTimer(timer);
     this.emit(reason);
     if (defer) this.#queueSave();
-    else void this.persist();
+    else this.#beginSave(true);
   }
   get widgetEpoch() { return String(this.#epoch); }
   get canUndo() { return !!this.#projection?.past; }
@@ -164,9 +167,10 @@ export class Notebook {
     if (this.#inputConflict) return;
     this.#pendingInput = active;
     if (active) {
+      this.#resumeAfterComposition = !!this.timer;
       this.endGroup();
       this.pauseScheduling();
-    } else this.schedule();
+    } else if (this.#resumeAfterComposition) this.schedule();
     this.emit();
   }
   rejectInput() {
@@ -240,7 +244,7 @@ export class Notebook {
     if (operation !== this.runId) throw new DOMException('Notebook changed', 'AbortError');
     if (this.isCurrent(guard)) this.schedule();
   }
-  // Coalesce only unsent editor snapshots. Explicit save/export/switch
+  // Coalesce unsent automatic snapshots. Explicit save/export/switch
   // barriers always force a write. The store issues the CAS ticket after
   // the previous acknowledgement, even if that revision is now stale.
   #queueSave() {
@@ -250,30 +254,48 @@ export class Notebook {
     this.emit();
   }
   flushEdits() { if (this.#deferredSave) return this.persist(); }
-  #beginSave() {
+  #beginSave(automatic=false) {
     clearTimeout(this.#deferredSave);
     this.#deferredSave=null;
     this.#step(SAVE);
     const guard = this.captureGuard();
     const record = copyRecord(this.state);
     record.updatedAt = Date.now();
-    const saved = this.saveChain.catch(() => {}).then(() => this.store.save(record));
-    this.saveChain = saved;
-    const settle = (success, error) => {
-      const {effect} = this.#step(SETTLED, ...stamp(guard), +success);
-      if (effect === SAVED) {
-        this.saveStatus = 'Saved in this browser';
-        this.emit('saved');
-      } else if (effect === FAILED) {
-        this.saveStatus = `Not saved: ${String(error?.message ?? error).replace(/[.!?]+\s*$/, '')}. Download a copy.`;
-        this.emit();
-      }
-      return effect === SAVED;
-    };
-    const promise = saved.then(() => settle(true), error => settle(false, error));
+    const {promise,resolve}=Promise.withResolvers();
+    const pending = {record,guard,resolve};
+    if (automatic && this.#unsent?.guard.generation===guard.generation) {
+      // No ticket has been prepared for the queued snapshot. Release its
+      // waiter without delivering a receipt, then retain only the latest.
+      this.#unsent.resolve(false);
+      Object.assign(this.#unsent,pending);
+    } else {
+      this.#unsent = this.#writing && automatic ? pending : null;
+      this.#writing = true;
+      const saved = this.saveChain.catch(()=>{}).then(()=>{
+        if (this.#unsent===pending) this.#unsent=null;
+        return this.store.save(pending.record);
+      });
+      this.saveChain=saved;
+      const settle=(success,error)=>{
+        if (this.saveChain===saved) this.#writing=false;
+        pending.resolve(this.#settleSave(pending.guard,success,error));
+      };
+      saved.then(()=>settle(true),error=>settle(false,error));
+    }
     this.lastPersist = {id: record.id, revision: guard.revision, promise};
     this.saveStatus = 'Saving in this browser…'; this.emit();
     return {guard, promise};
+  }
+  #settleSave(guard,success,error) {
+    const {effect} = this.#step(SETTLED, ...stamp(guard), +success);
+    if (effect === SAVED) {
+      this.saveStatus = 'Saved in this browser';
+      this.emit('saved');
+    } else if (effect === FAILED) {
+      this.saveStatus = `Not saved: ${String(error?.message ?? error).replace(/[.!?]+\s*$/, '')}. Download a copy.`;
+      this.emit();
+    }
+    return effect === SAVED;
   }
   persist() { return this.#beginSave().promise; }
   markDownloaded({complete = false} = {}) {
