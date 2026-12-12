@@ -432,3 +432,34 @@ test('late example downloads cannot replace a newer generation or a later edit',
   }
   assert.equal(left.notebook.state.title,'Edited');
 });
+
+test('flushing the same revision keeps a dialog valid without relaxing save receipts',async t=>{
+  const a=newDraft('Alpha');
+  const {bench}=fakeWorkbench(new Map([[a.id,a]]));
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left'), n=left.notebook;
+  await n.initialize({id:a.id});
+  const stamp=n.captureGuard(), check=bench.guard(left);
+  await n.persist();
+  assert(!n.isCurrent(stamp));
+  assert(n.isRevision(stamp));
+  check();
+  n.setTitle('Edited');
+  assert.throws(check,{name:'AbortError'});
+});
+
+test('a duplicate warning cannot copy a replaced source or overwrite later target edits',async t=>{
+  const a=newDraft('Alpha'), b=newDraft('Beta');
+  const {bench}=fakeWorkbench(new Map([[a.id,a],[b.id,b]]));
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left');
+  await left.notebook.initialize({id:a.id});
+  const right=await bench.open('right',{id:b.id});
+  for(const change of [()=>left.notebook.replace(a),()=>right.notebook.setTitle('Edited')]){
+    await bench.open('right',{id:a.id});
+    const [,copy]=right.notices.at(-1).actions;
+    await change();
+    await assert.rejects(copy[1](),{name:'AbortError'});
+    assert.deepEqual(bench.ids(),{left:a.id,right:b.id});
+  }
+});

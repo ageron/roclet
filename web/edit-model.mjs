@@ -191,6 +191,12 @@ export class Notebook {
     if (!this.state || !guard) return !this.state && !guard;
     return this.#step(GUARD, ...stamp(guard)).effect === ALLOW;
   }
+  // Dialogs and exports target content. Flushing a deferred save of the
+  // same revision must not cancel them. Save and discard receipts still
+  // require the complete original stamp through isCurrent.
+  isRevision(guard) {
+    return this.isCurrent(guard && {...guard, saveVersion:this.saveVersion});
+  }
   endGroup() { if (this.state) this.#step(END_GROUP); }
   setInputValue(key, value, delivery) {
     const values=inputValues({...this.state.inputValues,[key]:value});

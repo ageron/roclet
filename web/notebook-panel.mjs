@@ -498,9 +498,15 @@ export class NotebookPanel {
       if (notebook.state.cells[index]?.kind!=='code') return;
       const d=symbolAt(notebook.result,index,position);
       if (!d) {notice('Run or check, then place the cursor on a top-level name to rename it.');return;}
+      const guard=notebook.captureGuard();
       $('rename-name').value=d.name; $('rename-error').textContent='';
       $('rename-apply').onclick=()=>perform(async()=>{
-        try {await notebook.rename(index,position,$('rename-name').value);$('rename-dialog').close();editCell(notebook.state.cells[index].key);}
+        try {
+          if (!notebook.isRevision(guard)) throw Error('The notebook changed. Close and reopen Rename.');
+          await notebook.rename(index,position,$('rename-name').value);
+          $('rename-dialog').close();
+          editCell(notebook.state.cells[index].key);
+        }
         catch(error){$('rename-error').textContent=error.message;}
       });
       $('rename-dialog').showModal();$('rename-name').select();
