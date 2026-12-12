@@ -48,8 +48,18 @@ const Group = struct {
 pub const Index = struct {
     groups: std.StringHashMapUnmanaged(Group) = .empty,
     fresh: Outcomes,
+    visits: if (@import("builtin").is_test) *usize else void = if (@import("builtin").is_test) undefined else {},
+
+    fn visit(self: Index) void {
+        if (@import("builtin").is_test) self.visits.* += 1;
+    }
+    fn find(self: Index, root: S) ?*Group {
+        self.visit();
+        return self.groups.getPtr(root);
+    }
 
     fn group(self: *Index, a: A, root: S) !*Group {
+        self.visit();
         const slot = try self.groups.getOrPut(a, root);
         if (!slot.found_existing) slot.value_ptr.* = .{};
         return slot.value_ptr;
@@ -57,6 +67,11 @@ pub const Index = struct {
 
     pub fn build(a: A, roots: []const S, reused: []const S, fresh: Outcomes) !Index {
         var index: Index = .{ .fresh = fresh };
+        if (@import("builtin").is_test) {
+            index.visits = try a.create(usize);
+            index.visits.* = 0;
+        }
+        try index.groups.ensureTotalCapacity(a, @intCast(roots.len));
         for (roots) |root| (try index.group(a, root)).requested = true;
         for (reused) |root| (try index.group(a, root)).reuse = true;
         for (fresh.values) |v| try (try index.group(a, v.root)).values.append(a, v);
@@ -165,8 +180,10 @@ pub const Baseline = struct {
         var values: std.ArrayList(notebook.Value) = .empty;
         var tests: std.ArrayList(notebook.TestResult) = .empty;
         var events: std.ArrayList(notebook.Event) = .empty;
+        try values.ensureTotalCapacityPrecise(a, @max(roots.len, fresh.values.len));
+        try events.ensureTotalCapacityPrecise(a, fresh.events.len);
         for (roots) |root| {
-            const group = index.groups.getPtr(root).?;
+            const group = index.find(root).?;
             if (group.reuse) {
                 const entry = self.entries.get(root) orelse continue;
                 const p = entry.presentation;
@@ -179,9 +196,9 @@ pub const Baseline = struct {
             try tests.appendSlice(a, group.tests.items);
             try events.appendSlice(a, group.events.items);
         }
-        for (fresh.values) |value| if (!index.groups.getPtr(value.root).?.requested) try values.append(a, value);
-        for (fresh.tests) |result| if (!index.groups.getPtr(result.root).?.requested) try tests.append(a, result);
-        for (fresh.events) |event| if (!index.groups.getPtr(event.root).?.requested) try events.append(a, event);
+        for (fresh.values) |value| if (!index.find(value.root).?.requested) try values.append(a, value);
+        for (fresh.tests) |result| if (!index.find(result.root).?.requested) try tests.append(a, result);
+        for (fresh.events) |event| if (!index.find(event.root).?.requested) try events.append(a, event);
         return .{ .values = values.items, .tests = tests.items, .events = events.items };
     }
 
@@ -207,7 +224,7 @@ pub const Baseline = struct {
         var bytes: usize = 0;
         for (roots) |root| {
             if (next.contains(root)) continue;
-            const group = index.groups.getPtr(root).?;
+            const group = index.find(root).?;
             if (group.reuse) continue;
             const presentation = group.successful() orelse continue;
             const entry = try Entry.create(self.gpa, presentation);
@@ -223,7 +240,7 @@ pub const Baseline = struct {
         // Newest first, with reused entries retaining their previous age order.
         // All fresh allocations have succeeded before transferring any ownership.
         for (self.entries.values()) |entry| {
-            if (index.groups.getPtr(entry.root())) |group| {
+            if (index.find(entry.root())) |group| {
                 if (group.reuse and group.requested) {
                     next.putAssumeCapacity(entry.root(), entry);
                     bytes += entry.size;
@@ -422,10 +439,13 @@ test "retained bytes above the limit evict the least recently stored entries fir
 
 test "indexed root merge and commit stay within a linear scratch budget, including repeated and unplaced events" {
     var base_bytes: usize = 0;
+    var base_allocations: usize = 0;
+    var base_peak: usize = 0;
     for ([_]usize{ 128, 256, 512, 1024, 2048 }) |count| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
-        const a = arena.allocator();
+        var counter = std.testing.FailingAllocator.init(arena.allocator(), .{});
+        const a = counter.allocator();
         var baseline: Baseline = .init(std.testing.allocator);
         defer baseline.deinit();
         const roots = try a.alloc(S, count);
@@ -455,8 +475,31 @@ test "indexed root merge and commit stay within a linear scratch budget, includi
             try std.testing.expectEqualStrings("first", second.events[i * 2].message);
             try std.testing.expectEqualStrings("second", second.events[i * 2 + 1].message);
         }
-        const bytes = arena.queryCapacity();
-        if (base_bytes == 0) base_bytes = bytes;
+        // Publish the first half from retained entries and the second half
+        // from new values. Unplaced events must be appended only once.
+        const mixed = try Index.build(a, roots, roots[0 .. count / 2], .{ .values = values[0 .. count / 2], .events = events });
+        const third = try baseline.mergeIndex(a, roots, mixed);
+        try std.testing.expectEqual(count, third.values.len);
+        try std.testing.expectEqual(events.len, third.events.len);
+        for (roots, 0..) |root, i| {
+            try std.testing.expectEqualStrings(root, third.values[i].root);
+            try std.testing.expectEqualStrings(root, third.events[2 * i].root);
+            try std.testing.expectEqualStrings("second", third.events[2 * i + 1].message);
+        }
+        try baseline.commitIndex(first_graph, roots, mixed);
+        try std.testing.expectEqual(count * 9 + 2, fresh.visits.*);
+        try std.testing.expectEqual(count * 5, reused.visits.*);
+        try std.testing.expectEqual(count * 9 + count / 2 + 2, mixed.visits.*);
+
+        const bytes = counter.allocated_bytes;
+        const peak = arena.queryCapacity();
+        if (base_bytes == 0) {
+            base_bytes = bytes;
+            base_allocations = counter.allocations;
+            base_peak = peak;
+        }
         try std.testing.expect(bytes * 128 * 5 <= base_bytes * count * 6);
+        try std.testing.expect(counter.allocations * 128 * 5 <= base_allocations * count * 6);
+        try std.testing.expect(peak * 128 * 5 <= base_peak * count * 6);
     }
 }
