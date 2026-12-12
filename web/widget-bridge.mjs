@@ -1,3 +1,4 @@
+import {acceptsValue} from './roc.mjs';
 // Inserted before user HTML. The sandbox keeps this API inside the frame.
 export const widgetBootstrap = `<script>
 (() => {
@@ -36,7 +37,7 @@ export function connectWidget(root,frame,config,onInput) {
       if(disposed || !root.isConnected || !frame.isConnected) return;
       const message=event.data;
       if(message?.type==='ready') {clearTimeout(timer);send();rendered();return;}
-      if(message?.type!=='value' || typeof message.value!=='number' || !Number.isFinite(message.value) || message.value<config.min || message.value>config.max) return;
+      if(message?.type!=='value' || !acceptsValue(config,message.value)) return;
       if(message.value===current) return;
       current=message.value;onInput(config.key,current);
     };

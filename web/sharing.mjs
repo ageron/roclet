@@ -1,3 +1,4 @@
+import {files as policy, canExport} from './roc.mjs';
 import {inputValues} from './input-values.mjs';
 import {zip,unzip,utf8,text} from './archive.mjs';
 import {sha256,verified} from './offline-cache.mjs';
@@ -9,7 +10,7 @@ import {renderDisplay,normalizeDisplay} from './display-view.mjs';
 import {projectFiles,projectPath,projectLimit} from './project-files.mjs';
 import {attachments,attachmentMetadata,bundleLimit} from './attachments.mjs';
 import {isVisibleDiagnostic} from './compiler-tools.mjs';
-export const downloadName = title => (title||'notebook').replace(/[^a-z0-9._ -]/gi,'_').slice(0,120);
+export const downloadName = title => policy.downloadName(title ?? '').slice(0,120);
 export function download(blob,name) {
   const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
 }
@@ -18,7 +19,7 @@ export async function captureExport(notebook,compiler,{results=false,debug=false
   let current=structuredClone(notebook.result);
   const parsed=await notebook.inspect('export');
   if(JSON.stringify(state.files)!==JSON.stringify(notebook.state.files))current=null;
-  if(state.format==='roc' && parsed.status!=='ok') throw new Error('Fix the errors before exporting runnable Roc, or switch to Markdown to save unfinished source.');
+  if(!canExport(state.format, parsed.status)) throw new Error('Fix the errors before exporting runnable Roc, or switch to Markdown to save unfinished source.');
   const document={schema:1,title:state.title,format:state.format,preamble:state.preamble??'',metadata:state.metadata??'',source:state.sourceCurrent?state.source:'',sourceCurrent:!!state.sourceCurrent,mode:state.mode,
     inputValues:inputValues(state.inputValues),files:projectFiles(notebook.state.files),attachments:attachments(state.attachments,notebook.state.files),
     cells:(state.sourceCurrent?(parsed.draft?.cells??parsed.model.cells):state.cells).map(({kind,source,attributes,outputs})=>({kind,source,attributes:attributes??'',outputs:outputs??[]}))};
@@ -52,11 +53,10 @@ export async function importBundle(bytes,compiler) {
   if(manifest.compiler?.wasmSha256!==compiler.artifacts['roclet.wasm'].sha256 || manifest.compiler?.commit!==compiler.compilerCommit) throw new Error('This bundle requires another compiler version. Open it with the matching Roclet distribution.');
   const paths=new Set(),hashes=new Map();
   for(const entry of manifest.files) {
-    const project=typeof entry.path==='string' && entry.path.startsWith('project/');
-    const data=typeof entry.path==='string' && entry.path.startsWith('attachments/');
-    if(project) projectPath(entry.path.slice(8));
-    if(data) projectPath(entry.path.slice(12));
-    if((!project && !data && !['notebook.roc','notebook.md','document.json','results.json','Display.roc'].includes(entry.path)) || paths.has(entry.path)) throw new Error('Unsupported or duplicate bundle entry.');
+    const kind = typeof entry.path === 'string' && policy.bundleMember(entry.path);
+    if (kind === 'project') projectPath(entry.path.slice(8));
+    if (kind === 'attachment') projectPath(entry.path.slice(12));
+    if (!kind || paths.has(entry.path)) throw new Error('Unsupported or duplicate bundle entry.');
     if(entry.path==='Display.roc' && entry.sha256!==(compiler.inputs?.['vendor/roclet-display/Display.roc']??compiler.inputs?.['package/Display.roc'])) throw new Error('Bundled Display module does not match this compiler distribution.');
     paths.add(entry.path);const file=files.get(entry.path);
     if(!file || file.length!==entry.bytes || await sha256(file)!==entry.sha256) throw new Error(`Bundle integrity check failed: ${entry.path}`);

@@ -1,3 +1,4 @@
+import {files as policy, canExport, extensionFor, diskChange} from './roc.mjs';
 import {gistShareUrl, loadGist} from './gist.mjs';
 import {serverProject,serverProjectReady} from './server-project.mjs';
 import { localFiles } from './local-files.mjs';
@@ -12,7 +13,7 @@ import { CompilerHighlighter } from './roc-highlighting.mjs';
 import { DraftStore } from './edit-store.mjs';
 import { PackagePrompts } from './package-dialog.mjs';
 import { NotebookPanel, closeMenus, showHelp } from './notebook-panel.mjs';
-import { Workbench, clonePanel, examples, exampleTitle, parseLayout, statusDot, engineDetailsKey, readPreference, writePreference } from './workbench.mjs';
+import { Workbench, clonePanel, examples, exampleTitle, parseLayout, openDecision, statusDot, engineDetailsKey, readPreference, writePreference } from './workbench.mjs';
 const $ = id => document.getElementById(id);
 function resetGistLink(prefix) {
   const link = $(prefix + '-link');
@@ -56,7 +57,8 @@ async function refreshLibrary() {
     const dates = new Intl.DateTimeFormat(undefined, {dateStyle:'medium',timeStyle:'short'}), ids = bench.ids();
     const otherSlot = slot === 'left' ? 'right' : 'left';
     for (const record of records) {
-      const current = record.id === target.notebook.state?.id, elsewhere = !current && record.id === ids[otherSlot], title = record.title || 'Untitled';
+      const {action} = openDecision(ids, slot, record.id);
+      const current = action === 'noop', elsewhere = action === 'refuse', title = record.title || 'Untitled';
       const entry = document.createElement('button');
       entry.className = 'recent-entry'; entry.dataset.notebookId = record.id; entry.setAttribute('aria-label', `Open notebook: ${title}`);
       entry.onclick = async () => {
@@ -162,16 +164,14 @@ async function openSideDialog() {
 // (another tab changed it) may still be closed or switched away from.
 async function downloadCopy(target) {
   const notebook = target.notebook, result = await notebook.inspect('export');
-  if (notebook.state.format === 'roc' && result.status !== 'ok') throw new Error('Fix the errors before downloading runnable Roc, or switch to Markdown to save unfinished source.');
-  const url = URL.createObjectURL(new Blob([result.source], {type:'text/plain;charset=utf-8'}));
-  const link = document.createElement('a'); link.href = url; link.download = `${(notebook.state.title || 'notebook').replace(/[^a-z0-9._ -]/gi, '_')}.${notebook.state.format === 'roc' ? 'roc' : 'md'}`; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (!canExport(notebook.state.format, result.status)) throw new Error('Fix the errors before downloading runnable Roc, or switch to Markdown to save unfinished source.');
+  download(new Blob([result.source], {type:'text/plain;charset=utf-8'}), downloadName(notebook.state.title) + extensionFor(notebook.state.format));
   notebook.markDownloaded();
   target.notice(notebook.state.attachments?.length?'Notebook source downloaded. Use Export & share → Roclet bundle to include your attachments.':'Download requested for a separate copy. The original file is not updated.');
 }
 async function saveFile(target,as=false) {
   if(!serverProject && !window.showSaveFilePicker)return downloadCopy(target);
-  const state=target.notebook.state,extension=state.format==='roc'?'.roc':'.md';
+  const state=target.notebook.state,extension=extensionFor(state.format);
   const name=await localFiles.save(target.notebook,()=>serverProject ? serverProject.pick({save:true,name:`${downloadName(state.title)}${extension}`}) : window.showSaveFilePicker({
     suggestedName:`${downloadName(state.title)}${extension}`,
     types:[{description:extension==='.roc'?'Roc notebook':'Markdown notebook',accept:{'text/plain':[extension]}}],
@@ -314,7 +314,7 @@ function bind() {
     resetGistLink('share-gist');
     $('share-gist').hidden = !gist;
     if (gist) {
-      const version = gist.reference.startsWith('https:') ? 'the pinned revision' : 'the latest version on GitHub';
+      const version = policy.gistVersion(gist.reference);
       $('share-gist-description').textContent = `Anyone with the link can open ${version} in Roclet. To share your local edits, download a bundle below.`;
       $('share-gist-copy').onclick = () => copyGistLink('share-gist', gist.reference, gist.filename);
     }
@@ -412,8 +412,9 @@ try {
       const file=await binding.handle.getFile();
       if(file.exists===false){target.notice('This file no longer exists on disk. Your browser draft is still available; use Save as.');continue;}
       const disk=await file.text();
-      if(target.notebook.state!==state || disk===binding.source)continue;
-      if(state.revision===binding.revision) {
+      const action = diskChange(target.notebook.state === state, disk !== binding.source, state.revision === binding.revision);
+      if (action === 'ignore') continue;
+      if (action === 'reload') {
         await localFiles.open(target.notebook,binding.handle);target.render('document');target.notice('Reloaded changes made on disk.');
       } else target.notice('This file changed on disk. Your unsaved edits are preserved; use Save as to keep both versions.');
     }}catch(error){bench.left.notice(error.message);}finally{checkingDisk=false;}

@@ -1,3 +1,4 @@
+import {canExport, extensionFor, reuseFile} from './roc.mjs';
 import {serverProject} from './server-project.mjs';
 // Browser file handles last for this page; server-backed paths survive in recovery drafts.
 export class LocalFiles {
@@ -39,9 +40,9 @@ export class LocalFiles {
     let writable;
     try {
       // Invoke the picker before any asynchronous compilation loses user activation.
-      const handle=(!as && current && current.format===format) ? current.handle : await pick();
+      const handle=reuseFile(as, current, format) ? current.handle : await pick();
       unchanged();
-      const extension=format==='roc'?'.roc':'.md';
+      const extension=extensionFor(format);
       if(!handle.name.toLowerCase().endsWith(extension))throw new Error(`Choose a ${extension} filename for this notebook format.`);
       const before=await handle.getFile(),disk=await before.text();
       const same=current && await handle.isSameEntry(current.handle);
@@ -51,7 +52,7 @@ export class LocalFiles {
       }
       const result=await notebook.inspect('export',format,handle.serverPath ? {localFile:{project:handle.projectRoot,path:handle.serverPath}} : {});
       unchanged();
-      if(format==='roc' && result.status!=='ok')throw new Error('Fix the errors before saving runnable Roc, or switch to Markdown to save unfinished source.');
+      if(!canExport(format, result.status))throw new Error('Fix the errors before saving runnable Roc, or switch to Markdown to save unfinished source.');
       if(await (await handle.getFile()).text()!==disk)throw new Error('The file changed while preparing the save. No changes were written; try Save as.');
       unchanged();
       writable=await handle.createWritable();

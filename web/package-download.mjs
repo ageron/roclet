@@ -1,9 +1,12 @@
+import {session,transform} from './roc.mjs';
 import {serverProjectReady} from './server-project.mjs';
+const op = {delay:25, failure:26, attempts:27, cooldown:28, route:29, githubPath:45};
+const routes = ['direct','local','public'];
+const afterFailure = [null,'retry','direct','cooldown'];
+
 // Site configuration selects transport; compiler identities remain original URLs.
 export function githubPackagePath(source) {
-  const match=/^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/releases\/download\/([A-Za-z0-9_.+-]+)\/([A-Za-z0-9_.+-]+\.tar\.zst)$/.exec(source);
-  if(!match || match.slice(1).some(segment=>segment==='.' || segment==='..')) return null;
-  return match.slice(1).join('/');
+  return transform(op.githubPath,source) || null;
 }
 export function waitForRetry(ms,signal) {
   return new Promise((resolve,reject)=>{
@@ -14,14 +17,17 @@ export function waitForRetry(ms,signal) {
   });
 }
 export function retryDelay(response,attempt,{random=Math.random,now=Date.now}={}) {
-  // Hash/encoding failures currently use 502; do not blindly retry them.
-  if(response && ![408,425,429,500,503,504].includes(response.status))return null;
+  // Convert either HTTP date or seconds to microseconds + 1. Zero means
+  // no server hint. Roc decides eligibility, delay limits and backoff.
   const header=response?.headers.get('Retry-After');
+  let hint=0;
   if(header) {
     const seconds=Number(header),delay=Number.isFinite(seconds)?seconds*1000:Date.parse(header)-now();
-    if(Number.isFinite(delay))return delay>5000?null:Math.max(0,delay);
+    if(Number.isFinite(delay))hint=Math.min(0xffffffff,1+Math.ceil(Math.max(0,delay)*1000));
   }
-  return Math.min(4000,500*(2**attempt))*(1+random()*0.5);
+  const encoded=session(op.delay,response?.status,attempt,hint);
+  if(!encoded)return null;
+  return ((encoded-1)/1000)*(hint?1:1+random()*0.5);
 }
 export async function configuredPackageFetch({fetch=globalThis.fetch.bind(globalThis),configUrl=new URL('./package-config.json',import.meta.url),mirrorUrl=new URL('./vendor/roc-packages/manifest.json',configUrl),proxyTimeout=35000,sleep=waitForRetry,random=Math.random}={}) {
   // Older/self-hosted sites may omit the optional mirror. Its absence must not
@@ -44,6 +50,7 @@ export async function configuredPackageFetch({fetch=globalThis.fetch.bind(global
   if(endpoint && (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || !endpoint.pathname.endsWith('/') || !(endpoint.protocol==='https:' || (endpoint.protocol==='http:' && (local || ['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname))))))throw new Error('Package endpoint requires HTTPS (or localhost HTTP) and a trailing slash');
   const mirror=await mirrorReady;
   let unavailableUntil=0;
+  const cooldown=()=>{unavailableUntil=Date.now()+session(op.cooldown);};
   return async(url,options)=>{
     const {onProgress,...requestOptions}=options??{};options=requestOptions;
     const mirrored=mirror.get(url);
@@ -54,42 +61,37 @@ export async function configuredPackageFetch({fetch=globalThis.fetch.bind(global
       } catch(error) {if(options?.signal?.aborted)throw error;}
     }
     const path=githubPackagePath(url);
-    if(endpoint && path && !local) {
-      if(Date.now()>=unavailableUntil) {
-        const deadline=AbortSignal.timeout(proxyTimeout);
-        const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
-        const attempts=3;
-        for(let attempt=0;attempt<attempts;attempt++) {
-          let response,delay;
-          try {
-            response=await fetch(new URL(path,endpoint).href,{...options,signal,credentials:'omit'});
-            if(response.ok)return response;
-            delay=retryDelay(response,attempt,{random});
-            await response.body?.cancel();
-          } catch(error) {
-            if(options.signal?.aborted)throw error;
-            if(signal.aborted){unavailableUntil=Date.now()+60000;break;}
-            delay=retryDelay(null,attempt,{random});
-          }
-          if(delay!==null && attempt+1<attempts) {
-            onProgress?.({phase:'retrying',url,attempt:attempt+2,attempts,waitMs:delay});
-            try {await sleep(delay,signal);}
-            catch(error) {if(options.signal?.aborted)throw error;unavailableUntil=Date.now()+60000;break;}
-            onProgress?.({phase:'downloading',url});
-            continue;
-          }
-          if(response?.status===503 && delay!==null)break; // Busy, not an account-wide outage.
-          if(!response || response.status===429 || response.status>=500)unavailableUntil=Date.now()+60000;
-          break;
+    const route=routes[session(op.route,Boolean(endpoint && path),Boolean(local),Date.now()<unavailableUntil)];
+    // Only the authenticated local proxy receives the browser's cookie.
+    if(route==='local')return fetch(new URL(path,endpoint).href,{...options,credentials:'same-origin'});
+    if(route==='public') {
+      const deadline=AbortSignal.timeout(proxyTimeout);
+      const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
+      const attempts=session(op.attempts);
+      for(let attempt=0;attempt<attempts;attempt++) {
+        let response,delay;
+        try {
+          response=await fetch(new URL(path,endpoint).href,{...options,signal,credentials:'omit'});
+          if(response.ok)return response;
+          delay=retryDelay(response,attempt,{random});
+          await response.body?.cancel();
+        } catch(error) {
+          if(options.signal?.aborted)throw error;
+          if(signal.aborted){cooldown();break;}
+          delay=retryDelay(null,attempt,{random});
         }
+        const action=afterFailure[session(op.failure,response?.status,attempt+1,delay!==null)];
+        if(action==='retry') {
+          onProgress?.({phase:'retrying',url,attempt:attempt+2,attempts,waitMs:delay});
+          try {await sleep(delay,signal);}
+          catch(error) {if(options.signal?.aborted)throw error;cooldown();break;}
+          onProgress?.({phase:'downloading',url});
+          continue;
+        }
+        if(action==='cooldown')cooldown();
+        break;
       }
-      // A quota-exhausted or unavailable public service must not impose a long
-      // wait for every transitive dependency. Try the original host, then let
-      // BrowserPackages offer its existing verified file-loading fallback.
-      return fetch(url,{...options,credentials:'omit'});
     }
-    // Only the authenticated local proxy receives the browser's session cookie.
-    // External package hosts and configured remote proxies never receive it.
-    return fetch(endpoint && path?new URL(path,endpoint).href:url,{...options,credentials:local && endpoint && path?'same-origin':'omit'});
+    return fetch(url,{...options,credentials:'omit'});
   };
 }

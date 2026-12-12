@@ -49,7 +49,7 @@ const binary_extensions: []const []const u8 = &.{
 
 /// The directories that hold Roclet's Zig sources. `build.zig` is the only
 /// Zig file outside them.
-const zig_source_dirs: []const []const u8 = &.{ "compiler-adapter/", "tools/", "tests/", "ci/" };
+const zig_source_dirs: []const []const u8 = &.{ "compiler-adapter/", "site/platform/", "tools/", "tests/", "ci/" };
 
 fn isZigSourcePath(path: []const u8) bool {
     for (zig_source_dirs) |dir| {

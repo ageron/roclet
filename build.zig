@@ -52,19 +52,39 @@ pub fn build(b: *std.Build) void {
     publish.has_side_effects = true;
     const ready = &publish.step;
 
+    // The editor uses synchronous WebAssembly calls for native CodeMirror
+    // transactions. Build its host with the same Zig and Roc as the homepage.
+    const editor_host = b.addObject(.{ .name = "roclet-editor", .root_module = b.createModule(.{
+        .root_source_file = b.path("site/platform/host.zig"),
+        .target = wasm_target,
+        .optimize = .small,
+        .pic = true,
+    }) });
+    editor_host.link_function_sections = true;
+    editor_host.link_data_sections = true;
+    const editor_files = b.addWriteFiles();
+    _ = editor_files.addCopyDirectory(b.path("site"), ".", .{ .include_extensions = &.{".roc"} });
+    _ = editor_files.addCopyFile(editor_host.getEmittedBin(), "platform/targets/wasm32/host.wasm");
+    const editor = std.Build.Step.Run.create(b, "compile Roc editor");
+    editor.addFileArg(roc.namedLazyPath("roclet-roc"));
+    editor.addArgs(&.{ "build", "--target=wasm32", "--opt=size", "--wasm-stack-size=1048576", "--output=web/editor.wasm" });
+    editor.addFileArg(editor_files.getDirectory().path(b, "notebook.roc"));
+    editor.has_side_effects = true;
+    b.step("editor", "Compile the Roc notebook editor for the browser and Node").dependOn(&editor.step);
     const site = b.addSystemCommand(&.{ b.graph.zig_exe, "run", "tools/build-tool.zig", "--", "site", root });
     site.addFileArg(roc.namedLazyPath("roclet-roc"));
     site.has_side_effects = true;
-    b.step("site", "Build the prerendered Signals homepage").dependOn(&site.step);
+    site.step.dependOn(&editor.step);
+    b.step("site", "Build the Signals homepage and notebook editor").dependOn(&site.step);
     inline for (.{ false, true }) |fuzz| {
         const oracle = b.addSystemCommand(&.{ "python3", "tools/home-oracles.py" });
         oracle.addFileArg(roc.namedLazyPath("roclet-roc"));
         if (fuzz) oracle.addArg("--fuzz-runs=1000");
         oracle.has_side_effects = true;
         const step = if (fuzz)
-            b.step("fuzz-home", "Explore Signals homepage properties with roc-star")
+            b.step("fuzz-home", "Explore homepage and editor properties with roc-star")
         else
-            b.step("test-home", "Check homepage behavior and linear growth with roc-star");
+            b.step("test-home", "Check homepage and editor behavior and linear growth with roc-star");
         step.dependOn(&oracle.step);
     }
     b.step("adapter", "Build native and browser compiler workspace engines").dependOn(ready);
@@ -236,7 +256,7 @@ pub fn build(b: *std.Build) void {
     // Code checks borrowed from the Roc compiler's CI (ci/tidy.zig, ci/zig_lints.zig).
     // `zig build check` runs them all; `zig build test` depends on it so CI runs them too.
     const check_step = b.step("check", "Check Zig formatting, tidy rules, lints, and dead Zig files");
-    const zig_format = b.addFmt(.{ .paths = &.{ b.path("build.zig"), b.path("compiler-adapter"), b.path("tools"), b.path("tests"), b.path("ci") }, .check = true });
+    const zig_format = b.addFmt(.{ .paths = &.{ b.path("build.zig"), b.path("site/platform/host.zig"), b.path("compiler-adapter"), b.path("tools"), b.path("tests"), b.path("ci") }, .check = true });
     b.step("run-check-zig-format", "Check Zig formatting (zig fmt --check)").dependOn(&zig_format.step);
     check_step.dependOn(&zig_format.step);
     const tidy = b.addExecutable(.{ .name = "tidy", .root_module = b.createModule(.{ .root_source_file = b.path("ci/tidy.zig"), .target = host, .optimize = .debug }) });

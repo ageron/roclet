@@ -1,36 +1,57 @@
+import { cells as cellPlan } from './roc.mjs';
 import { makeCell } from './edit-model.mjs';
 
-// Ephemeral UI selection: keys never become notebook identifiers.
+// site/Cells.roc owns positions, structural edits and clipboard policy.
+// The host keeps keys and content local. Zero means no key in a selection.
+const RECONCILE = 0, SELECT = 1, UP = 2, DOWN = 3, ALL = 4;
+const INSERT = 5, REORDER = 6, MERGE = 7, COLLAPSE = 8;
+const PASTE = 9, VALIDATE = 10, FITS = 11;
 export class CellSelection {
-  constructor() { this.keys = []; this.anchor = null; this.focus = null; this.mode = 'cells'; }
+  constructor() {
+    this.keys = []; this.positions = new Map(); this.anchor = null; this.focus = null;
+    this.mode = 'cells'; this.first = this.past = 0;
+  }
+  position(key) { return this.positions.get(key) ?? 0; }
+  apply(action, value = 0, extend = false) {
+    const result = cellPlan(action, this.keys.length, this.position(this.anchor), this.position(this.focus), value, +extend);
+    if (!result.length) return;
+    const [anchor, focus, first, past] = result;
+    this.anchor = this.keys[anchor - 1] ?? null; this.focus = this.keys[focus - 1] ?? null;
+    this.first = first; this.past = past;
+    if (action !== RECONCILE) this.mode = 'cells';
+  }
   reconcile(keys) {
-    const position = Math.max(0, this.keys.indexOf(this.focus));
+    const previous = this.position(this.focus);
     this.keys = keys;
-    if (!keys.includes(this.focus)) this.focus = keys[Math.min(position, keys.length - 1)] ?? null;
-    if (!keys.includes(this.anchor)) this.anchor = this.focus;
+    this.positions = new Map(keys.map((key, index) => [key, index + 1]));
+    this.apply(RECONCILE, previous);
   }
-  select(key, extend = false) {
-    if (!this.keys.includes(key)) return;
-    if (!extend || !this.anchor) this.anchor = key;
-    this.focus = key; this.mode = 'cells';
-  }
-  move(delta, extend = false) {
-    const index = Math.max(0, Math.min(this.keys.length - 1, this.keys.indexOf(this.focus) + delta));
-    this.select(this.keys[index], extend);
-  }
-  get selected() {
-    const a = this.keys.indexOf(this.anchor), b = this.keys.indexOf(this.focus);
-    return a < 0 || b < 0 ? [] : this.keys.slice(Math.min(a, b), Math.max(a, b) + 1);
-  }
-  all() { this.anchor = this.keys[0] ?? null; this.focus = this.keys.at(-1) ?? null; this.mode = 'cells'; }
+  select(key, extend = false) { this.apply(SELECT, this.position(key), extend); }
+  move(delta, extend = false) { this.apply(delta < 0 ? UP : DOWN, Math.abs(delta), extend); }
+  get selected() { return this.keys.slice(this.first, this.past); }
+  all() { this.apply(ALL); }
 }
 
+const kindCode = cell => cell?.kind === 'code' ? 1 : cell?.kind === 'markdown' ? 2 : 0;
 export function insertionIndex(cells, visiblePosition) {
-  const visible = cells.filter(c => c.kind !== 'generated');
-  if (visible[visiblePosition]) return cells.indexOf(visible[visiblePosition]);
-  if (visible.length) return cells.indexOf(visible.at(-1)) + 1;
-  const generated = cells.findIndex(c => c.kind === 'generated');
-  return generated < 0 ? cells.length : generated;
+  return cellPlan([INSERT, visiblePosition, ...cells.map(kindCode)])[0];
+}
+export function reorderCells(cells, start, width, down) {
+  const order = cellPlan([REORDER, start, width, +down, ...cells.map(kindCode)]);
+  return order.length ? order.map(index => cells[index]) : null;
+}
+export function mergePlan(cells, start, width) {
+  const metadata = cells.map(cell => {
+    const kind = kindCode(cell);
+    return kind && cell.attributes?.trim() ? kind + 2 : kind;
+  });
+  const [status, attributes, ...indices] = cellPlan([MERGE, start, width, ...metadata]);
+  if (status === 1) throw new Error('Choose cells of the same type to merge.');
+  if (status === 2) throw new Error('These cells have separate attributes. Keep them separate or remove the extra attributes before merging.');
+  return indices.length ? {indices, attributes: cells[attributes - 1]?.attributes ?? ''} : null;
+}
+export function collapseValue(cells, override) {
+  return !!cellPlan([COLLAPSE, override == null ? 2 : +override, ...cells.map(cell => +!!cell.collapsed)])[0];
 }
 
 export function commentFinalExpression(source, facts) {
@@ -46,25 +67,31 @@ export function commentFinalExpression(source, facts) {
 
 export const cellMime = 'application/x-roclet-cells+json';
 const prefix = 'Roclet cells v1\n';
-const maxBytes = 256 * 1024;
 const byteLength = value => new TextEncoder().encode(value).length;
 export function encodeCells(cells) {
   // Only editable source is copied. Computed results and browser identity are not.
   return prefix + JSON.stringify(cells.map(({kind, source, attributes}) => ({kind, source, attributes: attributes ?? ''})), null, 2);
 }
 export function decodeCells(text, structured = false) {
-  if (byteLength(text) > maxBytes) throw new Error('The pasted cells exceed the 256 KiB notebook limit.');
-  if (!text.startsWith(prefix)) {
-    if (structured) throw new Error('The clipboard contains an unsupported cell format.');
-    return text ? [makeCell('code', text)] : [];
+  const [action] = cellPlan(PASTE, byteLength(text), +text.startsWith(prefix), +structured);
+  switch (action) {
+    case 0: return [];
+    case 1: return [makeCell('code', text)];
+    case 2: break;
+    case 3: throw new Error('The pasted cells exceed the 256 KiB notebook limit.');
+    default: throw new Error('The clipboard contains an unsupported cell format.');
   }
   let cells;
   try { cells = JSON.parse(text.slice(prefix.length)); } catch { throw new Error('The clipboard contains malformed Roclet cells.'); }
-  if (!Array.isArray(cells) || !cells.length || cells.length > 500 || !cells.every(c => c && ['code','markdown'].includes(c.kind) && typeof c.source === 'string' && typeof c.attributes === 'string')) throw new Error('The clipboard contains invalid Roclet cells.');
+  const kinds = Array.isArray(cells) ? cells.map(c => typeof c?.source === 'string' && typeof c?.attributes === 'string' ? kindCode(c) : 0) : [];
+  if (!cellPlan([VALIDATE, ...kinds])[0]) throw new Error('The clipboard contains invalid Roclet cells.');
   return cells.map(c => ({...makeCell(c.kind, c.source), attributes: c.attributes}));
 }
 export function checkInsertion(existing, additions) {
-  if (existing.length + additions.length > 500 || byteLength(JSON.stringify([...existing, ...additions])) > maxBytes) throw new Error('This prototype supports up to 500 cells and 256 KiB per notebook.');
+  const count = existing.length + additions.length;
+  if (!cellPlan(FITS, count, 0)[0] || !cellPlan(FITS, count, byteLength(JSON.stringify([...existing, ...additions])))[0]) {
+    throw new Error('This prototype supports up to 500 cells and 256 KiB per notebook.');
+  }
 }
 
 // Build these once per paint. One cell can own many tests and debug events,

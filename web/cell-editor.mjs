@@ -5,7 +5,12 @@ import { selectNextOccurrence, selectSelectionMatches, search, searchKeymap, ope
 import { Language, defineLanguageFacet, languageDataProp, syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/language';
 import { parser, GFM } from '@lezer/markdown';
 import { tags } from '@lezer/highlight';
-import { moveVertical, smartHome, enterAtBoundary } from './editor-navigation.mjs';
+import { moveVertical, smartHome, enterAtBoundary, canCorrect } from './editor-navigation.mjs';
+import { editor } from './roc.mjs';
+
+// Browser keys and the corresponding Editor.Key / Editor.Menu tags.
+const REQUEST = 0, PREVIOUS = 1, NEXT = 2, ACCEPT = 3, DISMISS = 4, REFRESH = 5;
+const PASS = 0, OFFER = 1, CLOSE = 2, INSERT = 3, SELECT = 4;
 
 const owners=new WeakMap();
 export const editorFor = node => owners.get(node?.closest?.('.cm-editor'));
@@ -42,12 +47,12 @@ export class CellEditor {
     this.language=new Compartment(); this.accessible=new Compartment();
     const motion=(forward,page=false,extend=false)=>view=>moveVertical(view,forward,page,extend,adjacent);
     const keys=[
-      {key:'Ctrl-Space',run:()=>this.complete()},
+      {key:'Ctrl-Space',run:()=>this.completionKey(REQUEST)},
       {key:'F2',run:view=>{onRename(view.state.selection.main.head);return true;}},
-      {key:'Escape',run:()=>this.closeCompletion()},
-      {key:'Enter',run:()=>this.acceptCompletion()},
-      {key:'Tab',run:()=>this.acceptCompletion()},
-      {key:'ArrowUp',run:view=>this.moveCompletion(-1)||motion(false)(view),shift:motion(false,false,true)}, {key:'ArrowDown',run:view=>this.moveCompletion(1)||motion(true)(view),shift:motion(true,false,true)},
+      {key:'Escape',run:()=>this.completionKey(DISMISS)},
+      {key:'Enter',run:()=>this.completionKey(ACCEPT)},
+      {key:'Tab',run:()=>this.completionKey(ACCEPT)},
+      {key:'ArrowUp',run:view=>this.completionKey(PREVIOUS)||motion(false)(view),shift:motion(false,false,true)}, {key:'ArrowDown',run:view=>this.completionKey(NEXT)||motion(true)(view),shift:motion(true,false,true)},
       {key:'PageUp',run:motion(false,true),shift:motion(false,true,true)}, {key:'PageDown',run:motion(true,true),shift:motion(true,true,true)},
       {key:'Meta-ArrowUp',run:motion(false,'edge'),shift:motion(false,'edge',true)}, {key:'Meta-ArrowDown',run:motion(true,'edge'),shift:motion(true,'edge',true)},
       {key:'Home',run:view=>smartHome(view),shift:view=>smartHome(view,true)}, {key:'Meta-ArrowLeft',run:view=>smartHome(view),shift:view=>smartHome(view,true)},
@@ -68,7 +73,7 @@ export class CellEditor {
       EditorView.domEventHandlers({scroll:()=>{this.closeCompletion();return false;},blur:()=>{this.closeCompletion();return false;},focus:()=>{onFocus();return false;},compositionstart:()=>{onComposition(true);return false;},compositionend:()=>{onComposition(false);return false;}}),
       EditorView.updateListener.of(update=>{
         if(this.syncing) return;
-        if(update.docChanged) { onChange(this.source,update.view.composing,update.state.selection.toJSON()); this.highlighter?.request(this); if(this.completion) this.complete(); }
+        if(update.docChanged) { onChange(this.source,update.view.composing,update.state.selection.toJSON()); this.highlighter?.request(this); if(this.completion) this.completionKey(REFRESH); }
         else if(update.selectionSet) {this.closeCompletion();onSelection(update.state.selection.toJSON());}
       }),
     ];
@@ -95,41 +100,57 @@ export class CellEditor {
   }
   search() { openSearchPanel(this.view); }
   selectMatch(from,to) { this.view.dispatch({selection:{anchor:from,head:to},scrollIntoView:true}); }
-  goTo(line,column=1,byteColumn=false) { const l=this.view.state.doc.line(Math.max(1,Math.min(this.view.state.doc.lines,line))); const offset=byteColumn?new TextDecoder().decode(new TextEncoder().encode(l.text).slice(0,Math.max(0,column-1))).length:Math.max(0,column-1); this.view.dispatch({selection:{anchor:Math.min(l.to,l.from+offset)},scrollIntoView:true}); this.focus(); }
+  goTo(line,column=1,byteColumn=false) {
+    const doc=this.view.state.doc, target=doc.line(Math.max(1,Math.min(doc.lines,line)));
+    const offset=editor(5, Math.max(1,column), +byteColumn, 0, 0, 0, target.text);
+    this.view.dispatch({selection:{anchor:target.from+offset},scrollIntoView:true});
+    this.focus();
+  }
   enter(forward,goal) { enterAtBoundary(this.view,forward,goal); }
   highlight(source,spans) {
     if(this.destroyed || this.source!==source) return;
     const marks=spans.filter(s=>s.to>s.from && s.to<=source.length).map(s=>Decoration.mark({class:`tok-${s.kind}`}).range(s.from,s.to));
-    const view=this.view, selection=view.state.selection, focused=view.hasFocus;
+    const view=this.view, {selection,doc}=view.state, focused=view.hasFocus;
     view.dispatch({effects:colorEffect.of(Decoration.set(marks,true))});
     // Chrome can collapse its native selection when highlighting wraps an
     // existing text node, even though CodeMirror retained the same selection.
     // Restore the main DOM range before the next selectionchange is observed.
     // Secondary cursors remain in CodeMirror's selection/drawing state.
-    if(focused && view.hasFocus && !view.composing && view.state.selection.eq(selection)) {
+    if(focused && canCorrect(view,doc,view.state.selection.eq(selection))) {
       const anchor=view.domAtPos(selection.main.anchor),head=view.domAtPos(selection.main.head);
       const native=view.root.getSelection?.() ?? view.dom.ownerDocument.getSelection();
       if(native && (native.anchorNode!==anchor.node || native.anchorOffset!==anchor.offset || native.focusNode!==head.node || native.focusOffset!==head.offset))
         native.setBaseAndExtent(anchor.node,anchor.offset,head.node,head.offset);
     }
   }
+  completionKey(key) {
+    const menu = this.completion;
+    const action = editor(7,key,menu?.options.length ?? 0,menu?.index ?? 0,+(this.kind==='code'),this.view.state.selection.ranges.length);
+    switch(action) {
+      case PASS: return false;
+      case CLOSE: return this.closeCompletion();
+      case INSERT: return this.acceptCompletion();
+      case OFFER: return this.complete();
+      default: return this.selectCompletion(action-SELECT);
+    }
+  }
   complete() {
-    if(this.kind!=='code' || this.view.state.selection.ranges.length!==1) return false;
     const pos=this.view.state.selection.main.head, line=this.view.state.doc.lineAt(pos);
-    const prefix=line.text.slice(0,pos-line.from).match(/[A-Za-z_][A-Za-z0-9_]*$/)?.[0] ?? '';
+    const before=line.text.slice(0,pos-line.from);
+    const prefix=before.slice(before.length-editor(6,0,0,0,0,0,before));
     const options=this.completions(prefix).filter(o=>o.label!==prefix).slice(0,30);
     this.closeCompletion(); if(!options.length) return true;
     const dom=document.createElement('div');dom.className='roc-completions';dom.setAttribute('role','listbox');dom.id=`completion-${crypto.randomUUID()}`;
     this.completion={dom,options,from:pos-prefix.length,to:pos,index:0};
     options.forEach((o,index)=>{const row=document.createElement('div');row.setAttribute('role','option');row.id=`${dom.id}-${index}`;
       const name=document.createElement('span'),type=document.createElement('small');name.textContent=o.label;type.textContent=o.detail;row.append(name,type);
-      row.onmousedown=event=>{event.preventDefault();this.completion.index=index;this.acceptCompletion();};dom.append(row);});
+      row.onmousedown=event=>{event.preventDefault();this.completion.index=index;this.completionKey(ACCEPT);};dom.append(row);});
     document.body.append(dom);const rect=this.view.coordsAtPos(pos) ?? this.dom.getBoundingClientRect();
     dom.style.left=`${Math.max(8,Math.min(rect.left,innerWidth-dom.offsetWidth-8))}px`;dom.style.top=`${Math.max(8,Math.min(rect.bottom+4,innerHeight-dom.offsetHeight-8))}px`;
-    this.element.setAttribute('aria-controls',dom.id);this.moveCompletion(0);return true;
+    this.element.setAttribute('aria-controls',dom.id);this.selectCompletion(0);return true;
   }
-  moveCompletion(delta) {
-    const c=this.completion;if(!c)return false;c.index=(c.index+delta+c.options.length)%c.options.length;
+  selectCompletion(index) {
+    const c=this.completion;if(!c)return false;c.index=index;
     [...c.dom.children].forEach((row,i)=>row.setAttribute('aria-selected',String(i===c.index)));
     const active=c.dom.children[c.index];active.scrollIntoView({block:'nearest'});this.element.setAttribute('aria-activedescendant',active.id);return true;
   }

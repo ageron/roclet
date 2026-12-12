@@ -130,6 +130,8 @@ pub fn main(init: std.process.Init) !void {
         "demos/01-reactivity.roc",
         "demos/02-coding-puzzle.roc",
         "web/edit.html",
+        "web/roc.mjs",
+        "web/editor.wasm",
         "web/edit.mjs",
         "web/local-files.mjs",
         "web/server-project.mjs",

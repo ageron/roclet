@@ -2,7 +2,6 @@ import { createWasmTransport } from '../compiler-adapter/wasm.mjs';
 import { BuildCache, compilerNamespace } from './build-cache.mjs';
 import { mountChanges } from './workspace.mjs';
 import { BrowserPackages } from './packages.mjs';
-import { configuredPackageFetch } from './package-download.mjs';
 let transport, cache, packages, pendingBundle;
 function loadBundle(details) {
   return new Promise(resolve=>{pendingBundle=resolve;postMessage({packageNeeded:details});});
@@ -12,9 +11,14 @@ async function initialize({bytes,module,compilerDigest}) {
   if(instance.workspace) {
     const namespace=await compilerNamespace(bytes,instance.cacheIdentity(),compilerDigest);
     cache=new BuildCache(namespace);
-    // Load downloader configuration only if an uncached package is requested.
+    // Install onmessage before loading modules that await the editor WASM.
+    // An early postMessage would otherwise race the worker's initial import.
     let downloader;
-    packages=new BrowserPackages(new BuildCache(`${namespace}:packages`),{fetch:async(...args)=>(downloader??=await configuredPackageFetch())(...args),loadBundle,onDownload:waiting=>postMessage({packageDownloading:waiting}),onProgress:details=>postMessage({packageProgress:details})});
+    const fetchPackage=async(...args)=>{
+      downloader??=await (await import('./package-download.mjs')).configuredPackageFetch();
+      return downloader(...args);
+    };
+    packages=new BrowserPackages(new BuildCache(`${namespace}:packages`),{fetch:fetchPackage,loadBundle,onDownload:waiting=>postMessage({packageDownloading:waiting}),onProgress:details=>postMessage({packageProgress:details})});
     if(!instance.importCache(await cache.load())) await cache.clear();
   }
   return instance;

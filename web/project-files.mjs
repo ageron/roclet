@@ -1,10 +1,10 @@
 // Portable project sources. Compiler and package-cache files belong to the
 // workspace engine and are never stored as part of an editable notebook.
+import {files as policy} from './roc.mjs';
 const encoder = new TextEncoder();
 export const projectLimit = 16 * 1024 * 1024;
 export function projectPath(path) {
-  if (typeof path !== 'string' || !path || path.length > 480 || path.startsWith('/') || /[\\:\u0000-\u001f\u007f]/u.test(path)
-      || path.split('/').some(part => !part || part === '.' || part === '..') || path === 'Main.roc' || path === 'main.roc') {
+  if (typeof path !== 'string' || path.length > 480 || !policy.validPath(path)) {
     throw new Error('Use a relative project path, such as Geometry.roc or Shapes/Wall.roc. Main.roc is reserved for the notebook.');
   }
   return path;

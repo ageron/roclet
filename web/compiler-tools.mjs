@@ -1,3 +1,5 @@
+import {transform, utf16Positions} from './roc.mjs';
+export {utf16Positions};
 import {byText, descendingByNumber} from './ordering.mjs';
 // Semantic locations come exclusively from the checked compiler response.
 const bytes = new TextEncoder();
@@ -5,24 +7,8 @@ const bytes = new TextEncoder();
 // defect in a notebook's error handling. Keep the raw compiler response, but
 // omit this specific warning from reader-facing diagnostics and reports.
 export function isVisibleDiagnostic(diagnostic) {
-  const message=diagnostic.message??'';
-  const unusedBranch=diagnostic.title==='Unused Branch' || message.startsWith('**Unused Branch**\n');
-  return !(diagnostic.severity==='warning' && unusedBranch
-    && message.includes('was not taken during compile-time evaluation.')
-    && message.includes('This warning is empirical;'));
-}
-// The compiler counts UTF-8 bytes and CodeMirror counts UTF-16 code units.
-export function utf16Positions(encoded) {
-  const positions = new Uint32Array(encoded.length + 1);
-  let units = 0;
-  for (let i = 0; i < encoded.length;) {
-    const lead = encoded[i];
-    const length = lead < 128 ? 1 : lead < 224 ? 2 : lead < 240 ? 3 : 4;
-    for (let j = 0; j < length; ++j) positions[i++] = units;
-    units += length === 4 ? 2 : 1;
-  }
-  positions[encoded.length] = units;
-  return positions;
+  if (diagnostic.severity !== 'warning') return true;
+  return !transform(diagnostic.title === 'Unused Branch' ? 23 : 22, diagnostic.message ?? '');
 }
 
 // Mappings are disjoint slices of the generated program. Index the starts
@@ -71,7 +57,7 @@ export function symbolAt(result, cell, position) {
 export function renameEdits(result, cell, position, name) {
   const d=symbolAt(result,cell,position);
   if (!d) throw new Error('Place the cursor on a checked top-level name.');
-  if (!/^[a-z][A-Za-z0-9_]*$/.test(name)) throw new Error('Use a Roc name starting with a lowercase letter.');
+  if (!transform(20, name)) throw new Error('Use a Roc name starting with a lowercase letter.');
   if (name===d.name) return [];
   if (!d.rename_safe || !sourceRange(result,d.name_region)) throw new Error('This binding cannot be renamed safely yet (generated name or record field reference).');
   if (result.evaluation.binders.includes(name)) throw new Error(`“${name}” is already bound in this document; renaming could capture a reference.`);
@@ -86,7 +72,7 @@ export function completionOptions(result, prefix) {
   if (!result?.graph) return [];
   const definitions = visibleDefinitions(result);
   const locate = locations(result, definitions.map(d => d.name_region));
-  const options = definitions.filter(d => /^[a-z][A-Za-z0-9_]*!?$/.test(d.name) && d.name.startsWith(prefix) && locate(d.name_region))
+  const options = definitions.filter(d => transform(21, d.name) && d.name.startsWith(prefix) && locate(d.name_region))
     .map(d => ({label:d.name, detail:d.type}));
   return byText(options, option => option.label);
 }

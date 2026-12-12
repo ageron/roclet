@@ -1,30 +1,34 @@
+import {files as policy} from './roc.mjs';
 import {openedDraft} from './edit-model.mjs';
 import {projectFiles} from './project-files.mjs';
 import {attachment, attachments} from './attachments.mjs';
 
 const encoder = new TextEncoder();
-const hex = /^[a-f0-9]{5,40}$/i;
-// Accept only gist identifiers and GitHub's canonical Gist page URLs.
-export function gistReference(value) {
+// The browser validates URL authority and normalizes paths. Roc validates
+// the Gist reference, selects the notebook and decides what to share.
+function referenceFor(value) {
   const input = String(value ?? '').trim();
-  if (hex.test(input)) return {id:input};
-  let url;
-  try { url = new URL(input); } catch { /* Report the same helpful error below. */ }
-  if (url?.protocol === 'https:' && url.hostname === 'gist.github.com' && !url.port && !url.username && !url.password) {
-    const parts = url.pathname.replace(/\/$/, '').split('/').slice(1);
-    const offset = parts.length >= 2 ? 1 : 0;
-    const id = parts[offset], revision = parts[offset + 1];
-    if (hex.test(id ?? '') && parts.length <= offset + 2 && (!revision || /^[a-f0-9]{40}$/i.test(revision))) return {id, ...(revision ? {revision} : {})};
+  let path = input;
+  if (input.includes('/')) {
+    let url;
+    try { url = new URL(input); } catch { /* Reject non-URLs below. */ }
+    path = url?.protocol === 'https:' && url.hostname === 'gist.github.com' && !url.port && !url.username && !url.password
+      ? url.pathname.replace(/\/$/, '') : '';
   }
-  throw new Error('Enter a GitHub Gist URL or Gist ID, optionally with a revision in the URL.');
+  const reference = policy.gist(path);
+  if (!reference) throw new Error('Enter a GitHub Gist URL or Gist ID, optionally with a revision in the URL.');
+  return reference;
+}
+export function gistReference(value) {
+  const reference = referenceFor(value);
+  if (!reference.startsWith('https:')) return {id:reference};
+  const [, , id, revision] = new URL(reference).pathname.split('/');
+  return {id, revision};
 }
 
-// Keep only the GitHub reference, never a local draft URL or query parameters.
 function gistSource(value, filename) {
-  const {id, revision} = gistReference(value);
-  if (filename && !/\.(roc|md)$/i.test(filename)) throw new Error('Choose a .roc or .md notebook filename.');
-  const reference = revision ? `https://gist.github.com/${new URL(value).pathname.split('/')[1]}/${id}/${revision}` : id;
-  return {reference, filename};
+  if (filename && !policy.priority(filename)) throw new Error('Choose a .roc or .md notebook filename.');
+  return {reference:referenceFor(value), filename};
 }
 
 export function gistShareUrl(value, filename) {
@@ -68,26 +72,21 @@ export async function loadGist(value, {filename, fetch:request = globalThis.fetc
     return {path, source:file.content};
   });
   if (files.length > 256) throw new Error('A Gist supports up to 256 imported files.');
-  let main;
-  if (filename) main = files.find(file => file.path === filename && /\.(roc|md)$/i.test(file.path));
-  else {
-    for (const name of ['notebook.roc', 'notebook.md', 'Main.roc', 'main.roc']) {
-      main = files.find(file => file.path === name);
-      if (main) break;
-    }
-    if (!main) {
-      const candidates = files.filter(file => /\.(roc|md)$/i.test(file.path));
-      if (candidates.length === 1) [main] = candidates;
-    }
+  let main, best = Infinity;
+  for (const file of files) {
+    const rank = policy.priority(file.path);
+    if (!rank || (filename && filename !== file.path)) continue;
+    if (rank < best) { main = file; best = rank; }
+    else if (rank === best) main = null;
   }
   if (!main) throw new Error('Choose a .roc or .md notebook using gistFile in the link, or name it notebook.roc or notebook.md.');
   if (encoder.encode(main.source).length > 256 * 1024) throw new Error('Roclet notebooks are limited to 256 KiB.');
   const record = openedDraft(main.source, main.path);
   record.gist = gistSource(value, main.path);
   const supporting = files.filter(file => file !== main);
-  record.files = projectFiles(supporting.filter(file => /\.roc$/i.test(file.path)));
+  record.files = projectFiles(supporting.filter(file => policy.kind(file.path) === 'roc'));
   // Validate all paths and aggregate attachment size before copying their data.
-  const data = supporting.filter(file => !/\.roc$/i.test(file.path));
+  const data = supporting.filter(file => policy.kind(file.path) !== 'roc');
   const blobs = data.map(file => ({path:file.path, blob:new Blob([file.source], {type:'text/plain;charset=utf-8'}), sha256:'0'.repeat(64)}));
   attachments(blobs, record.files);
   record.attachments = await Promise.all(blobs.map(file => attachment(file.path, file.blob)));

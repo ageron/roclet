@@ -1,3 +1,4 @@
+import {acceptsValue} from './roc.mjs';
 import {connectWidget,widgetBootstrap} from './widget-bridge.mjs';
 import {sliderConfig} from './input-values.mjs';
 import {renderMarkdown} from './markdown-view.mjs';
@@ -57,7 +58,7 @@ export function renderDisplay(raw,text,{doc=document,interactive=true,onInput}={
       input.disabled=!interactive || !onInput;input.setAttribute('aria-label',config.label);current.value=String(config.value);
       input.style.cssText='width:min(300px,55vw);vertical-align:middle;accent-color:var(--accent,#8050be);margin:0 1em;';
       input.onchange=()=>input.oninput();
-      input.oninput=()=>{const n=input.valueAsNumber;if(!Number.isFinite(n)||n<config.min||n>config.max)return;current.value=String(n);onInput?.(config.key,n);};
+      input.oninput=()=>{const n=input.valueAsNumber;if(!acceptsValue(config,n))return;current.value=String(n);onInput?.(config.key,n);};
       label.append(input,current);root.append(label);root.sliderKey=config.key;
       root.update=(raw,text)=>{
         const next=normalizeDisplay(raw),c=next?.kind==='slider'?sliderConfig(next.content):null;

@@ -1,34 +1,62 @@
 import {decodeCacheStream,encodeCacheStream} from './build-cache.mjs';
-const encoder=new TextEncoder(), LIMIT=32*1024*1024;
+const encoder=new TextEncoder();
+// Workers must install onmessage synchronously. Load the Roc decisions only
+// once a notebook needs a package, before doing any cache or network work.
+let rules;
+function policy() {
+  return rules??=import('./roc.mjs').then(({session})=>({
+    fits:bytes=>session(24,Math.min(bytes,0xffffffff)),
+    lookup:(refresh,cached,reloaded)=>session(30,refresh,cached,reloaded),
+    canBypassLock:(entered,aborted)=>session(31,entered,aborted),
+    report:elapsed=>session(32,elapsed),
+  }));
+}
 const packageKey=async url=>'/cache/package/'+[...new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(url)))].map(b=>b.toString(16).padStart(2,'0')).join('');
 // URLs and extraction destinations come exclusively from Roc's resolver. The
 // compiler verifies Roc package hashes and unbundles archives; JS stores bytes.
 export class BrowserPackages {
   constructor(cache,{fetch=globalThis.fetch.bind(globalThis),loadBundle,onDownload=()=>{},onProgress=()=>{},locks=globalThis.navigator?.locks,downloadTimeout=45000}={}) {this.cache=cache;this.fetch=fetch;this.loadBundle=loadBundle;this.onDownload=onDownload;this.onProgress=onProgress;this.locks=locks;this.downloadTimeout=downloadTimeout;this.loaded=null;}
   async remember(transport,url,bytes) {
-    if(bytes.length>LIMIT) throw new Error('Roc package exceeds the 32 MiB browser cache limit');
+    const {fits}=await policy();
+    if(!fits(bytes.length)) throw new Error('Roc package exceeds the 32 MiB browser cache limit');
     if(!transport.installPackage(url,bytes)) throw new Error('Roc rejected this bundle: invalid archive or content hash. Choose the bundle from the download link.');
-    const entries=await this.loaded,path=await packageKey(url);
+    const snapshot=await this.loaded,{entries}=snapshot,path=await packageKey(url);
+    snapshot.total+=bytes.length-(entries.get(path)?.length??0);
     entries.set(path,bytes);
-    let total=[...entries.values()].reduce((n,value)=>n+value.length,0);
-    for(const [key,value] of entries) {if(total<=LIMIT) break;entries.delete(key);total-=value.length;}
+    for(const [key,value] of entries) {
+      if(fits(snapshot.total)) break;
+      entries.delete(key);snapshot.total-=value.length;
+    }
     try {await this.cache.save(encodeCacheStream([{path,bytes}]));} catch { /* Verified package remains mounted if storage is unavailable. */ }
   }
-  load() {return this.loaded=this.cache.load().then(decodeCacheStream).then(entries=>new Map(entries.map(({path,bytes})=>[path,bytes])));}
+  load() {
+    return this.loaded=this.cache.load().then(decodeCacheStream).then(records=>{
+      const entries=new Map(records.map(({path,bytes})=>[path,bytes]));
+      let total=0;
+      for(const bytes of entries.values()) total+=bytes.length;
+      return {entries,total};
+    });
+  }
   async restore(transport,url,path,refresh=false) {
-    if(refresh)await this.load();
-    let entries=await (this.loaded??this.load()),cached=entries.get(path);
-    // Another worker (another notebook panel or tab) may have verified and
-    // stored this archive since this worker read the persistent cache.
-    if(!cached) {entries=await this.load();cached=entries.get(path);}
-    if(cached && transport.installPackage(url,cached)) return true;
-    entries.delete(path);
-    if(cached) await this.cache.remove(path);
+    const {lookup}=await policy();
+    let snapshot=await this.loaded;
+    let action=lookup(refresh,snapshot?.entries.has(path),false);
+    if(action===0) {
+      snapshot=await this.load();
+      action=lookup(refresh,snapshot.entries.has(path),true);
+    }
+    if(action===2)return false;
+    const cached=snapshot.entries.get(path);
+    if(transport.installPackage(url,cached))return true;
+    snapshot.entries.delete(path);
+    snapshot.total-=cached.length;
+    await this.cache.remove(path);
     return false;
   }
   async read(response,url,signal) {
+    const {fits,report}=await policy();
     const total=Number(response.headers.get('content-length'))||undefined;
-    if(total>LIMIT){await response.body?.cancel();throw new Error('Roc package exceeds the 32 MiB browser cache limit');}
+    if(total && !fits(total)){await response.body?.cancel();throw new Error('Roc package exceeds the 32 MiB browser cache limit');}
     if(!response.body)return new Uint8Array(await response.arrayBuffer());
     const reader=response.body.getReader(),chunks=[];let received=0,lastReport=0;
     try {
@@ -36,10 +64,10 @@ export class BrowserPackages {
         signal.throwIfAborted();
         const {done,value}=await reader.read();if(done)break;
         received+=value.length;
-        if(received>LIMIT)throw new Error('Roc package exceeds the 32 MiB browser cache limit');
+        if(!fits(received))throw new Error('Roc package exceeds the 32 MiB browser cache limit');
         chunks.push(value);
         const now=performance.now();
-        if(now-lastReport>=150){this.onProgress({phase:'downloading',url,received,total});lastReport=now;}
+        if(report(now-lastReport)){this.onProgress({phase:'downloading',url,received,total});lastReport=now;}
       }
       this.onProgress({phase:'downloading',url,received,total});
       const bytes=new Uint8Array(received);let offset=0;
@@ -77,7 +105,7 @@ export class BrowserPackages {
         } catch(error) {
           // Restricted contexts may expose an unusable LockManager. Retain the
           // ordinary verified download path, without retrying a failed owner.
-          if(entered || signal.aborted)throw error;
+          if(!(await policy()).canBypassLock(entered,signal.aborted))throw error;
         }
       }
       return await download();

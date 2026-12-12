@@ -1,4 +1,12 @@
 import { EditorSelection, findColumn } from '@codemirror/state';
+import { editor } from './roc.mjs';
+
+// Editor.decide returns a movement request. CodeMirror supplies the pixel
+// geometry and owns the resulting selection transaction.
+const LINE = 0, PAGE = 1, EDGE = 2, COLLAPSE = 3, CROSS = 4;
+export function canCorrect(view, doc, selectionCurrent) {
+  return editor(8, +view.hasFocus, +(view.state.doc === doc), +selectionCurrent, +view.composing);
+}
 
 // Keep CodeMirror's pixel goal across short lines, pages and editor boundaries.
 export function horizontalGoal(view, range = view.state.selection.main) {
@@ -23,7 +31,7 @@ export function enterAtBoundary(view, forward, goal) {
   view.requestMeasure({
     read: () => cursorOnLine(view, line, goal),
     write: measured => {
-      if (view.hasFocus && view.state.doc === doc && view.state.selection === expected && measured.head !== range.head) view.dispatch({selection:measured,scrollIntoView:true,userEvent:'select'});
+      if (canCorrect(view, doc, view.state.selection === expected) && measured.head !== range.head) view.dispatch({selection:measured,scrollIntoView:true,userEvent:'select'});
     },
   });
 }
@@ -34,38 +42,53 @@ function visibleHeight(view) {
   return scroller.clientHeight - (scroller.querySelector(':scope > .panel-title')?.offsetHeight ?? 0);
 }
 export function moveVertical(view, forward, page, extend, adjacent) {
-  const {state} = view, main = state.selection.main, line = state.doc.lineAt(main.head);
-  if (!extend && state.selection.ranges.length === 1 && main.empty && line.number === (forward ? state.doc.lines : 1)) {
-    if (adjacent?.(forward, horizontalGoal(view,main))) return true;
-  }
+  const {state} = view, edge = forward ? state.doc.lines : 1;
+  const motion = page === 'edge' ? EDGE : page ? PAGE : LINE;
+  const includeBoundary = line => editor(2, motion, +extend, +(line.number === edge));
   const height = Math.max(view.defaultLineHeight, Math.min(view.scrollDOM.clientHeight, visibleHeight(view)) - view.defaultLineHeight);
-  const ranges = state.selection.ranges.map(range => {
-    if (!extend && !range.empty) return EditorSelection.cursor(forward ? range.to : range.from);
+  const ranges = [];
+  for (const range of state.selection.ranges) {
+    const line = state.doc.lineAt(range.head);
+    let route = editor(1, motion, +extend, state.selection.ranges.length, +range.empty, +(line.number === edge));
+    if (route === CROSS) {
+      if (adjacent?.(forward, horizontalGoal(view,range))) return true;
+      route = motion;
+    }
+    if (route === COLLAPSE) {
+      ranges.push(EditorSelection.cursor(forward ? range.to : range.from));
+      continue;
+    }
     const goal = horizontalGoal(view,range), start = EditorSelection.cursor(range.head,range.assoc,undefined,goal);
-    const target = page==='edge' ? state.doc.line(forward ? state.doc.lines : 1)
-      : state.doc.lineAt(view.moveVertically(start,forward,page ? height : undefined).head);
-    let moved = cursorOnLine(view,target,goal);
-    // Page and cell-edge selections include the entire boundary line.
-    if (page && extend && target.number === (forward ? state.doc.lines : 1)) moved = EditorSelection.cursor(forward ? state.doc.length : 0, 0, undefined, goal);
-    return extend ? EditorSelection.range(range.anchor,moved.head,goal) : EditorSelection.cursor(moved.head,moved.assoc,undefined,goal);
-  });
+    const target = route === EDGE ? state.doc.line(edge)
+      : state.doc.lineAt(view.moveVertically(start,forward,route === PAGE ? height : undefined).head);
+    const moved = includeBoundary(target)
+      ? EditorSelection.cursor(forward ? state.doc.length : 0, 0, undefined, goal)
+      : cursorOnLine(view,target,goal);
+    ranges.push(extend ? EditorSelection.range(range.anchor,moved.head,goal) : moved);
+  }
   view.dispatch({selection:EditorSelection.create(ranges,state.selection.mainIndex),scrollIntoView:true,userEvent:'select'});
   const expected=view.state.selection, doc=view.state.doc;
   view.requestMeasure({
     read:()=>expected.ranges.map(r=>{
-      if (page && extend && r.head === (forward ? doc.length : 0)) return r;
-      const measured=cursorOnLine(view,doc.lineAt(r.head),r.goalColumn ?? horizontalGoal(view,r));
+      const line = doc.lineAt(r.head);
+      if (includeBoundary(line)) return r;
+      const measured=cursorOnLine(view,line,r.goalColumn ?? horizontalGoal(view,r));
       return extend ? EditorSelection.range(r.anchor,measured.head,measured.goalColumn) : measured;
     }),
-    write:measured=>{if(view.hasFocus && view.state.doc===doc && view.state.selection===expected && measured.some((r,i)=>r.head!==expected.ranges[i].head)) view.dispatch({selection:EditorSelection.create(measured,expected.mainIndex),scrollIntoView:true,userEvent:'select'});},
+    write:measured=>{if(canCorrect(view,doc,view.state.selection===expected) && measured.some((r,i)=>r.head!==expected.ranges[i].head)) view.dispatch({selection:EditorSelection.create(measured,expected.mainIndex),scrollIntoView:true,userEvent:'select'});},
   });
   return true;
 }
 export function smartHome(view, extend = false) {
+  // CodeMirror keeps ranges in document order. Send each line only once.
+  let previous, indent;
   const ranges = view.state.selection.ranges.map(range => {
     const line = view.state.doc.lineAt(range.head), column = range.head - line.from;
-    const indent = /[^\t ]/.test(line.text) ? /^[\t ]*/.exec(line.text)[0].length : 0;
-    const target = line.from + (column === 0 || column > indent ? indent : 0);
+    if (previous !== line.number) {
+      indent = editor(3, 0, 0, 0, 0, 0, line.text);
+      previous = line.number;
+    }
+    const target = line.from + editor(4, column, indent);
     return extend ? EditorSelection.range(range.anchor,target) : EditorSelection.cursor(target);
   });
   view.dispatch({selection:EditorSelection.create(ranges,view.state.selection.mainIndex),scrollIntoView:true,userEvent:'select'}); return true;

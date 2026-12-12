@@ -5,6 +5,10 @@
 import { newDraft, validDraft, independentCopy, openedDraft } from './edit-model.mjs';
 import {attachment} from './attachments.mjs';
 import {loadGist} from './gist.mjs';
+import {workbench as decide, transform} from './roc.mjs';
+
+const OPEN = 0, LAYOUT = 1, CLOSE = 2, STATUS = 3;
+const TITLE = 0, UNSAVED = 1, BUSY = 2, ATTENTION = 3, SLOT = 4;
 
 // Curated bundled examples and revision-pinned Gists; query parameters select only these names.
 export const examples = new Map([
@@ -21,9 +25,10 @@ export const exampleTitle = name => examples.get(name)?.[1].replace(/\.roc$/, ''
 // The right slot is named in the URL: a draft id, `new`, or `example:<name>`.
 // One-panel URLs (`notebook`, `new`, `example`, `publication`) are unchanged.
 export function parseSlot(value) {
-  if (value == null || value === '') return null;
-  if (value === 'new') return { fresh: true };
-  if (value.startsWith('example:')) {
+  const kind = transform(SLOT, value ?? '');
+  if (kind === 'empty') return null;
+  if (kind === 'new') return { fresh: true };
+  if (kind === 'example') {
     const name = value.slice('example:'.length);
     return examples.has(name) ? { example: name } : { error: `Unknown example “${name}”.` };
   }
@@ -48,21 +53,23 @@ export function layoutUrl(href, { left = null, right = null } = {}) {
 // would either overwrite each other or fail each other's saves.
 export function openDecision(openIds, slot, id) {
   const other = slot === 'left' ? 'right' : 'left';
-  if (id != null && openIds[slot] === id) return { action: 'noop' };
-  if (id != null && openIds[other] === id) return { action: 'refuse', other };
+  const action = decide(OPEN, id != null, openIds[slot] === id, openIds[other] === id);
+  if (action === 1) return { action: 'noop' };
+  if (action === 2) return { action: 'refuse', other };
   return { action: 'open' };
 }
 // Tabs read “Roclet: <title>”, naming both notebooks while two are open.
 export function documentTitle(titles) {
-  return titles.length ? `Roclet: ${titles.map(title => title || 'Untitled').join(' | ')}` : 'Roclet';
+  return transform(TITLE, titles.map(title => title || 'Untitled').join(' | '));
 }
 // The compact tab shows a panel's state without its status bar. A Notebook
 // reports its current operation as `busy`; plain summaries use the wording.
 export function statusDot({ status = '', saveStatus = '', busy } = {}) {
-  if (/^Not saved|unavailable/.test(saveStatus)) return { state: 'unsaved', label: 'not saved' };
-  if (busy ?? /Running|Saving before|Preparing document|Waiting for package/.test(status)) return { state: 'running', label: 'running' };
-  if (/failed|attention|conflict/i.test(status)) return { state: 'attention', label: 'needs attention' };
-  return { state: 'idle', label: '' };
+  const dot = decide(STATUS, !!transform(UNSAVED, saveStatus), busy ?? !!transform(BUSY, status), !!transform(ATTENTION, status));
+  return [
+    { state: 'idle', label: '' }, { state: 'running', label: 'running' },
+    { state: 'attention', label: 'needs attention' }, { state: 'unsaved', label: 'not saved' },
+  ][dot];
 }
 
 // Every panel element carries data-part. The primary panel keeps the legacy
@@ -113,7 +120,7 @@ export class Workbench {
   panel(slot) { return slot === 'left' ? this.left : this.right; }
   slotOf(panel) { return panel === this.left ? 'left' : 'right'; }
   ids() { return { left: this.left?.notebook.state?.id ?? null, right: this.right?.notebook.state?.id ?? null }; }
-  get mode() { return this.panels.length < 2 ? 'single' : this.narrow?.matches ? 'tabs' : 'columns'; }
+  get mode() { return ['single','tabs','columns'][decide(LAYOUT, this.panels.length, this.narrow?.matches)]; }
   async addPanel(slot) {
     if (this.panel(slot)) return this.panel(slot);
     if (slot === 'right' && !this.left) throw new Error('Open the left notebook first.');
@@ -238,9 +245,11 @@ export class Workbench {
     const left = this.left, right = this.right;
     if (!right) return false;
     const kept = async panel => !panel.notebook.state || discard.includes(panel) || await panel.notebook.keep();
-    if (!await kept(right)) return this.closeRefused(right, slot, discard);
-    if (slot === 'left' && right.notebook.state) {
-      if (!await kept(left)) return this.closeRefused(left, slot, discard);
+    const promote = slot === 'left' && !!right.notebook.state;
+    const action = decide(CLOSE, promote, await kept(right), false);
+    if (action === 2) return this.closeRefused(right, slot, discard);
+    if (action === 3) {
+      if (decide(CLOSE, promote, true, await kept(left)) !== 1) return this.closeRefused(left, slot, discard);
       const id = right.notebook.state.id;
       this.remove(right);
       const record = await left.store.get(id);

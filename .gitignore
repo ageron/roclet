@@ -21,3 +21,5 @@ artifacts/
 # Signals homepage build
 /site/.signals/
 /site/dist/
+/site/platform/targets/
+/web/editor.wasm

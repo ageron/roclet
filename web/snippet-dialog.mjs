@@ -1,6 +1,7 @@
-import {categories,dependencies,snippets,prepareSnippet} from './snippets.mjs';
+import {categories,dependencies,snippets,matchingSnippets,snippetPosition,prepareSnippet} from './snippets.mjs';
 import {renderDisplay} from './display-view.mjs';
 import {closeMenus} from './notebook-panel.mjs';
+const byId = new Map(snippets.map(snippet => [snippet.id, snippet]));
 
 export class SnippetDialog {
   constructor() {
@@ -16,15 +17,14 @@ export class SnippetDialog {
     }
     this.$('list').onkeydown=event=>{
       const buttons=[...this.$('list').querySelectorAll('button')],index=buttons.indexOf(document.activeElement);
-      let next;
-      if(event.key==='ArrowDown')next=Math.min(index+1,buttons.length-1);
-      if(event.key==='ArrowUp')next=Math.max(index-1,0);
-      if(event.key==='Home')next=0;
-      if(event.key==='End')next=buttons.length-1;
-      if(next!==undefined && buttons[next]){event.preventDefault();buttons[next].focus();this.select(buttons[next].dataset.id);}
+      const next=snippetPosition(event.key,index,buttons.length);
+      if(buttons[next]){event.preventDefault();buttons[next].focus();this.select(buttons[next].dataset.id);}
     };
     this.$('search').onkeydown=event=>{
-      if(event.key==='ArrowDown'){event.preventDefault();this.$('list').querySelector('button')?.focus();}
+      if(event.key!=='ArrowDown')return;
+      event.preventDefault();
+      const first=this.$('list').querySelector('button');
+      if(first){first.focus();this.select(first.dataset.id);}
     };
     this.$('insert').onclick=()=>{
       try {
@@ -64,29 +64,34 @@ export class SnippetDialog {
     this.selected=null;this.renderList();this.dialog.showModal();this.$('search').focus();
   }
   renderList() {
-    const category=this.$('category').value,words=this.$('search').value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const matches=snippets.filter(s=>(category==='all'||s.category===category) && words.every(w=>`${s.title} ${s.description} ${s.source} ${Object.keys(s.modules).map(id=>dependencies[id].label).join(' ')}`.toLowerCase().includes(w)));
+    const {ids,selected}=matchingSnippets(this.$('category').value,this.$('search').value,this.selected?.id);
     this.$('list').replaceChildren();
-    for(const snippet of matches) {
+    for(const id of ids) {
+      const snippet=byId.get(id);
       const button=document.createElement('button');button.type='button';button.dataset.id=snippet.id;
       const title=document.createElement('strong'),detail=document.createElement('small');title.textContent=snippet.title;detail.textContent=categories[snippet.category];button.append(title,detail);
       button.onclick=()=>this.select(snippet.id);this.$('list').append(button);
     }
-    this.$('empty').hidden=matches.length>0;
-    this.select(matches.find(s=>s.id===this.selected?.id)?.id??matches[0]?.id);
+    this.$('empty').hidden=ids.length>0;
+    this.select(selected);
   }
   disposePreview(){for(const node of this.$('preview').children)node.dispose?.();this.$('preview').replaceChildren();}
   select(id) {
-    this.selected=snippets.find(s=>s.id===id);this.disposePreview();
-    this.$('detail').hidden=!this.selected;this.$('insert').disabled=!this.selected;this.$('status').textContent='';
     for(const button of this.$('list').children)button.setAttribute('aria-pressed',String(button.dataset.id===id));
+    // A narrower search can leave the same item selected. Keep its preview
+    // and avoid resending the notebook when neither input has changed.
+    const state=this.target.notebook.state;
+    if(id && this.selected?.id===id && this.documentId===state.id && this.previewRevision===state.revision)return;
+    this.previewRevision=state.revision;
+    this.selected=byId.get(id);this.disposePreview();
+    this.$('detail').hidden=!this.selected;this.$('insert').disabled=!this.selected;this.$('status').textContent='';
     if(!this.selected)return;
     const snippet=this.selected;
     this.$('title').textContent=snippet.title;this.$('description').textContent=snippet.description;
     if(typeof snippet.preview==='string'){const pre=document.createElement('pre');pre.textContent=snippet.preview;this.$('preview').append(pre);}
     else {const view=renderDisplay(snippet.preview,snippet.preview.text,{onInput:()=>{}});if(view)this.$('preview').append(view);}
     try {
-      const recipe=prepareSnippet(this.target.notebook.state,snippet,this.urls);
+      const recipe=prepareSnippet(state,snippet,this.urls);
       this.$('code').textContent=recipe.source;
       const uses=Object.keys(snippet.modules).map(id=>dependencies[id].label);
       this.$('dependencies').textContent=recipe.added.length?`Adds ${recipe.added.join(' and ')}. Packages and imports are included automatically.`:uses.length?`Uses ${uses.join(' and ')}. Imports are included automatically.`:'No packages needed.';

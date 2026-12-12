@@ -1,13 +1,14 @@
 import { localFiles } from './local-files.mjs';
 import { Notebook, makeCell, cellsFrom } from './edit-model.mjs';
 import { CellEditor, editorFor } from './cell-editor.mjs';
+import { editor as editorDecision } from './roc.mjs';
 import { symbolAt, completionOptions, isVisibleDiagnostic } from './compiler-tools.mjs';
 import { renderMarkdown } from './markdown-view.mjs';
 import { settleMathStyles } from './math-view.mjs';
 import { renderDisplay } from './display-view.mjs';
 import { prepareSnippet } from './snippets.mjs';
 import { engineDetails, engineStats } from './workbench.mjs';
-import { testLocations, indexResults, replaceMatches, CellSelection, insertionIndex, commentFinalExpression, cellMime, encodeCells, decodeCells, checkInsertion } from './edit-cells.mjs';
+import { testLocations, indexResults, replaceMatches, CellSelection, insertionIndex, reorderCells, mergePlan, collapseValue, commentFinalExpression, cellMime, encodeCells, decodeCells, checkInsertion } from './edit-cells.mjs';
 
 // Global header menus and dialogs keep page-level ids; panel code never looks
 // up its own elements through them.
@@ -207,21 +208,15 @@ export class NotebookPanel {
       selection.mode = 'cells'; focusCell(selection.keys[Math.min(position, selection.keys.length - 1)]);
     }
     function moveCells(keys, delta) {
-      const cells = editable(), from = cells.findIndex(c => c.key === keys[0]);
-      if (from + delta < 0 || from + keys.length + delta > cells.length) return;
-      const moved = cells.splice(from, keys.length);
-      cells.splice(from + delta, 0, ...moved);
-      notebook.change(s => {
-        // Reorder visible cells as a block, leaving generated sections in place.
-        let next = 0;
-        s.cells = s.cells.map(c => c.kind === 'generated' ? c : cells[next++]);
-      });
+      const order = reorderCells(notebook.state.cells, selection.keys.indexOf(keys[0]), keys.length, delta > 0);
+      if (!order) return;
+      notebook.change(s => { s.cells = order; });
       focusCells(keys);
     }
     function collapseCells(keys, collapse) {
       const targets = new Set(keys), cells = editable().filter(c => targets.has(c.key));
       if (!cells.length) return;
-      const collapsed = collapse ?? !cells.every(c => c.collapsed);
+      const collapsed = collapseValue(cells, collapse);
       for (const cell of cells) cell.collapsed = collapsed;
       focusCells(keys); void notebook.persist();
     }
@@ -234,13 +229,10 @@ export class NotebookPanel {
       editCell(next.key);cards.get(next.key).editor.goTo(1);
     }
     async function mergeCells(keys) {
-      const targets = new Set(keys), indices = [];
-      for (const [index, cell] of notebook.state.cells.entries()) if (targets.has(cell.key)) indices.push(index);
-      if(indices.length===1) { const next=selection.keys[selection.keys.indexOf(keys[0])+1];if(next) indices.push(cellIndex(next)); }
-      if(indices.length<2) return;
-      const cells=indices.map(i=>notebook.state.cells[i]);
-      if(cells.some(c=>c.kind!==cells[0].kind)) throw new Error('Choose cells of the same type to merge.');
-      if(cells.filter(c=>c.attributes?.trim()).length>1) throw new Error('These cells have separate attributes. Keep them separate or remove the extra attributes before merging.');
+      const plan = mergePlan(notebook.state.cells, selection.keys.indexOf(keys[0]), keys.length);
+      if (!plan) return;
+      const {indices, attributes} = plan;
+      const cells = indices.map(i => notebook.state.cells[i]);
       const key=cells[0].key;
       let sources=cells.map(c=>c.source);
       if(cells[0].kind==='code') {
@@ -250,7 +242,7 @@ export class NotebookPanel {
         sources=sources.map((source,i)=>i===sources.length-1 ? source : commentFinalExpression(source,parsed.model.cells[indices[i]].facts));
       }
       const merged = new Set(indices.slice(1));
-      notebook.change(s=>{ const first=s.cells[indices[0]];first.source=sources.join('\n');first.attributes=cells.find(c=>c.attributes?.trim())?.attributes??'';first.outputs=[];s.cells=s.cells.filter((c,i)=>!merged.has(i)); });
+      notebook.change(s=>{ const first=s.cells[indices[0]];first.source=sources.join('\n');first.attributes=attributes;first.outputs=[];s.cells=s.cells.filter((c,i)=>!merged.has(i)); });
       focusCell(key);
     }
     // Each panel owns its search controls, matches and cancellable worker.
@@ -631,48 +623,60 @@ export class NotebookPanel {
     for(const id of ['find-query','replace-query','find-case','find-regex'])part(id).oninput=()=>updateFind();
     part('find-close').onclick=closeFind;part('find-prev').onclick=()=>stepFind(-1);part('find-next').onclick=()=>stepFind(1);
     part('replace-next').onclick=()=>replaceFind(false);part('replace-all').onclick=()=>replaceFind(true);
+    // The panel owns the DOM observations. Editor.shortcut decides which
+    // command, if any, runs before CodeMirror or the browser sees the key.
+    const shortcuts = [
+      null, 'closeFind', 'previousMatch', 'nextMatch', 'blurSource', 'closeMenu',
+      'focusHeader', 'firstCell', 'editHeader', 'focusCell', 'undo', 'redo', 'run',
+      'split', 'runCell', 'advance', 'insertAndRun', 'selectAll', 'merge', 'moveUp',
+      'moveDown', 'edit', 'above', 'below', 'remove', 'help',
+    ];
     root.addEventListener('keydown', event => {
-      if (!notebook.state || panel.loading || event.defaultPrevented || event.isComposing || composing || event.keyCode === 229 || document.querySelector('dialog[open]')) return;
-      const mod = event.metaKey || event.ctrlKey, key = event.key.toLowerCase();
-      if(!part('find-bar').hidden && event.key==='Escape'){event.preventDefault();event.stopPropagation();closeFind();return;}
-      if(part('find-bar').contains(event.target)&&event.key==='Enter'){event.preventDefault();event.stopPropagation();stepFind(event.shiftKey?-1:1);return;}
-
-      const target = event.target, card = target.closest?.('.cell');
-      const menu = target.closest?.('details[open]');
-      const inNotebook = notebook.state.mode === 'notebook' && part('notebook').contains(target);
-      if(event.key==='Escape' && target.closest?.('.cm-search')) return;
-      if (event.key === 'Escape' && editorFor(target) === sourceEditor) { event.preventDefault(); event.stopPropagation(); notebook.finishEditing(); sourceEditor.element.blur(); return; }
-      if (event.key === 'Escape' && editorFor(target)?.closeCompletion()) {event.preventDefault();event.stopPropagation();return;}
-      if(event.key==='Escape' && editorFor(target)===headerEditor) {event.preventDefault();event.stopPropagation();focusHeader();return;}
-      if(target===part('app-header').querySelector('summary') && !mod && !event.altKey && !event.shiftKey) {
-        if(event.key==='ArrowDown' && selection.keys.length) {event.preventDefault();event.stopPropagation();focusCell(selection.keys[0]);return;}
-        if(event.key==='Enter') {event.preventDefault();event.stopPropagation();editHeader();return;}
+      if (!notebook.state || panel.loading || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+      const target = event.target, card = target.closest?.('.cell'), editor = editorFor(target);
+      const find = part('find-bar'), inNotebook = notebook.state.mode === 'notebook' && part('notebook').contains(target);
+      const modifiers = (event.metaKey || event.ctrlKey ? 1 : 0) | (event.shiftKey ? 2 : 0)
+        | (event.altKey ? 4 : 0) | (event.isComposing || composing || event.keyCode === 229 ? 8 : 0);
+      const surface = editor === sourceEditor ? 2 : editor === headerEditor ? 3 : editor ? 1 : 0;
+      const hit = (inNotebook ? 1 : 0) | (card ? 2 : 0)
+        | (target.closest?.('details[open],button,summary,select') ? 4 : 0) | (textTarget(target) ? 8 : 0)
+        | (target === part('app-header').querySelector('summary') ? 16 : 0)
+        | (find.contains(target) ? 32 : 0) | (target.closest?.('.cm-search') ? 64 : 0);
+      const state = (selection.mode === 'cells' ? 1 : 0) | (selection.keys.length ? 2 : 0)
+        | (selection.focus === selection.keys[0] ? 4 : 0) | (find.hidden ? 0 : 8) | (editor?.completion ? 16 : 0);
+      const command = shortcuts[editorDecision(9, modifiers, surface, hit, state, 0, event.key.toLowerCase())];
+      if (!command) return;
+      event.preventDefault();
+      event.stopPropagation();
+      switch (command) {
+        case 'closeFind': return closeFind();
+        case 'previousMatch': case 'nextMatch': return stepFind(command === 'previousMatch' ? -1 : 1);
+        case 'blurSource': notebook.finishEditing(); return sourceEditor.element.blur();
+        case 'closeMenu': return editor.closeCompletion();
+        case 'focusHeader': return focusHeader();
+        case 'firstCell': return focusCell(selection.keys[0]);
+        case 'editHeader': return editHeader();
+        case 'focusCell': return focusCell(card?.dataset.key ?? selection.focus);
+        case 'undo': case 'redo':
+          notebook.undo(command === 'redo', { editing: !!editor });
+          if (!editor) focusCell(selection.focus);
+          return;
+        case 'run': return void perform(() => notebook.run());
+        case 'split': return void perform(() => splitCell(card.dataset.key));
+        case 'runCell': case 'advance': case 'insertAndRun':
+          return void perform(() => runCell(card.dataset.key, command === 'advance', command === 'insertAndRun'));
+        case 'selectAll':
+          selection.all(); selectionActive = true; renderSelection(); cards.get(selection.focus)?.card.focus();
+          return;
+        case 'merge': return void perform(() => mergeCells(selection.selected));
+        case 'moveUp': case 'moveDown':
+          selection.move(command === 'moveUp' ? -1 : 1, event.shiftKey);
+          return focusCell(selection.focus, true);
+        case 'edit': return editCell(selection.focus);
+        case 'above': case 'below': return void perform(() => insertAtSelection(command === 'below'));
+        case 'remove': return removeCells(selection.selected);
+        case 'help': return showHelp();
       }
-      if (event.key === 'Escape' && inNotebook) { event.preventDefault(); event.stopPropagation(); focusCell(card?.dataset.key ?? selection.focus); return; }
-      // Title, selects and menus retain native editing/navigation behavior.
-      const editor = !!editorFor(target);
-      if (mod && key === 'z' && (editor || (inNotebook && selection.mode === 'cells'))) {
-        event.preventDefault(); event.stopPropagation(); const wasCells = selection.mode === 'cells'; notebook.undo(event.shiftKey, { editing: editor });
-        if (wasCells && inNotebook && !editor) focusCell(selection.focus); return;
-      }
-      if(editorFor(target)===headerEditor && mod && event.key==='Enter') {event.preventDefault();event.stopPropagation();void perform(()=>notebook.run());return;}
-      if (!inNotebook || menu || target.closest?.('button,summary,select')) return;
-      if(mod && event.shiftKey && (key==='-' || key==='_') && card) {event.preventDefault();event.stopPropagation();void perform(()=>splitCell(card.dataset.key));return;}
-      if (event.key === 'Enter' && (mod || event.shiftKey || event.altKey) && card) {
-        event.preventDefault(); event.stopPropagation(); void perform(() => runCell(card.dataset.key, event.shiftKey && !mod, event.altKey && !mod)); return;
-      }
-      if (textTarget(target) || selection.mode !== 'cells') return;
-      if (mod && key === 'a') { event.preventDefault(); event.stopPropagation(); selection.all(); selectionActive = true; renderSelection(); cards.get(selection.focus)?.card.focus(); return; }
-      if (mod || event.altKey) return;
-      if(event.shiftKey && key==='m') {event.preventDefault();event.stopPropagation();void perform(()=>mergeCells(selection.selected));return;}
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-        event.preventDefault(); event.stopPropagation();
-        if(event.key==='ArrowUp' && !event.shiftKey && selection.focus===selection.keys[0]) {focusHeader();return;}
-        selection.move(event.key === 'ArrowUp' ? -1 : 1, event.shiftKey); focusCell(selection.focus, true);
-      } else if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); editCell(selection.focus); }
-      else if (!event.shiftKey && (key === 'a' || key === 'b')) { event.preventDefault(); event.stopPropagation(); void perform(() => insertAtSelection(key === 'b')); }
-      else if (event.key === 'Backspace' || event.key === 'Delete') { event.preventDefault(); event.stopPropagation(); removeCells(selection.selected); }
-      else if (event.key === '?') { event.preventDefault(); event.stopPropagation(); showHelp(); }
     }, true);
     const ownsClipboard = event => !panel.loading && notebook.state?.mode === 'notebook' && selection.mode === 'cells' && part('notebook').contains(event.target) && !textTarget(event.target) && !event.target.closest?.('details,button,a');
     for (const action of ['copy','cut']) root.addEventListener(action, event => {

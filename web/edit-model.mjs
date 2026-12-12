@@ -5,6 +5,29 @@ import { renameEdits } from './compiler-tools.mjs';
 import { projectFiles, projectPath } from './project-files.mjs';
 import { attachments, shareAttachmentBlobs, trimAttachmentHistory } from './attachments.mjs';
 import {packageProgressText} from './package-progress.mjs';
+import {cells as cellPlan} from './roc.mjs';
+
+// site/Cells.roc decides history, scheduling and publication. Browser
+// snapshots stay in this process, even when they contain attachment blobs.
+const TRIM = 12, HISTORY = 13, REPLY = 14;
+const CHANGE = 0, UNDO = 1, REDO = 2;
+const NOTHING = 0, CHECKPOINT = 1, FORWARD = 4;
+const HOLD = 0, IMMEDIATE = 2;
+const PREVIEW = 1, PUBLISH = 2;
+const CLOCK = 15, BEGIN = 16, SAVE = 17, VIEW = 18, SUMMARY = 19;
+const SCHEDULE = 0, FINISH = 1, TOGGLE = 2, FIRE = 3;
+const CANCEL = 1, LATER = 2, NOW = 3, RUN = 4, CHECK = 5;
+const SETTLED = 0, DOWNLOAD = 1, PROTECT = 3;
+const MODE = 0, FORMAT = 1, KEEP = 0, RENDER_SOURCE = 2, PARSE_CELLS = 3, RESTORE = 4;
+const decoder = new TextDecoder();
+function resultStatus(result, checkOnly, ms) {
+  const state = {ok:1, partial:2, diagnostic:3}[result.status] ?? 0;
+  const {values, root_errors} = result.evaluation ?? {};
+  const tests = result.evaluation?.tests ?? [];
+  const failed = tests.filter(test => !test.passed).length;
+  const bytes = cellPlan(SUMMARY, state, +checkOnly, values?.length ?? 0, root_errors?.length ?? 0, tests.length, failed, ms);
+  return decoder.decode(Uint8Array.from(bytes));
+}
 
 const clone = value => structuredClone(value);
 const key = () => crypto.randomUUID();
@@ -57,7 +80,7 @@ export function cellsFrom(result, previous = []) {
 export function unsavedError(message, discardLabel, discard) {
   return Object.assign(new Error(message), { name: 'UnsavedError', discardLabel, discard });
 }
-// Browser-owned edit history, persistence and worker lifecycle. Parsing, output
+// Browser-owned snapshots, persistence and worker lifecycle. Parsing, output
 // selection, lowering and encoding are exclusively the shared Roc document core.
 export class Notebook {
   constructor(bytes, store, { session = new DocumentSession(bytes), debounce = 550, timeout = 15000, onChange = () => {}, loadPackage, deferScheduling = false } = {}) {
@@ -105,12 +128,14 @@ export class Notebook {
     const saved = this.saveChain.catch(() => {}).then(() => this.store.save(record));
     this.saveChain = saved;
     this.lastPersist={id,revision,promise:saved.then(()=>true,()=>false)};
+    const settle = success => cellPlan(SAVE, SETTLED, +(this.state.id === id),
+      +(this.state.revision === revision), +(saveVersion === this.saveVersion), +success)[0];
     try {
       await saved;
-      if (this.state.id === id && this.state.revision === revision && saveVersion === this.saveVersion) { this.saveStatus = 'Saved in this browser'; this.emit('saved'); }
+      if (settle(true)) { this.saveStatus = 'Saved in this browser'; this.emit('saved'); }
       return true;
     } catch (error) {
-      if (this.state.id === id && saveVersion === this.saveVersion) { this.saveStatus = `Not saved: ${error.message.replace(/[.!?]+\s*$/, '')}. Download a copy.`; this.emit(); }
+      if (settle(false)) { this.saveStatus = `Not saved: ${error.message.replace(/[.!?]+\s*$/, '')}. Download a copy.`; this.emit(); }
       return false;
     }
   }
@@ -119,7 +144,7 @@ export class Notebook {
   markDownloaded({complete=false}={}) {
     // A source download cannot recover attachment bytes if browser saving
     // failed. Only a complete bundle/site can keep that revision safely.
-    if (this.state && (complete || !this.state.attachments?.length)) this.downloaded = { id: this.state.id, revision: this.state.revision };
+    if (this.state && cellPlan(SAVE, DOWNLOAD, +complete, +!!this.state.attachments?.length, 0, 0)[0] === PROTECT) this.downloaded = { id: this.state.id, revision: this.state.revision };
   }
   get downloadedCurrent() { return !!this.state && this.downloaded?.id === this.state.id && this.downloaded.revision === this.state.revision; }
   async keep() { return await this.persist() || this.downloadedCurrent; }
@@ -132,25 +157,28 @@ export class Notebook {
     this.cancelPending({soft});
     this.result = null; this.status = 'Changed · results need updating';
   }
-  historySize() {
-    return this.history.reduce((size,record)=>{
-      let bytes=this.historySizes.get(record);
-      if(bytes==null){bytes=JSON.stringify(record).length;this.historySizes.set(record,bytes);}
-      return size+bytes+1;
-    },1);
+  checkpoint(snapshot = clone(this.state)) {
+    this.history.push(snapshot);
+    const sizes = this.history.map(record => {
+      if (!this.historySizes.has(record)) this.historySizes.set(record, JSON.stringify(record).length);
+      return this.historySizes.get(record);
+    });
+    const [drop] = cellPlan([TRIM, ...sizes]);
+    if (drop) this.history.splice(0, drop);
   }
   change(update, { group = null, source = false, composing = false, reason = 'document' } = {}) {
     const now = Date.now();
-    if (!group || this.group !== group || now - this.groupAt > 800) this.history.push(clone(this.state));
-    // Bound browser-only undo history without writing IDs into the source.
-    while (this.history.length > 100 || (this.history.length > 1 && this.historySize() > 4 * 1024 * 1024)) this.history.shift();
+    const elapsed = Math.max(0, Math.min(0xffffffff, now - (this.groupAt ?? now)));
+    const [action, timer] = cellPlan(HISTORY, this.history.length, this.future.length, CHANGE,
+      +(!!group && this.group === group), elapsed, +composing, +(reason === 'input'));
+    if (action === CHECKPOINT) this.checkpoint();
     this.group = group; this.groupAt = now; this.future = []; this.views.clear();
     if(reason!=='input'){this.contentEpoch++;this.presentation=null;}
     this.invalidate({soft:this.automaticActive}); update(this.state); delete this.state.savedResults; this.state.revision++; this.state.sourceCurrent = source;
     this.interaction={id:++this.interactionId,revision:this.state.revision,receivedAt:performance.now()};
     trimAttachmentHistory(this.history,this.state);
     this.emit(reason); void this.persist();
-    if (!composing) this.schedule({immediate:reason==='input'});
+    if (timer !== HOLD) this.schedule({immediate:timer === IMMEDIATE});
   }
   editCell(index, source, composing = false, positions = null) {
     this.diagnosticsDeferred = true;
@@ -184,27 +212,24 @@ export class Notebook {
   removeAttachment(path) {
     this.setAttachments((this.state.attachments ?? []).filter(file => file.path !== path));
   }
-  schedule({immediate=false}={}) {
-    clearTimeout(this.timer);
-    if (this.schedulingDeferred) { this.timer = null; return; }
-    this.timer = setTimeout(async () => {
-      this.timer = null;
-      if (this.state.autoRun) void this.run(undefined, { automatic: true });
-      else void this.check();
-    }, immediate?0:this.debounce);
-  }
-  // A notebook without a document (a panel refused one) has nothing to check.
-  resumeScheduling() { this.schedulingDeferred = false; if (this.state) this.schedule(); }
-  finishEditing({ flush = true } = {}) {
-    if (!this.diagnosticsDeferred) return;
-    this.diagnosticsDeferred = false; this.emit('diagnostics');
-    // Flush a pending debounce, but leave an already running check/evaluation
-    // alone. Its revision guards still apply if typing resumes before it returns.
-    if (flush && this.timer) {
-      if (this.state.autoRun) void this.run(undefined, { automatic: true });
-      else void this.check();
+  tick(event, option = false) {
+    const [timer, diagnostics] = cellPlan(CLOCK, event, +option, +this.schedulingDeferred,
+      +!!this.timer, +this.diagnosticsDeferred, +!!this.state?.autoRun);
+    if (diagnostics) { this.diagnosticsDeferred = false; this.emit('diagnostics'); }
+    switch (timer) {
+      case CANCEL: clearTimeout(this.timer); this.timer = null; break;
+      case NOW: case LATER:
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => { this.timer = null; this.tick(FIRE); }, timer === NOW ? 0 : this.debounce);
+        break;
+      case RUN: void this.run(undefined, {automatic:true}); break;
+      case CHECK: void this.check(); break;
     }
   }
+  schedule({immediate = false} = {}) { this.tick(SCHEDULE, immediate); }
+  // A notebook without a document (a panel refused one) has nothing to check.
+  resumeScheduling() { this.schedulingDeferred = false; if (this.state) this.schedule(); }
+  finishEditing({flush = true} = {}) { this.tick(FINISH, flush); }
   reactiveRequest(action, selectedCell, forceAll = false) {
     const request = requestFor(this.state, action);
     request.compact = true;
@@ -252,43 +277,41 @@ export class Notebook {
   async check() { return this.run(undefined,{automatic:true,checkOnly:true}); }
   async run(selectedCell, { automatic = false, checkOnly = false } = {}) {
     if (!automatic) this.diagnosticsDeferred = false;
-    this.cancelPending({soft:automatic && this.automaticActive}); this.automaticActive=automatic;
+    const [soft, forceAll, reuseInteraction, reuseSave] = cellPlan(BEGIN, +automatic, +!!this.automaticActive,
+      +(selectedCell != null), +(this.interaction?.revision === this.state.revision),
+      +(this.lastPersist?.id === this.state.id && this.lastPersist.revision === this.state.revision));
+    this.cancelPending({soft:!!soft}); this.automaticActive=automatic;
     const epoch=this.contentEpoch;
-    const interaction=automatic && this.interaction?.revision===this.state.revision?this.interaction:{id:++this.interactionId,revision:this.state.revision,receivedAt:performance.now()};
+    const interaction = reuseInteraction ? this.interaction : {id:++this.interactionId,revision:this.state.revision,receivedAt:performance.now()};
     const received=interaction.receivedAt;
     const runId = this.runId, revision = this.state.revision, id = this.state.id;
     this.activeOperation = runId;
     let timeout;
     const armTimeout=()=>{timeout=setTimeout(() => { if (runId === this.runId || (this.session instanceof DocumentSession && this.session.pending)) this.stop('Stopped after 15 seconds · automatic execution paused'); }, this.timeout);};
     try {
-      const request = this.reactiveRequest(checkOnly?'analyze':'evaluate', selectedCell, !automatic && selectedCell == null);
+      const request = this.reactiveRequest(checkOnly?'analyze':'evaluate', selectedCell, !!forceAll);
       this.status = 'Saving before evaluation…'; this.emit();
-      await (this.lastPersist?.id===id && this.lastPersist.revision===revision?this.lastPersist.promise:this.persist());interaction.savedAt=performance.now();
+      await (reuseSave ? this.lastPersist.promise : this.persist());interaction.savedAt=performance.now();
       if (runId !== this.runId) return null;
       this.status = 'Running…'; this.emit();
-      const started = performance.now();
       if(!(this.session instanceof DocumentSession))armTimeout();
       const result = await this.request(request,{queue:automatic,onDispatch:()=>{interaction.dispatchedAt=performance.now();armTimeout();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
-      if (runId !== this.runId || revision !== this.state.revision || id !== this.state.id) {
-        if(automatic && epoch===this.contentEpoch && id===this.state.id && revision>Math.max(this.publishedRevision??0,this.presentation?.revision??0)) {
+      const [disposition] = cellPlan(REPLY, +(runId === this.runId), +(id === this.state.id),
+        +(revision === this.state.revision), +automatic, +(epoch === this.contentEpoch),
+        +(revision > (this.publishedRevision ?? 0)), +(revision > (this.presentation?.revision ?? 0)));
+      if (disposition !== PUBLISH) {
+        if (disposition === PREVIEW) {
           this.presentation={result,revision};this.emit('preview');
         }
         return null;
       }
       this.presentation=null;interaction.workerCompletedAt=performance.now();
       this.publish(result);interaction.publishedAt=performance.now();
-      const count=this.result.evaluation?.values?.length ?? 0, results=`${count} ${count===1?'result':'results'}`;
-      this.status = result.status === 'ok' ? `Current · ${results} · ${Math.round(performance.now() - started)} ms` : result.status === 'partial' ? `Current · ${results} · ${result.evaluation.root_errors.length} failed` : result.status === 'diagnostic' ? 'Needs attention · no current results' : 'Run failed · no current results';
-      const tests=this.result.evaluation?.tests ?? [], failed=tests.filter(t=>!t.passed).length;
-      if (failed) this.status=`Needs attention · ${failed} failed ${failed===1?'test':'tests'} · ${results}`;
-      else if (tests.length && result.status==='ok') this.status+=` · ${tests.length} ${tests.length===1?'test':'tests'} passed`;
-      if(checkOnly)this.status=result.status==='ok'?'Ready · run to evaluate':'Needs attention';
-      const completedStatus=this.status;
       this.status='Updating output…';this.emit('result');
       const presentation=await this.presentationReady?.();
       Object.assign(interaction,presentation??{drawnAt:performance.now()});result.interaction=interaction;
       if(runId===this.runId && revision===this.state.revision && id===this.state.id){
-        this.status=completedStatus.replace(/ · \d+ ms/,` · ${Math.round(interaction.drawnAt-received)} ms`);this.emit();
+        this.status = resultStatus(result, checkOnly, Math.round(interaction.drawnAt - received)); this.emit();
       }
       return result;
     } catch (error) {
@@ -332,7 +355,7 @@ export class Notebook {
   stop(message = 'Stopped · automatic execution paused') {
     this.contentEpoch++;this.presentation=null;this.invalidate(); this.session.stop(); this.state.autoRun = false; this.status = message; this.emit(); void this.persist();
   }
-  setAuto(value) { this.state.autoRun = value; void this.persist(); if (value) this.schedule(); else { clearTimeout(this.timer); this.timer = null; } this.emit(); }
+  setAuto(value) { this.state.autoRun = value; void this.persist(); this.tick(TOGGLE); this.emit(); }
   async inspect(action = 'parse', target = this.state.format, { draft = false, localFile = this.state?.serverFile } = {}) {
     this.automaticActive=false;this.contentEpoch++;this.presentation=null;
     clearTimeout(this.timer); this.timer = null;
@@ -354,13 +377,12 @@ export class Notebook {
     } finally { this.finishOperation(token); }
   }
   async mode(mode) {
-    if (mode === this.state.mode) return;
-    if (mode === 'source') {
-      if (!this.state.sourceCurrent) {
-        const result = await this.inspect('view'); this.state.source = result.source; this.state.sourceCurrent = true;
-        this.state.preamble = result.model.preamble; this.state.metadata = result.model.metadata;
-      }
-    } else {
+    const [plan] = cellPlan(VIEW, MODE, +(mode === this.state.mode), +(mode === 'source'), +this.state.sourceCurrent);
+    if (plan === KEEP) return;
+    if (plan === RENDER_SOURCE) {
+      const result = await this.inspect('view'); this.state.source = result.source; this.state.sourceCurrent = true;
+      this.state.preamble = result.model.preamble; this.state.metadata = result.model.metadata;
+    } else if (plan === PARSE_CELLS) {
       const result = await this.inspect();
       if (result.model.diagnostics.some(d => ['generated-conflict', 'handwritten-main'].includes(d.code))) {
         this.result = result; this.status = 'Generated code conflict · resolve it in source view'; this.emit('result'); return;
@@ -373,11 +395,12 @@ export class Notebook {
     if (this.state.autoRun) this.schedule();
   }
   async format(format) {
-    if (format === this.state.format) return;
-    const before = clone(this.state);
-    this.views.set(this.state.format, clone(this.state));
     const saved = this.views.get(format);
-    if (saved) {
+    const [plan] = cellPlan(VIEW, FORMAT, +(format === this.state.format), +!!saved, 0);
+    if (plan === KEEP) return;
+    const before = clone(this.state);
+    this.views.set(this.state.format, clone(before));
+    if (plan === RESTORE) {
       this.invalidate(); this.state = { ...clone(saved), revision: before.revision + 1, mode: before.mode, title: before.title, autoRun: before.autoRun, serverFile: before.serverFile };
     } else {
       const result = await this.inspect('view', format);
@@ -385,12 +408,13 @@ export class Notebook {
       this.invalidate();
       this.state = { ...before, format, source: result.source, sourceCurrent: true, preamble: result.model.preamble, metadata: result.model.metadata, revision: before.revision + 1 };
     }
-    this.history.push(before); this.future = []; this.group = null;
+    this.checkpoint(before); this.future = []; this.group = null;
     this.emit('document'); void this.persist(); if (this.state.autoRun) this.schedule();
   }
   undo(redo = false, { editing = false } = {}) {
-    const from = redo ? this.future : this.history, to = redo ? this.history : this.future;
-    if (!from.length) return;
+    const [action] = cellPlan(HISTORY, this.history.length, this.future.length, redo ? REDO : UNDO, 0, 0, 0, 0);
+    if (action === NOTHING) return;
+    const [from, to] = action === FORWARD ? [this.future, this.history] : [this.history, this.future];
     if (editing) this.diagnosticsDeferred = true;
     this.contentEpoch++;this.presentation=null;
     const revision = this.state.revision + 1, serverFile = this.state.serverFile; to.push(clone(this.state)); this.invalidate();

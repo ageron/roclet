@@ -1,3 +1,5 @@
+import {transform} from './roc.mjs';
+
 // Curated, runnable starting points. {{names}} are resolved at insertion time.
 export const categories = {all:'All',widgets:'Widgets',charts:'Charts',outputs:'Rich outputs',code:'Code snippets'};
 export const dependencies = {
@@ -56,49 +58,32 @@ for(const [id,title,mode] of [['line','Line chart','Lines'],['scatter','Scatter 
 {{out_chart}} = {{make_chart}}() ?? {{Display}}.text("Check the chart data.")`,rich('plotly',JSON.stringify({data:[trace],layout:{margin:{t:25,b:35,l:35,r:15},height:220}}),title),id==='pie'?'Apples':'3'));
 }
 
-// A small lexical scan keeps edits out of comments and quoted URLs/strings.
-function tokens(source) {
-  return [...source.matchAll(/#[^\n]*|"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_!]*|[^\s]/g)].filter(m=>!m[0].startsWith('#')).map(m=>({text:m[0],at:m.index,end:m.index+m[0].length}));
+// Send only searchable text and IDs to Roc, never preview DOM or package bytes.
+const entries = snippets.map(({id, category, title, description, source, modules}) => ({
+  id, category, content:[title, description, source, ...Object.keys(modules).map(dep => dependencies[dep].label)].join(' ').toLowerCase(),
+}));
+export function matchingSnippets(category, query, selected = '') {
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  return JSON.parse(transform(50, JSON.stringify({category, words, selected, entries})));
 }
-export function prepareSnippet(state,snippet,urls) {
-  const original=state.preamble || 'app [main!] {}';
-  let preamble=tokens(original).some(t=>t.text==='app')?original:`app [main!] {}\n${original}`;
-  const code=[original,...state.cells.filter(c=>c.kind!=='markdown').map(c=>c.source)].join('\n');
-  const lexed=tokens(code), used=new Set(lexed.map(t=>t.text).filter(t=>/^[A-Za-z_][A-Za-z0-9_]*$/.test(t))), names=new Map(), added=[];
-  for(const t of lexed)if(t.text.startsWith('"'))used.add(t.text.slice(1,-1));
-  for(const key of Object.keys(state.inputValues??{}))used.add(key);
-  const unique=base=>{let name=base,n=2;while(used.has(name))name=`${base}_${n++}`;used.add(name);return name;};
-  for(const [dep,modules] of Object.entries(snippet.modules)) {
-    const config=dependencies[dep], ts=tokens(preamble), app=ts.findIndex(t=>t.text==='app'), open=ts.findIndex((t,i)=>i>app && t.text==='{');
-    if(app<0 || open<0) throw Error('Add a valid app header before inserting this snippet.');
-    let depth=1,close=open+1;for(;close<ts.length;close++){if(ts[close].text==='{')depth++;if(ts[close].text==='}' && --depth===0)break;}
-    if(close===ts.length)throw Error('Add a valid app header before inserting this snippet.');
-    // Only package entries are expected inside the app's package record.
-    const entries=[];
-    for(let i=open+1;i<close-2;i++)if(ts[i+1].text===':' && ts[i+2].text.startsWith('"'))entries.push({alias:ts[i].text,url:ts[i+2].text.slice(1,-1)});
-    let alias=entries.find(e=>e.url.includes(`github.com/${config.repository}/`))?.alias;
-    // The built-in Display/Input imports need no extra package declaration.
-    const imports=modules.map(module=>({module,existing:new RegExp(`^[ \\t]*import[ \\t]+(?:([a-z][\\w]*)\\.)?${module}(?:[ \\t]+as[ \\t]+([A-Z][\\w]*))?[ \\t]*(?:#[^\\n]*)?$`,'m').exec(preamble)}));
-    if(!alias && imports.some(i=>!i.existing)) {
-      alias=unique(config.alias);
-      if(!urls[dep])throw Error(`${config.label} is unavailable in this distribution.`);
-      const body=preamble.slice(ts[open].end,ts[close].at);
-      const existing=!body.trim()?'':/^[ \t]*\n/.test(body)?body.replace(/^[ \t]*\n/,'').trimEnd():`    ${body.trim()}`;
-      preamble=preamble.slice(0,ts[open].end)+`\n    ${alias}: "${urls[dep]}",\n`+(existing?`${existing}\n`:'')+preamble.slice(ts[close].at);
-      added.push(config.label);
-    }
-    for(const {module,existing} of imports) {
-      if(existing && (!existing[1] || existing[1]===alias))names.set(module,existing[2]||module);
-      else {
-        if(used.has(module))throw Error(`The name ${module} is already used. Rename it before inserting this snippet.`);
-        names.set(module,module);used.add(module);
-        preamble=preamble.trimEnd()+`\nimport ${alias}.${module}\n`;
-      }
-    }
-  }
-  const source=snippet.source.replace(/\{\{(\w+)\}\}/g,(_,base)=>{
-    if(!names.has(base))names.set(base,unique(base));return names.get(base);
+export function snippetPosition(key, index, count) {
+  return Number(transform(51, JSON.stringify({key, position:index+1, count}))) - 1;
+}
+export function prepareSnippet(state, snippet, urls) {
+  const deps = Object.entries(snippet.modules).map(([id, modules]) => {
+    const {alias, repository, label} = dependencies[id];
+    return {alias, repository, label, modules, url:urls[id] ?? ''};
   });
-  const from=source.indexOf(snippet.edit);
-  return {preamble,source,added,selection:from<0?null:{anchor:from,head:from+snippet.edit.length}};
+  const request = {
+    preamble:state.preamble || '',
+    code:state.cells.filter(cell => cell.kind !== 'markdown').map(cell => cell.source).join('\n'),
+    keys:Object.keys(state.inputValues ?? {}),
+    parts:snippet.source.split(/\{\{(\w+)\}\}/g),
+    deps,
+  };
+  const recipe = JSON.parse(transform(52, JSON.stringify(request)));
+  if (recipe.error) throw Error(recipe.error);
+  // CodeMirror uses JS UTF-16 offsets for the initial editable range.
+  const anchor = recipe.source.indexOf(snippet.edit);
+  return {...recipe, selection:anchor < 0 ? null : {anchor, head:anchor+snippet.edit.length}};
 }
