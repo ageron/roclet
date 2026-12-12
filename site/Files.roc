@@ -1,3 +1,5 @@
+import Routes
+
 ## File, widget, and Gist rules shared by the editor and imported drafts.
 Files :: [].{
 	is_project_path : Str -> Bool
@@ -30,6 +32,27 @@ Files :: [].{
 			Roc | Markdown => 5
 			Bundle | Other => 0
 		}
+	}
+
+	## A tie stays ambiguous unless a later file has a better rank.
+	## Selection and supporting-file classification share one reply.
+	manifest : Str, List(Str) -> Str
+	manifest = |requested, names| {
+		if (names.is_empty() or names.len() > 256) return ""
+		var $best = 6.U32
+		var $selected = names.len()
+		var $roles = List.with_capacity(names.len())
+		for name in names {
+			if (name.is_empty() or name.contains("\r")) return ""
+			rank = priority(name)
+			if rank > 0 and rank <= $best and (requested.is_empty() or requested == name) {
+				$selected = if (rank == $best) names.len() else $roles.len()
+				$best = rank
+			}
+			$roles = $roles.append(if (kind(name) == Roc) 'P' else 'A')
+		}
+		if ($selected == names.len()) return ""
+		Str.from_utf8($roles.set($selected, 'N') ?? crash "invalid notebook slot") ?? crash "invalid manifest"
 	}
 
 	download_name : Str -> Str
@@ -75,6 +98,15 @@ Files :: [].{
 		17 => download_name(value)
 		18 => bundle_member(value)
 		19 => if (value == "roc") ".roc" else ".md"
+		24 => match value.split_on("\n") {
+			[requested, .. as names] => manifest(requested, names)
+			_ => ""
+		}
+		25 => match value.split_on("\n") {
+			[reference, filename] if filename.is_empty() or priority(filename) != 0 => Routes.share(reference, filename)
+			_ => ""
+		}
+		26 => Routes.editor(Notebook, value)
 		_ => crash "unknown file operation"
 	}
 }

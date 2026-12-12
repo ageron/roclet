@@ -27,16 +27,13 @@ export function gistReference(value) {
 }
 
 function gistSource(value, filename) {
-  if (filename && !policy.priority(filename)) throw new Error('Choose a .roc or .md notebook filename.');
+  if (filename && (/[\r\n]/.test(filename) || !policy.priority(filename))) throw new Error('Choose a .roc or .md notebook filename.');
   return {reference:referenceFor(value), filename};
 }
 
 export function gistShareUrl(value, filename) {
   const source = gistSource(value, filename);
-  const url = new URL('https://ageron.github.io/roclet/web/edit.html');
-  url.searchParams.set('gist', source.reference);
-  if (filename) url.searchParams.set('gistFile', filename);
-  return url.href;
+  return policy.share(source.reference, source.filename);
 }
 
 // Bound the response before JSON parsing, including metadata and escaped text.
@@ -72,21 +69,15 @@ export async function loadGist(value, {filename, fetch:request = globalThis.fetc
     return {path, source:file.content};
   });
   if (files.length > 256) throw new Error('A Gist supports up to 256 imported files.');
-  let main, best = Infinity;
-  for (const file of files) {
-    const rank = policy.priority(file.path);
-    if (!rank || (filename && filename !== file.path)) continue;
-    if (rank < best) { main = file; best = rank; }
-    else if (rank === best) main = null;
-  }
+  const roles = policy.manifest(filename, files.map(file => file.path));
+  const main = files[roles.indexOf('N')];
   if (!main) throw new Error('Choose a .roc or .md notebook using gistFile in the link, or name it notebook.roc or notebook.md.');
   if (encoder.encode(main.source).length > 256 * 1024) throw new Error('Roclet notebooks are limited to 256 KiB.');
   const record = openedDraft(main.source, main.path);
   record.gist = gistSource(value, main.path);
-  const supporting = files.filter(file => file !== main);
-  record.files = projectFiles(supporting.filter(file => policy.kind(file.path) === 'roc'));
+  record.files = projectFiles(files.filter((_, index) => roles[index] === 'P'));
   // Validate all paths and aggregate attachment size before copying their data.
-  const data = supporting.filter(file => policy.kind(file.path) !== 'roc');
+  const data = files.filter((_, index) => roles[index] === 'A');
   const blobs = data.map(file => ({path:file.path, blob:new Blob([file.source], {type:'text/plain;charset=utf-8'}), sha256:'0'.repeat(64)}));
   attachments(blobs, record.files);
   record.attachments = await Promise.all(blobs.map(file => attachment(file.path, file.blob)));
