@@ -64,3 +64,15 @@ test('Gist failures reject incomplete imports and invalid project paths', async 
   await assert.rejects(load({'notebook.roc':'hello','Main.roc':'bad'}), /reserved/);
   await assert.rejects(load({'notebook.roc':'é'.repeat(128 * 1024 + 1)}), /256 KiB/);
 });
+
+test('the whole manifest resolves an early tie and rejects filename frame injection', async () => {
+  const record = await load({'a.roc':'a','b.roc':'b','notebook.md':'# Main','猫.csv':'hi'});
+  assert.equal(record.source, '# Main');
+  assert.deepEqual(record.files.map(file => file.path), ['a.roc','b.roc']);
+  assert.equal(record.attachments[0].path, '猫.csv');
+  await assert.rejects(load({'a.roc':'a','b\nnotebook.roc':'b'}), /gistFile/);
+  await assert.rejects(load({'notebook.roc':'a'}, {filename:'notebook.roc\nother.roc'}), /gistFile/);
+  assert.throws(() => gistShareUrl(id, 'a\nother.roc'), /filename/);
+  const filename = '猫 + % &gist=evil #.roc';
+  assert.deepEqual([...new URL(gistShareUrl(id, filename)).searchParams], [['gist', id], ['gistFile', filename]]);
+});

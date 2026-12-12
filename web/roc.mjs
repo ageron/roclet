@@ -61,6 +61,12 @@ export const files = {
   inputSource: entries => transform(16, entries),
   downloadName: title => transform(17, title),
   bundleMember: path => transform(18, path),
+  // Newlines delimit the filename frames. Reject controls before framing,
+  // including on the explicit filename supplied through the URL.
+  manifest: (filename, paths) => [filename, ...paths].some(path => /[\r\n]/.test(path))
+    ? '' : transform(24, [filename, ...paths].join('\n')),
+  share: (reference, filename) => transform(25, [reference, filename].join('\n')),
+  notebook: id => transform(26, id),
 };
 export const extensionFor = format => transform(19, format);
 export const diskChange = (sameDraft, changed, clean) =>
