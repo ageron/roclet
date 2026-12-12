@@ -1,6 +1,7 @@
 app [accept, cells, editor, positions, session, text, workbench] { pf: platform "./platform/main.roc" }
 
 import Editor
+import Search
 import Document
 import Cells
 import Session
@@ -26,6 +27,7 @@ cells = |args| match args {
 	[108, .. as request] => Document.dispatch(request)
 	[109, .. as request] => Document.view(request)
 	[110, .. as request] => if (Document.valid(request)) [1] else [0]
+	[111, .. as request] => Search.dispatch(request)
 	_ => Cells.dispatch(args)
 }
 

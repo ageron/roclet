@@ -1,7 +1,7 @@
 import { localFiles } from './local-files.mjs';
 import { Notebook, makeCell } from './edit-model.mjs';
 import { CellEditor, editorFor } from './cell-editor.mjs';
-import { editor as editorDecision, panelText } from './roc.mjs';
+import { cells as decisions, editor as editorDecision, panelText } from './roc.mjs';
 import { symbolAt, completionOptions, isVisibleDiagnostic } from './compiler-tools.mjs';
 import { renderMarkdown } from './markdown-view.mjs';
 import { settleMathStyles } from './math-view.mjs';
@@ -254,9 +254,9 @@ export class NotebookPanel {
       focusCell(edit.focus);
     }
     // Each panel owns its search controls, matches and cancellable worker.
-    let searchWorker, searchTimer, searchGeneration=0, searchMatches=[], searchIndex=-1, searchSnapshot='', searchRefresh;
+    let searchWorker, searchTimer, searchGeneration=0, searchMatches=[], searchIndex=-1, searchSnapshot='', searchRefresh, replacement;
     const searchSources=()=>notebook.state.mode==='source'?[{key:null,source:notebook.state.source}]:editable().map(({key,source})=>({key,source}));
-    const searchIdentity=()=>JSON.stringify([notebook.state.id,notebook.state.mode,notebook.state.revision]);
+    const searchIdentity=()=>JSON.stringify([notebook.state.id,notebook.captureGuard().generation,notebook.state.mode,notebook.state.revision]);
     function findNotebook() {
       closeMenus();part('find-bar').hidden=false;part('find-query').focus();part('find-query').select();updateFind();
     }
@@ -283,7 +283,7 @@ export class NotebookPanel {
       searchMatches=[];searchIndex=-1;searchSnapshot=searchIdentity();searchStatus(part('find-query').value?'Searching…':'Enter text to find');
       if(!part('find-query').value)return;
       const worker=searchWorker=new Worker(new URL('./notebook-search-worker.mjs',import.meta.url),{type:'module'});
-      const fail=message=>{if(generation!==searchGeneration)return;worker.terminate();clearTimeout(searchTimer);searchStatus(message);};
+      const fail=message=>{if(generation!==searchGeneration)return;searchGeneration++;worker.terminate();clearTimeout(searchTimer);searchStatus(message);};
       searchTimer=setTimeout(()=>fail('Search took too long. Try a simpler expression.'),1500);
       worker.onerror=()=>fail('Search could not start. Please reload and try again.');
       worker.onmessage=({data})=>{
@@ -294,20 +294,22 @@ export class NotebookPanel {
         if(preferred){const positions=new Map(searchSources().map((c,i)=>[c.key,i])), cell=positions.get(preferred.key) ?? -1;const at=searchMatches.findIndex(m=>positions.get(m.key)>cell||(m.key===preferred.key&&m.from>=preferred.from));if(at>=0)searchIndex=at;}
         searchStatus();if(part('find-bar').contains(document.activeElement))revealMatch();
       };
-      worker.postMessage({sources:searchSources(),query:part('find-query').value,caseSensitive:part('find-case').checked,regex:part('find-regex').checked,replacement:part('replace-query').value});
+      replacement=part('replace-query').value;
+      worker.postMessage({sources:searchSources(),query:part('find-query').value,caseSensitive:part('find-case').checked,regex:part('find-regex').checked,replacement});
     }
     function stepFind(delta) {
       if(searchSnapshot!==searchIdentity()){updateFind();return;}
-      if(!searchMatches.length)return;searchIndex=(searchIndex+delta+searchMatches.length)%searchMatches.length;revealMatch();
+      if(!searchMatches.length)return;searchIndex=decisions(111,1,searchMatches.length,searchIndex,+(delta<0))[0];revealMatch();
     }
     function replaceFind(all) {
       if(searchSnapshot!==searchIdentity()){updateFind();return;}
       if(!searchMatches.length)return;
       const chosen=all?searchMatches:[searchMatches[searchIndex]], current=chosen[0];
-      const sources = replaceMatches(searchSources(), chosen);
+      if (!all && !current.single) {searchStatus('Replacement exceeds the 256 KiB notebook limit.');return;}
+      const sources = replaceMatches(searchSources(), chosen, replacement);
       notebook.replaceMatches(sources);
       clearTimeout(searchRefresh);
-      updateFind(all?null:{key:current.key,from:current.from+current.insert.length+(current.from===current.to?1:0)});
+      updateFind(all?null:{key:current.key,from:current.from+current.length+(current.from===current.to?1:0)});
     }
     function insertion(position) {
       const rail = document.createElement('div'); rail.className = 'insertion';

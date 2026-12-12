@@ -392,6 +392,18 @@ try {
   $('find-close').click();assert($('find-bar').hidden);key('z',{metaKey:true});assert.match(source(inputs()[0]),/beta = 2/);
   key('f',{metaKey:true,shiftKey:true});assert(!$('find-bar').hidden);key('Escape');assert($('find-bar').hidden);
   report('notebook Find & Replace navigates, replaces, undoes and closes with either search shortcut');
+  fixture(notebook,s=>{s.cells=[makeCell('code','a'.repeat(1024))];});
+  inputs()[0].focus(); key('f',{metaKey:true});
+  $('find-regex').checked=true; $('find-query').value='a'; $('replace-query').value='$`';
+  $('find-query').dispatchEvent(new Event('input'));
+  const beforeReplacement=notebook.state.revision;
+  await until(()=>$('find-results').textContent.includes('256 KiB'));
+  assert($('replace-all').disabled);
+  $('replace-all').click();
+  assert.equal(notebook.state.revision,beforeReplacement);
+  assert.equal(source(inputs()[0]),'a'.repeat(1024));
+  $('find-regex').checked=false; $('replace-query').value=''; $('find-close').click();
+  report('the search worker rejects oversized prefix expansion before any replacement or history entry');
   fixture(notebook,s=>{s.cells=Array.from({length:24},(_,i)=>makeCell('code',`value_${i} = ${i}`));});
   inputs().at(-1).focus();key('f',{metaKey:true});
   $('find-query').value='value_23';$('find-query').dispatchEvent(new Event('input'));

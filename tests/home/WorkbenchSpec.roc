@@ -3,6 +3,7 @@ import star.Fuzz
 import star.Bench
 import star.Target
 import Workbench
+import SearchSpec
 import Inputs
 import Source
 import Files
@@ -189,5 +190,5 @@ WorkbenchSpec := [].{
 		Bench.workload({ name: "source-Positions", cases: sizes, setup: |n| "🙂猫 xyz".repeat(n).to_utf8(), run: Source.positions, max_growth: Linear }),
 		Bench.workload({ name: "workbench-Inputs", cases: sizes, setup: |n| "key=1.0\n".repeat(n).concat("last=2.0"), run: Inputs.source, max_growth: Linear }),
 		Bench.workload({ name: "workbench-Paths", cases: sizes, setup: |n| "dir/".repeat(n).concat("file.roc"), run: Files.is_project_path, max_growth: Linear }),
-	]
+	].concat(SearchSpec.suite)
 }
