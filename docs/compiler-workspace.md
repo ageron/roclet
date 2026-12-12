@@ -216,10 +216,62 @@ the native Debug engine since checking and lowering moved out of the fixed
 512 MiB revision buffer into growable arenas; only its 461 KiB LIR image is
 flat (`compiler-adapter/README.md`).
 
+## Compiler sessions and rollback
+
+The normal editor gives each panel its own worker. For the comparison build,
+open `web/edit.html?compiler=single`. This shares one live compiler across
+the page, including the syntax highlighter. Remove the parameter and reload
+to restore per-panel workers. Save or export pending edits before reloading.
+
+`DocumentSession` captures the complete request before admission. Roc selects
+the next job and checks receipts. A session can have one active operation and
+one queued automatic replacement. New automatic work replaces a waiting
+automatic request in place. A manual request may pass the queue head once.
+
+Every request carries the compiler digest, notebook, generation, worker epoch,
+operation and snapshot identities, acknowledged parent job and document
+revision, and target revision. Changing a project file can produce a new
+operation without changing the notebook text. A worker rejects an unexpected
+parent, checks binary attachments when mounting them, and returns a complete
+answer. The session advances its file map only on success. The notebook then
+decides whether the answer may appear on screen.
+
+A package chooser releases the slot. The continuation binds the original
+ticket, package URL and one-use token. The compiler verifies the selected
+archive before caching it. After a switch, the replacement worker resolves the
+same package again with the selected bytes. It can restore prior verified
+dependencies from storage. A missing prerequisite fails recovery without
+starting another download. Stop cancels the outstanding choice.
+
+A failed mount, crash or timeout discards the whole worker. Automatic
+execution pauses on failure. Explicit Run creates a new instance and sends the
+complete current file set. No operation retries itself on a partially mounted
+workspace.
+
+After `zig build test`, exercise both transports and collect paired samples.
+
+```sh
+node tools/browser-check.mjs --page web/compiler-service-conformance.html --timeout 180000
+node tools/browser-check.mjs --page 'web/compiler-service-conformance.html?compiler=single' --timeout 180000
+node tools/compare-compiler-service.mjs 5 20 > compiler-service.json
+```
+
+The comparison uses clean Chrome profiles, reverses build order each session,
+and serves the JS adapters from `8476cc5`, `ff07f6d` and the current checkout
+against the same compiler, editor Wasm and fixtures. Each panel receives one
+cold request followed by twenty changes to an imported module. The left
+panel submits automatic evaluations and the right panel submits manual ones.
+Times end at complete response delivery and exclude rendering. The byte
+counts cover the Wasm JSON request and response, plus separately mounted file
+data. Wasm capacity is a high-water mark. On Linux the driver also samples
+proportional memory across the isolated Chrome process tree every 250 ms,
+including after closing all sessions. These samples can miss brief spikes.
+Worker disposal checks logical handles independently of process memory.
+
 ## Two notebooks side by side
 
 The editor can show two notebooks at once (`web/workbench.mjs`,
-`web/notebook-panel.mjs`). Each panel owns a `Notebook`, so it has its own
+`web/notebook-panel.mjs`). By default each panel owns a `Notebook`, so it has its own
 notebook worker and therefore its own `Engine`, retained revision, reactive
 baseline and workspace files; it also saves through its own `DraftStore`
 instance. The panels share the syntax highlighter worker, one `PackagePrompts`

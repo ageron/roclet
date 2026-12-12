@@ -91,7 +91,10 @@ async function compare(rounds) {
     close(doc);
     if (!legacy) assert.deepEqual(doc.slot.handles,{resident:0,running:0,waiting:0});
   }
-  return {mode:legacy?options.get('base'):single?'single':'panels',samples,switches,imports,
+  // Give the external process sampler time to observe a closed workspace.
+  const closedAt = Date.now();
+  if (options.has('measure')) await new Promise(resolve=>setTimeout(resolve,1000));
+  return {closedAt,mode:legacy?options.get('base'):single?'single':'panels',samples,switches,imports,
     capacity:{warm,mounted,removed,closed:capacity()},handles:slots.map(slot=>slot.handles)};
 }
 
