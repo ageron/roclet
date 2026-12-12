@@ -1,6 +1,6 @@
 # Getting started with Roclet
 
-Roclet is an experimental alpha. Only Chrome has been tested so far.
+Roclet is an experimental alpha. Chrome is the primary test browser.
 
 ## Use a hosted copy
 
@@ -323,6 +323,23 @@ node tools/browser-check.mjs --page web/startup-conformance.html --timeout 18000
 node tools/browser-check.mjs --page web/edit-ui-conformance.html --timeout 180000
 node tools/browser-check.mjs --page 'web/edit-ui-conformance.html?compact' --timeout 180000
 ```
+
+For additional checks in headless Firefox and WebKit, start `zig build serve`
+in a separate terminal. Install Playwright and its browsers in a temporary
+directory. This keeps the Roclet build independent of npm.
+
+```sh
+checks=$(mktemp -d)
+npm install --prefix "$checks" playwright
+"$checks/node_modules/.bin/playwright" install firefox webkit
+PLAYWRIGHT_PATH="$checks/node_modules/playwright" node tools/test-browser-engines.mjs --base-url http://127.0.0.1:4173/
+```
+
+Each suite uses a fresh browser profile and prints one JSON record. Pass
+`--engines firefox --suites writes,editor,compact` to rerun a subset.
+`FIREFOX_PATH` and `WEBKIT_PATH` override the Playwright executable paths.
+The compact checks use a narrow viewport. Safari, physical mobile keyboards
+and assistive technologies need separate device checks.
 
 ### Homepage and editor checks
 
