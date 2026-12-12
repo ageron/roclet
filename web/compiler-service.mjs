@@ -8,7 +8,8 @@ import {protocol, counters} from './compiler-wire.mjs';
 export function disposition(want, got) {
   if (!got || !counters.every(name => Number.isInteger(got[name]) && got[name] >= 0 && got[name] <= 0xffffffff)) return 'invalid';
   const bound = got.protocol === protocol && got.build === want.build &&
-    got.parent === want.parent && got.session === want.session && got.notebook === want.notebook;
+    got.parent === want.parent && got.session === want.session && got.notebook === want.notebook &&
+    got.resume === want.resume && got.packageURL === want.packageURL;
   const [index] = cells([107, 0, +bound, ...counters.map(k => want[k]), ...counters.map(k => got[k])]);
   return ['stale', 'current', 'invalid'][index];
 }

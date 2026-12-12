@@ -30,9 +30,12 @@ test('a package continuation only matches the original prompt or its cold replac
   for (const change of [{token:'other'},{url:'bad'},{bytes:[]},{from:initial}])
     assert(!matchesBundle(next,{...bundle,...change},pending));
   assert(!matchesBundle(next,bundle));
-  const resumed={...next,epoch:3,base:0,parent:0};
+  const resumed={...next,epoch:3,base:0,parent:0,resume:pending.token,packageURL:pending.url};
   assert(matchesBundle(resumed,bundle));
   assert(!matchesBundle({...resumed,generation:2},bundle));
+  assert(!matchesBundle({...resumed,epoch:4},bundle));
+  assert(!matchesBundle(resumed,{...bundle,token:'stale'}));
+  assert(!matchesBundle(resumed,{...bundle,url:'other'}));
   assert(!matchesBundle({...resumed,job:7},bundle));
 });
 

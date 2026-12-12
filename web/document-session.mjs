@@ -215,6 +215,7 @@ export class DocumentSession {
         const ticket = owner.ticket = Object.freeze({
           protocol, session:this.#id, notebook, generation, epoch:this.#epoch, job:id,
           input:id, parent:this.#parent, base:this.#revision, target, build:this.#build,
+          ...(bundle ? {resume:owner.choice.token, packageURL:owner.choice.url} : {}),
         });
         worker.onmessage = ({data}) => {
           if (owner !== this.pending || ticket.epoch !== this.#epoch) return;
@@ -256,6 +257,7 @@ export class DocumentSession {
         if (!packageNeeded.token || typeof packageNeeded.token !== 'string' || typeof packageNeeded.url !== 'string')
           throw new Error('Invalid package continuation');
         (owner.prompts ??= new Set()).add(packageNeeded.token);
+        owner.choice = {token:packageNeeded.token,url:packageNeeded.url};
         clearTimeout(owner.deadline);
         if (!loadPackage) return fail(new Error(`Cannot download Roc package ${packageNeeded.url}: ${packageNeeded.error}`));
         this.#syncBudget();

@@ -46,13 +46,14 @@ async function run(mode) {
   let output = '', error = '';
   child.stdout.on('data',chunk=>output+=chunk);
   child.stderr.on('data',chunk=>error+=chunk);
-  const pssKiB = [];
+  const memory = [];
   let sampling = false;
   const timer = platform()==='linux' && setInterval(async()=>{
     if (sampling) return;
     sampling = true;
-    const n = await browserKiB(child.pid).catch(()=>null);
-    if (n) pssKiB.push(n);
+    const at = Date.now();
+    const pssKiB = await browserKiB(child.pid).catch(()=>null);
+    if (pssKiB) memory.push({at,pssKiB});
     sampling = false;
   },250);
   try {
@@ -60,7 +61,7 @@ async function run(mode) {
     if (code) throw Error(output+'\n'+error);
     const summary = JSON.parse(JSON.parse(output).summary);
     if (summary.mode!==mode || summary.samples.length!==2*(rounds+1)) throw Error('Missing samples');
-    return {...summary,pssKiB};
+    return {...summary,memory};
   } finally { clearInterval(timer); }
 }
 
@@ -88,7 +89,8 @@ try {
       queueMs:percentiles(warm.map(s=>s.queueMs)),
       packageImportMs:percentiles(rows.map(r=>r.imports[0].ms)),
       packageRestoreMs:percentiles(rows.flatMap(r=>r.imports.slice(1).map(s=>s.ms))),
-      peakBrowserKiB:percentiles(rows.filter(r=>r.pssKiB.length).map(r=>Math.max(...r.pssKiB))),
+      peakBrowserKiB:percentiles(rows.filter(r=>r.memory.length).map(r=>Math.max(...r.memory.map(m=>m.pssKiB)))),
+      afterCloseKiB:percentiles(rows.flatMap(r=>r.memory.filter(m=>m.at>=r.closedAt+300 && m.at<=r.closedAt+1000).map(m=>m.pssKiB))),
       mountedBytes:percentiles(rows.map(r=>r.capacity.mounted)),
       retainedBytes:percentiles(rows.map(r=>r.capacity.removed)),
       switches:rows.map(r=>r.switches)};

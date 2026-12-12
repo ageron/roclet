@@ -27,10 +27,10 @@ export function checkPatch({ticket, compilerDigest, module, request}, previous) 
 
 export function matchesBundle(ticket, bundle, pending) {
   const from = bundle?.from;
-  return !!ticket && !!from && sameSession(ticket,from) && ticket.job === from.job && ticket.target === from.target &&
+  return ticket?.protocol === protocol && !!from && counters.every(k=>uint(from[k])) && sameSession(ticket,from) && ticket.job === from.job && ticket.target === from.target &&
     ticket.input === from.input && from.protocol === protocol &&
     typeof bundle.token === 'string' && !!bundle.token && typeof bundle.url === 'string' &&
     bundle.bytes instanceof Uint8Array && bundle.bytes.length <= 32*1024*1024 &&
     (pending ? from.epoch === ticket.epoch && from.base === ticket.base && from.parent === ticket.parent && bundle.token === pending.token && bundle.url === pending.url
-      : from.epoch < ticket.epoch);
+      : from.epoch + 1 === ticket.epoch && ticket.resume === bundle.token && ticket.packageURL === bundle.url);
 }
