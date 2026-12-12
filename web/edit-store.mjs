@@ -1,4 +1,45 @@
 import { descendingByNumber } from './ordering.mjs';
+import { sha256 } from './offline-cache.mjs';
+
+function conflict() {
+  return Object.assign(new Error('Another tab changed this draft. Download your edits or save a recovery copy before reopening it.'), {name:'DraftConflictError'});
+}
+
+function uncertain() {
+  return Object.assign(new Error('A previous save could not be confirmed. Download your edits before reopening this draft.'), {name:'OutcomeUnknown'});
+}
+
+// Visibility belongs to the store and may have changed after the commit.
+function payload(record) {
+  const {_storageVersion, _hiddenFromRecents, ...content} = record;
+  return content;
+}
+
+function immutable(value) {
+  if (value && typeof value === 'object' && !(value instanceof Blob)) {
+    Object.freeze(value);
+    for (const field of Object.values(value)) immutable(field);
+  }
+  return value;
+}
+
+// v1 records contain plain data and immutable attachment blobs. A matching
+// digest field and length alone cannot prove that both copies have those bytes.
+function sameData(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (a instanceof Blob || b instanceof Blob) return a instanceof Blob && b instanceof Blob && a.size === b.size && a.type === b.type;
+  if (Array.isArray(a) !== Array.isArray(b) || (Array.isArray(a) && a.length !== b.length)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b,key) && sameData(a[key], b[key]));
+}
+
+async function verifyBlobs(record) {
+  for (const file of record.attachments ?? []) {
+    if (!(file.blob instanceof Blob) || await sha256(await file.blob.arrayBuffer()) !== file.sha256) throw conflict();
+  }
+}
+
 // Transactional browser recovery with optimistic concurrency: a stale tab cannot
 // overwrite a draft saved by another tab. Export/fork preserves its local edits.
 export class DraftStore {
@@ -33,21 +74,71 @@ export class DraftStore {
       transaction.onabort = () => reject(transaction.error ?? new Error('Draft save was interrupted.'));
     });
   }
-  async save(record) {
-    const db=await this.open(),version=crypto.randomUUID();
-    await new Promise((resolve,reject)=>{
-      const tx=db.transaction('drafts','readwrite'),store=tx.objectStore('drafts'),read=store.get(record.id);let conflict;
-      read.onsuccess=()=>{
-        const existing=read.result,expected=this.versions.get(record.id);
-        if(existing && (!this.versions.has(record.id) || (existing._storageVersion??null)!==expected)) {
-          conflict=new Error('Another tab changed this draft. Download your edits or save a recovery copy before reopening it.');tx.abort();return;
-        }
-        store.put({...record,_hiddenFromRecents:existing?._hiddenFromRecents === true,_storageVersion:version});
-      };
-      tx.oncomplete=()=>{this.versions.set(record.id,version);resolve();};
-      tx.onerror=()=>reject(tx.error??read.error);
-      tx.onabort=()=>reject(conflict??tx.error??new Error('Draft save was interrupted.'));
+  #unconfirmed = new Map();
+
+  // Prepare only when the preceding write has settled. The ticket survives
+  // structured cloning and can be retried without the original store instance.
+  prepareSave(record) {
+    if (this.#unconfirmed.has(record.id)) throw uncertain();
+    const create = !this.versions.has(record.id);
+    return immutable({
+      record: structuredClone(payload(record)), create,
+      expected: create ? null : this.versions.get(record.id),
+      next: crypto.randomUUID(),
     });
+  }
+
+  async commitSave(ticket) {
+    const {record, create, expected, next} = immutable(ticket);
+    if (typeof next !== 'string' || !next || next === expected ||
+        typeof create !== 'boolean' || (create && expected !== null)) throw conflict();
+    const {id} = record;
+    if (this.#unconfirmed.has(id) && this.#unconfirmed.get(id) !== next) throw uncertain();
+    const db = await this.open();
+    const duplicate = await new Promise((resolve, reject) => {
+      const tx = db.transaction('drafts','readwrite'), store = tx.objectStore('drafts'), read = store.get(id);
+      let old, failure;
+      read.onsuccess = () => {
+        const existing = read.result;
+        try {
+          if (existing?._storageVersion === next) {
+            if (!sameData(payload(existing), record)) throw conflict();
+            old = existing;
+            return;
+          }
+          if (create ? existing : !existing || (existing._storageVersion ?? null) !== expected) throw conflict();
+          store.put({...record, _hiddenFromRecents:existing?._hiddenFromRecents === true, _storageVersion:next});
+        } catch (error) {
+          failure = error;
+          tx.abort();
+        }
+      };
+      tx.oncomplete = () => resolve(old);
+      tx.onabort = () => reject(failure ?? tx.error ?? new Error('Draft save was interrupted.'));
+    });
+    // A replay never writes. Hash only on replay and outside the IndexedDB
+    // transaction. Any intervening write still invalidates the next CAS.
+    if (duplicate) {
+      await verifyBlobs(record);
+      await verifyBlobs(duplicate);
+    }
+    this.versions.set(id, next);
+    return {version:next, duplicate:!!duplicate};
+  }
+
+  async save(record) {
+    const ticket = this.prepareSave(record);
+    try {
+      return await this.commitSave(ticket);
+    } catch (error) {
+      if (error.name !== 'OutcomeUnknown') throw error;
+      this.#unconfirmed.set(ticket.record.id, ticket.next);
+      // A second failure leaves this ID blocked until reconciliation or a
+      // fresh store on reload. A recovery copy always has its own identity.
+      const receipt = await this.commitSave(ticket);
+      this.#unconfirmed.delete(ticket.record.id);
+      return receipt;
+    }
   }
   async get(id) {const record=await this.transact('readonly',store=>store.get(id));if(record) this.versions.set(id,record._storageVersion??null);return record;}
   async list() {
