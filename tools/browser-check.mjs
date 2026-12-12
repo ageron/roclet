@@ -33,8 +33,11 @@ const server=createServer(async(req,res)=>{
     const pathname='/'+requested.slice(sitePrefix.length);
     const relative=decodeURIComponent(pathname==='/'?'/index.html':pathname);
     const signals=relative==='/index.html'||relative.startsWith('/assets/');
-    const baseDir=/^\/web\/(edit\.html|[\w-]+\.mjs)$/.test(relative)?editorRoot:root;
-    const path=resolve(baseDir,signals?'site/dist':'','.'+relative);
+    const editorAsset=args.includes('--editor-assets') && ['/web/editor.wasm','/web/studio.wasm'].includes(relative);
+    const editorHome=signals && args.includes('--editor-home');
+    const baseDir=editorHome || editorAsset || /^\/web\/(edit\.html|[\w-]+\.mjs)$/.test(relative)?editorRoot:root;
+    const classicIndex=editorHome && editorRoot!==root && !args.includes('--editor-assets');
+    const path=resolve(baseDir,signals && !classicIndex?'site/dist':'','.'+relative);
     if(!path.startsWith(baseDir+sep)) {res.writeHead(403);res.end();return;}
     const bytes=await readFile(path);res.writeHead(200,{'Content-Type':types[extname(path)]??'application/octet-stream','Cache-Control':cacheControl});res.end(bytes);
   } catch {res.writeHead(404);res.end();}

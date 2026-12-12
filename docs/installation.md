@@ -401,25 +401,37 @@ desktop and compact layouts. It also checks worker reuse and offline startup.
 
 ### Comparing the editor with JavaScript
 
-After `zig build package`, run `node tools/compare-editor.mjs 6` with Node 22+
-and Chrome. Set `CHROME_PATH` if Chrome is outside your search path. Use a
-checkout containing commit `8476cc5`, the JavaScript editor at the migration's
-merge base. The runner extracts its editor HTML and top-level browser modules
-into a temporary directory. Both editors use the same local compiler build,
-CodeMirror files, viewport and HTTP server settings.
+After `zig build package`, run `node tools/compare-editor.mjs 6` with Node 22+,
+Zig, Roc and Chrome. Set `CHROME_PATH` to the browser executable and
+`ROCLET_ROC` to the absolute path of the pinned Roc CLI if either is outside
+your search path. Use the same compiler that built the site. Keep both
+`8476cc5` (JavaScript) and `ff07f6d` (pre-gate Roc) in your checkout's history.
+The runner extracts each baseline to a temporary directory and builds the
+historical editor, Studio and homepage. All three arms share the notebook
+compiler, CodeMirror files, viewport and HTTP server settings.
 
-Each pair uses two fresh Chrome profiles. The order alternates between pairs.
-The runner checks the saved text and revision, undo and redo, insertion
-positions, selection and every cursor destination. A mismatch fails the run.
-The JSON output includes per-session medians and the median across sessions
-in milliseconds. A ratio above 1 means the Roc version took longer.
+Each round uses three fresh Chrome profiles. The runner reverses and rotates
+the order across rounds. It verifies saved text and revision, undo and redo,
+insertion positions, cursor destinations, recovery identity, chart values,
+frame retention and independent output reuse. A mismatch fails the run.
+The JSON includes raw timings, session medians, p50 and p95 in milliseconds,
+host information and transferred resource bytes. A ratio above 1 means the
+candidate took longer than the original JavaScript editor.
 
-- `ready` measures navigation to the blank notebook's ready signal over
-  unthrottled localhost with HTTP caching disabled.
-- `type` measures synchronous CodeMirror dispatch. `saved` starts at the
-  same point and includes the IndexedDB save. `undoRedo` measures both
-  actions together. Automatic execution is off. Chrome's clock resolution
-  can dominate differences of a tenth of a millisecond.
+- `ready` measures cold navigation to a blank notebook over unthrottled
+  localhost. `recovery` measures a repeat navigation to that saved notebook.
+  Assets have a 60-second HTTP cache lifetime.
+- `type` measures synchronous CodeMirror dispatch. `saved` includes an explicit
+  flush through IndexedDB. `paint` extends the same measurement through two
+  animation frames, a paint opportunity. `undoRedo` measures both actions
+  together. Automatic execution is off. Chrome clock resolution can dominate
+  differences of a tenth of a millisecond.
+- `scroll` measures jumping between opposite ends of a 500-line cell through
+  two animation frames. `chart` measures a slider change through Plotly drawing,
+  `evaluation` measures dispatch to worker completion and `worker` records the
+  worker's own timer. These use the same small Plotly figure on every build.
+- `homeCold` and `homeWarm` measure the first recent link on consecutive
+  homepage navigations after editing. Shared resources may already be cached.
 - `select500`, `reconcile500` and `changedKeys500` separate a selection
   from refreshing unchanged and reversed key lists. `insert500` finds
   insertion positions among 250 editable and 250 generated cells.

@@ -3,12 +3,13 @@
 // CHROME_PATH set as for tools/test-browser.mjs. No checkout is modified.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {mkdtempSync,rmSync,writeFileSync,readdirSync,mkdirSync} from 'node:fs';
+import {cpus,release,totalmem,tmpdir} from 'node:os';
+import {join,resolve,dirname,delimiter} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const baseline = '8476cc56ea48b160e9b98fbcab7f3e1998a81532';
+const checkpoint = 'ff07f6d55ae4b712e7d80f24b276ad118cb5bf70';
 const median = values => {
   const sorted = values.toSorted((a,b) => a-b), middle = Math.floor(sorted.length/2);
   return sorted.length % 2 ? sorted[middle] : (sorted[middle-1]+sorted[middle])/2;
@@ -23,7 +24,8 @@ async function measure() {
   if (compiler.length !== 1) throw Error('Expected a single compiler download');
   const notebook = workbench().active.notebook;
   const view = editorFor(document.querySelector('#notebook .cm-content')).view;
-  const samples = {ready:[window.editorReady], type:[], saved:[], undoRedo:[]};
+  const samples = {ready:[window.editorReady], type:[], saved:[], paint:[], undoRedo:[]};
+  const afterPaint = () => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   const check = (ok, label) => { if (!ok) throw Error(label); };
   notebook.setAuto(false);
   await notebook.saveChain;
@@ -34,6 +36,9 @@ async function measure() {
     const start = performance.now();
     view.dispatch({changes:{from:view.state.doc.length,insert:char},userEvent:'input.type'});
     const typed = performance.now();
+    // This benchmark asks for durability on every key. An already resolved
+    // saveChain is not evidence of a commit when typing is coalesced.
+    notebook.flushEdits?.();
     await notebook.saveChain;
     const saved = performance.now();
     expected += char;
@@ -41,9 +46,11 @@ async function measure() {
     if (expected.length > 7) {
       samples.type.push(typed-start);
       samples.saved.push(saved-start);
+      await afterPaint();
+      samples.paint.push(performance.now()-start);
     }
   }
-  for (let i=0; i<13; i++) {
+  for (let i=0; i<23; i++) {
     const start = performance.now();
     notebook.undo();
     const undone = view.state.doc.toString();
@@ -113,9 +120,55 @@ async function measure() {
         result.ranges.every((r,i) => r.head === 2*n+1+i && r.empty), 'cursor mismatch');
     });
   }
-  return {samples, browser:navigator.userAgent, compilerBytes:compiler[0].decodedBodySize,
+  const transfer=resources.reduce((total,r)=>total+r.transferSize,0);
+  const recovery = {id:record.id,url:location.href};
+  return {samples, recovery, transfer, browser:navigator.userAgent, compilerBytes:compiler[0].decodedBodySize,
     revision:record.revision, source:record.cells[0].source,
     wasm:resources.some(r => r.name.endsWith('/editor.wasm'))};
+}
+
+// Measure scrolling and chart interaction after the saved notebook has
+// reopened. Keep the independent output so every run checks result reuse.
+async function interactions() {
+  const {workbench} = await import('./edit.mjs');
+  const {editorFor} = await import('./cell-editor.mjs');
+  const notebook = workbench().active.notebook;
+  const scroll=[], chart=[], evaluation=[], worker=[];
+  const rendered = () => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const view = editorFor(document.querySelector('#notebook .cm-content')).view;
+  view.dispatch({changes:{from:0,to:view.state.doc.length,insert:'# long line\n'.repeat(500)}});
+  notebook.flushEdits?.();
+  await notebook.saveChain;
+  notebook.cancelPending();
+  await rendered();
+  for(let i=0;i<20;i++) {
+    const start=performance.now();
+    view.scrollDOM.scrollTop = i%2 ? 0 : view.scrollDOM.scrollHeight;
+    await rendered();
+    if (!i && !view.scrollDOM.scrollTop) throw Error('Editor did not scroll');
+    scroll.push(performance.now()-start);
+  }
+  const source='import Display\nimport Input\n# %%\ncontrol = Input.slider({key: "frequency", label: "Frequency", min: 1, max: 10, step: 1, default: 1})\nfrequency = control.value\nout_control = control.display\n# %%\nout_wave = Display.plotly(frequency.to_str(), "{\\"data\\":[{\\"x\\":[0,1],\\"y\\":[0,${frequency.to_str()}]}],\\"layout\\":{}}")\n# %%\nout_independent = 42';
+  await notebook.open(source,'Wave.roc');
+  notebook.setAuto(false);
+  const first=await notebook.run();
+  const frame=document.querySelector('.display-plotly');
+  if (!frame || first?.status!=='ok') throw Error('Chart failed to open: '+notebook.status);
+  for(let i=0;i<22;i++) {
+    const value=(i+1)%10+1;
+    notebook.setInputValue('frequency',value);
+    const result=await notebook.run(undefined,{automatic:true});
+    const wave=result?.evaluation?.values.find(v=>v.root==='out_wave');
+    if (Number(wave?.text)!==value || !result.evaluation.values.find(v=>v.root==='out_independent')?.reused ||
+        frame!==document.querySelector('.display-plotly')) throw Error('Incorrect chart update');
+    if (i>=2) {
+      const t=result.interaction;
+      chart.push(t.drawnAt-t.receivedAt);
+      evaluation.push(t.workerCompletedAt-t.dispatchedAt);
+      worker.push(result.workerMs);
+    }
+  }
+  return {scroll,chart,evaluation,worker};
 }
 
 export default async function scenario({send,evaluate,base}) {
@@ -127,12 +180,37 @@ export default async function scenario({send,evaluate,base}) {
       }
     }).observe(document,{attributes:true,subtree:true,attributeFilter:['data-ready']});
   `});
-  await send('Page.navigate',{url:new URL('web/edit.html?new=1',base).href});
-  for (let i=0; i<600; i++) {
-    await new Promise(resolve => setTimeout(resolve,25));
-    if (await evaluate('!!window.editorReady').catch(()=>false)) return evaluate('('+measure.toString()+')()');
+  async function navigate(url,condition) {
+    // Wait for the new document even on a same-URL reload.
+    await evaluate('window.previousPage=true');
+    await send('Page.navigate',{url:new URL(url,base).href});
+    for(let i=0;i<1200;i++) {
+      await new Promise(resolve=>setTimeout(resolve,25));
+      if(await evaluate('!window.previousPage && ('+condition+')').catch(()=>false)) return;
+    }
+    throw Error('Page did not become ready: '+url);
   }
-  throw Error('Editor did not start');
+  await navigate('web/edit.html?new=1','window.editorReady');
+  const measured=await evaluate('('+measure.toString()+')()');
+  const {recovery,...data}=measured;
+  await navigate(recovery.url,'window.editorReady');
+  data.samples.recovery=[await evaluate('window.editorReady')];
+  if (!await evaluate(`import('./edit.mjs').then(({workbench})=>workbench().active.notebook.state.id===${JSON.stringify(recovery.id)})`))
+    throw Error('Recovered a different notebook');
+  Object.assign(data.samples,await evaluate('('+interactions.toString()+')()'));
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+    new MutationObserver((_,observer)=>{
+      if (document.querySelector('#recents a')) {
+        window.homeReady=performance.now();
+        observer.disconnect();
+      }
+    }).observe(document,{childList:true,subtree:true});
+  `});
+  for(const metric of ['homeCold','homeWarm']) {
+    await navigate('index.html','window.homeReady');
+    data.samples[metric]=[await evaluate('window.homeReady')];
+  }
+  return data;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -141,28 +219,56 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const root = resolve(import.meta.dirname,'..');
   const js = mkdtempSync(join(tmpdir(),'roclet-js-'));
   const sessions = [];
+  const arms = ['js','previous','roc'];
+  const dirs = {js,previous:join(js,'previous')};
   try {
-    const archive = execFileSync('git',['archive',baseline,':(glob)web/*.mjs','web/edit.html'],{cwd:root,maxBuffer:8*1024*1024});
-    execFileSync('tar',['-xf','-','-C',js],{input:archive});
+    for (const [arm,ref] of [['js',baseline],['previous',checkpoint]]) {
+      mkdirSync(dirs[arm],{recursive:true});
+      const archive = execFileSync('git',['archive',ref,...(arm==='js'?['index.html']:['site']),':(glob)web/*.mjs','web/edit.html'],{cwd:root,maxBuffer:8*1024*1024});
+      execFileSync('tar',['-xf','-','-C',dirs[arm]],{input:archive});
+    }
+    // The platform ABI is shared. Compile both historical Roc entry points
+    // with the CLI that built this checkout and the original host source.
+    const previous = dirs.previous;
+    const host = join(previous,'site/platform/targets/wasm32');
+    mkdirSync(host,{recursive:true});
+    execFileSync('zig',['build-obj','site/platform/host.zig','-target','wasm32-freestanding','-Osmall','-fPIC','-ffunction-sections','-fdata-sections','-femit-bin='+join(host,'host.wasm')],{cwd:previous});
+    const roc = process.env.ROCLET_ROC || 'roc';
+    for(const [source,output,extra] of [['notebook','editor',['--wasm-stack-size=1048576']],['studio-main','studio',[]]]) {
+      execFileSync(roc,['build','--target=wasm32','--opt=size',...extra,'site/'+source+'.roc','--output=web/'+output+'.wasm'],{cwd:previous,stdio:['ignore','ignore','inherit']});
+    }
+    const env = {...process.env};
+    if(process.env.ROCLET_ROC) env.PATH = dirname(roc) + delimiter + env.PATH;
+    execFileSync(roc,['signals.roc','build'],{cwd:join(previous,'site'),env,stdio:['ignore','ignore','inherit']});
+    const [id]=readdirSync(join(previous,'site/dist/assets'));
+    writeFileSync(join(previous,'web/signals.mjs'),`export {mountRocEngineApp} from '../assets/${id}/runtime.mjs';\n`);
     for (let i=0; i<pairs; i++) {
       const pair = {};
-      for (const arm of i%2 ? ['roc','js'] : ['js','roc']) {
-        const args = ['tools/browser-check.mjs','--page','about:blank','--scenario',fileURLToPath(import.meta.url)];
-        if (arm==='js') args.push('--editor-root',js);
-        const {samples,wasm,...identity} = JSON.parse(execFileSync(process.execPath,args,{cwd:root,encoding:'utf8'}));
-        assert.equal(wasm,arm==='roc');
-        pair[arm] = {identity,ms:Object.fromEntries(Object.entries(samples).map(([name,t]) => [name,median(t)]))};
+      // Rotate the middle arm as well as reversing the order.
+      const offset = Math.floor(i/2)%3, order = arms.slice(offset).concat(arms.slice(0,offset));
+      for (const arm of i%2 ? order.reverse() : order) {
+        const args = ['tools/browser-check.mjs','--cache-pages','--editor-home','--page','about:blank','--scenario',fileURLToPath(import.meta.url)];
+        if (arm!=='roc') args.push('--editor-root',dirs[arm]);
+        if (arm==='previous') args.push('--editor-assets');
+        const {samples,wasm,transfer,...identity} = JSON.parse(execFileSync(process.execPath,args,{cwd:root,encoding:'utf8'}));
+        assert.equal(wasm,arm!=='js');
+        pair[arm] = {identity,transfer,samples,ms:Object.fromEntries(Object.entries(samples).map(([name,t]) => [name,median(t)]))};
       }
       assert.deepEqual(pair.js.identity,pair.roc.identity);
+      assert.deepEqual(pair.previous.identity,pair.roc.identity);
       sessions.push(pair);
     }
   } finally { rmSync(js,{recursive:true,force:true}); }
   const results = {};
   for (const metric of Object.keys(sessions[0].js.ms)) {
     const [jsMs,rocMs] = ['js','roc'].map(arm => median(sessions.map(pair => pair[arm].ms[metric])));
-    results[metric] = {jsMs,rocMs,ratio:rocMs/jsMs};
+    const percentiles = Object.fromEntries(arms.map(arm=>{
+      const values = sessions.flatMap(pair=>pair[arm].samples[metric]).sort((a,b)=>a-b);
+      return [arm,{n:values.length,p50:median(values),p95:values[Math.ceil(values.length*.95)-1]}];
+    }));
+    results[metric] = {jsMs,rocMs,ratio:rocMs/jsMs,percentiles};
   }
   const head = execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
   const dirty = !!execFileSync('git',['status','--porcelain','--','site','web'],{cwd:root,encoding:'utf8'});
-  console.log(JSON.stringify({baseline,head,dirty,pairs,results,sessions},null,2));
+  console.log(JSON.stringify({baseline,checkpoint,head,dirty,host:[release(),cpus()[0].model,totalmem()],pairs,results,sessions},null,2));
 }
