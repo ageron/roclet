@@ -1,46 +1,28 @@
 import pf.Engine
-import pf.Port
+import Workbench
 import pf.Html
 import Toolbar
 import Dialogs
 
-## The two editor slots keep their DOM identity across activation and resize.
-## Only tab summaries cross this boundary. Editor buffers stay in CodeMirror.
+## Tabs and menus observe the same panel facts in a single Signals state.
 Studio := [].{
-	Tab : {
-		title : Str,
-		status : Str,
-		label : Str,
-	}
-	Layout : {
-		mode : Str,
-		active : Str,
-		left : Tab,
-		right : Tab,
-	}
-	Ports : { layout : Port.Subscription({}, Layout), activate : Port.Command(Str) }
-	ports : Ports
-	ports = {
-		layout: Port.subscription({ name: "roclet/studio/layout", delivery: Latest }),
-		activate: Port.command({ name: "roclet/studio/activate" }),
-	}
+	State : Toolbar.State
+	Ctx : Toolbar.Ctx
 
-	Model : { layout : Layout, activate : Engine.Outbox(Str) }
-	Ctx : Engine.In(Engine.Root, Model)
-	State : Engine.State(Ctx, Model)
-
-	empty_tab : Tab
-	empty_tab = { title: "", status: "idle", label: "" }
-
-	initial : Model
-	initial = {
-		layout: {
-			mode: "single",
-			active: "left",
-			left: Studio.empty_tab,
-			right: Studio.empty_tab,
-		},
-		activate: Engine.outbox({}),
+	summary : Toolbar.Panel -> { title : Str, status : Str, label : Str }
+	summary = |p| {
+		dot = Workbench.status({
+			unsaved: !Workbench.transform(1, p.save_status).is_empty(),
+			busy: p.busy,
+			failed: !Workbench.transform(3, p.status).is_empty(),
+		})
+		(status, label) = match dot {
+			Idle => ("idle", "")
+			Running => ("running", "running")
+			Attention => ("attention", "needs attention")
+			Unsaved => ("unsaved", "not saved")
+		}
+		{ title: p.title, status, label }
 	}
 
 	Slot : [Left, Right]
@@ -51,12 +33,8 @@ Studio := [].{
 		Right => "right"
 	}
 
-	select : Model, Slot -> Model
-	select = |model, slot| if model.layout.mode == "tabs" {
-		{ ..model, activate: model.activate.post(slot_name(slot)) }
-	} else {
-		model
-	}
+	select : Toolbar.Model, Slot -> Toolbar.Model
+	select = |model, slot| Toolbar.dispatch(model, { id: "activate", value: slot_name(slot) })
 
 	destination : Slot, Str -> Slot
 	destination = |slot, key| match key {
@@ -70,9 +48,9 @@ Studio := [].{
 	tab = |state, side| {
 		slot = slot_name(side)
 		model = state.signal()
-		summary = model.map(|m| if (side == Left) m.layout.left else m.layout.right)
-		selected = model.map(|m| m.layout.active == slot)
-		name = summary.map(|t| if (t.label.is_empty()) t.title else "${t.title}, ${t.label}")
+		facts = model.map(|m| Studio.summary(if (side == Left) m.workspace.left else m.workspace.right))
+		selected = model.map(|m| m.workspace.active == slot)
+		name = facts.map(|t| if (t.label.is_empty()) t.title else "${t.title}, ${t.label}")
 		keys = Engine.Keymap.prevent(["Home", "End", "ArrowLeft", "ArrowRight"].map(Engine.Chord.plain))
 		Engine.element(
 			"button",
@@ -89,8 +67,8 @@ Studio := [].{
 				Engine.on_key({ keymap: Engine.const(keys) }, state.set_value(|m, key| Studio.select(m, Studio.destination(side, key.key)))),
 			],
 			[
-				Engine.element("span", [Engine.class("tab-dot"), Engine.attr("aria-hidden", "true"), Engine.attr_s("data-state", summary.map(|t| t.status))], []),
-				Engine.element("span", [Engine.class("tab-title")], [Engine.text_s(summary.map(|t| t.title))]),
+				Engine.element("span", [Engine.class("tab-dot"), Engine.attr("aria-hidden", "true"), Engine.attr_s("data-state", facts.map(|t| t.status))], []),
+				Engine.element("span", [Engine.class("tab-title")], [Engine.text_s(facts.map(|t| t.title))]),
 			],
 		)
 	}
@@ -98,7 +76,13 @@ Studio := [].{
 	view : State -> Engine.Elem(Ctx)
 	view = |state| {
 		model = state.signal()
-		mode = model.map(|m| m.layout.mode)
+		mode = model.map(
+			|m| match Workbench.layout(m.workspace.count, m.workspace.narrow) {
+				Single => "single"
+				Tabs => "tabs"
+				Columns => "columns"
+			},
+		)
 		Html.div(
 			"studio-body",
 			[
@@ -123,17 +107,6 @@ Studio := [].{
 					],
 					[],
 				),
-				Engine.watch(
-					Engine.const({}),
-					|_| [Studio.ports.layout.ask({})],
-					state.on_result(
-						|current, _, result| match result {
-							Ok(layout) => { ..current, layout }
-							Err(_) => current
-						},
-					),
-				),
-				Engine.on_post(model.map(|m| m.activate), |slot| [Engine.command(Studio.ports.activate.send(slot))], Engine.ignore({})),
 			],
 		)
 	}
@@ -143,12 +116,11 @@ Studio := [].{
 		|| Html.div(
 			"studio",
 			[
-				Toolbar.root({}),
-				Engine.state(Studio.initial, Studio.view),
+				Engine.state(Toolbar.initial, |state| Engine.fragment([Toolbar.view(state), Studio.view(state)])),
 				Dialogs.view({}),
 			],
 		),
-	).with_ports(Toolbar.registrations.concat(Port.registrations(Studio.ports)))
+	).with_ports(Toolbar.registrations)
 }
 
 ## Both horizontal arrows move to the other tab in a two-panel layout.

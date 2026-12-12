@@ -1,3 +1,4 @@
+import Workbench
 import pf.Engine
 import pf.Html
 import pf.Port
@@ -17,37 +18,98 @@ Toolbar := [].{
 		can_open : Bool,
 		can_save_as : Bool,
 	}
+	Panel : {
+		notebook : Str,
+		title : Str,
+		status : Str,
+		save_status : Str,
+		busy : Bool,
+		format : Str,
+		mode : Str,
+		can_undo : Bool,
+		can_redo : Bool,
+	}
+	Workspace : {
+		left : Panel,
+		right : Panel,
+		active : Str,
+		count : U32,
+		narrow : Bool,
+		engine_details : Bool,
+		changing_format : Bool,
+		theme : Str,
+		can_open : Bool,
+		can_save_as : Bool,
+	}
 	Action : { id : Str, value : Str }
-	Ports : { snapshot : Port.Subscription({}, Snapshot), action : Port.Command(Action) }
+	Command : { id : Str, value : Str, slot : Str, notebook : Str }
+	Ports : { workspace : Port.Subscription({}, Workspace), action : Port.Command(Command) }
 	ports : Ports
 	ports = {
-		snapshot: Port.subscription({ name: "roclet/toolbar/state", delivery: Latest }),
-		action: Port.command({ name: "roclet/toolbar/action" }),
+		workspace: Port.subscription({ name: "roclet/studio/workspace", delivery: Latest }),
+		action: Port.command({ name: "roclet/studio/command" }),
 	}
 	registrations = Port.registrations(Toolbar.ports)
 
-	Model : { snapshot : Snapshot, action : Engine.Outbox(Action) }
+	Model : { workspace : Workspace, snapshot : Snapshot, action : Engine.Outbox(Command) }
 	Ctx : Engine.In(Engine.Root, Model)
 	State : Engine.State(Ctx, Model)
 	Control : Engine.Elem(Ctx)
 	Attribute : Engine.Attr(Ctx)
 
+	empty : Panel
+	empty = {
+		notebook: "",
+		title: "",
+		status: "",
+		save_status: "",
+		busy: False,
+		format: "roc",
+		mode: "notebook",
+		can_undo: False,
+		can_redo: False,
+	}
+
+	start : Workspace
+	start = {
+		left: Toolbar.empty,
+		right: Toolbar.empty,
+		active: "left",
+		count: 1,
+		narrow: False,
+		engine_details: False,
+		changing_format: False,
+		theme: "system",
+		can_open: False,
+		can_save_as: False,
+	}
+
+	panel : Workspace -> Panel
+	panel = |w| if (w.active == "right") w.right else w.left
+
+	snapshot_of : Workspace -> Snapshot
+	snapshot_of = |w| {
+		target = Toolbar.panel(w)
+		{
+			title: target.title,
+			two: w.count == 2,
+			engine_details: w.engine_details,
+			format: target.format,
+			changing_format: w.changing_format,
+			mode: target.mode,
+			theme: w.theme,
+			save_status: target.save_status,
+			can_undo: target.can_undo,
+			can_redo: target.can_redo,
+			can_open: w.can_open,
+			can_save_as: w.can_save_as,
+		}
+	}
+
 	initial : Model
 	initial = {
-		snapshot: {
-			title: "",
-			two: False,
-			engine_details: False,
-			format: "roc",
-			changing_format: False,
-			mode: "notebook",
-			theme: "system",
-			save_status: "",
-			can_undo: False,
-			can_redo: False,
-			can_open: False,
-			can_save_as: False,
-		},
+		workspace: Toolbar.start,
+		snapshot: Toolbar.snapshot_of(Toolbar.start),
 		action: Engine.outbox({}),
 	}
 
@@ -55,10 +117,10 @@ Toolbar := [].{
 	effects = |state| [
 		Engine.watch(
 			Engine.const({}),
-			|_| [Toolbar.ports.snapshot.ask({})],
+			|_| [Toolbar.ports.workspace.ask({})],
 			state.on_result(
 				|current, _, result| match result {
-					Ok(snapshot) => { ..current, snapshot }
+					Ok(workspace) => { ..current, workspace, snapshot: Toolbar.snapshot_of(workspace) }
 					Err(_) => current
 				},
 			),
@@ -69,18 +131,27 @@ Toolbar := [].{
 	pressed : Bool -> Str
 	pressed = |active| if (active) "true" else "false"
 
+	## Commands name the panel and notebook that rendered the control.
+	## The host checks the binding synchronously before invoking a browser API.
+	dispatch : Model, Action -> Model
+	dispatch = |current, { id, value }| {
+		w = current.workspace
+		s = current.snapshot
+		notebook = Toolbar.panel(w).notebook
+		page = match id {
+			"activate" | "open-side" | "close-side" | "engine-details" | "shortcuts" | "offline" | "theme" => True
+			_ => False
+		}
+		if (id == "activate" and Workbench.layout(w.count, w.narrow) != Tabs) return current
+		if (id == "undo" and !s.can_undo or id == "redo" and !s.can_redo) return current
+		if (id == "format" and (s.changing_format or s.format == value)) return current
+		action = if (notebook.is_empty() and !page) "unavailable" else id
+		snapshot = if (action == "format") { ..s, changing_format: True } else s
+		{ ..current, snapshot, action: current.action.post({ id: action, value, slot: w.active, notebook }) }
+	}
+
 	click : State, Action -> Attribute
-	click = |state, { id, value }| Engine.on_click(
-		state.update(
-			|current| {
-				if (id == "format" and (current.snapshot.changing_format or current.snapshot.format == value)) return current
-				# Lock both choices in the click turn. Latest may coalesce a
-				# quick conversion's pending and completed snapshots.
-				snapshot = if (id == "format") { ..current.snapshot, changing_format: True } else current.snapshot
-				{ snapshot, action: current.action.post({ id, value }) }
-			},
-		),
-	)
+	click = |state, action| Engine.on_click(state.update(|current| Toolbar.dispatch(current, action)))
 
 	Button := {
 		id : Str,
@@ -475,7 +546,4 @@ Toolbar := [].{
 			].concat(Toolbar.effects(state)),
 		)
 	}
-
-	root : {} -> Engine.Elem(Engine.Root)
-	root = |_| Engine.state(Toolbar.initial, Toolbar.view)
 }

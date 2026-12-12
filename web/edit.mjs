@@ -15,7 +15,7 @@ import { CompilerHighlighter } from './roc-highlighting.mjs';
 import { DraftStore } from './edit-store.mjs';
 import { PackagePrompts } from './package-dialog.mjs';
 import { NotebookPanel, closeMenus, showHelp } from './notebook-panel.mjs';
-import { Workbench, clonePanel, examples, exampleTitle, parseLayout, openDecision, statusDot, engineDetailsKey, readPreference, writePreference } from './workbench.mjs';
+import { Workbench, clonePanel, examples, exampleTitle, parseLayout, openDecision, engineDetailsKey, readPreference, writePreference } from './workbench.mjs';
 const $ = id => document.getElementById(id);
 function resetGistLink(prefix) {
   const link = $(prefix + '-link');
@@ -106,47 +106,22 @@ async function refreshLibrary() {
 }
 let changingFormat = false;
 function reflectHeader(reason) {
-  publishToolbar(active(), { two: !!bench.right, engineDetails: preferences.engineDetails, serverProject, changingFormat });
+  publishToolbar(bench, { engineDetails: preferences.engineDetails, serverProject, changingFormat });
   if (!active().notebook.result) $('generated').textContent = '';
   if (reason === 'saved' || reason === 'activate') void refreshLibrary();
 }
 
-// Never send document text to the layout subscription. In the wide layout
-// the tab strip is hidden, so changes inside a notebook need no tab update.
 function studioPorts() {
-  let publish, previous;
-  const summary = panel => {
-    if (!panel) return {title:'', status:'idle', label:''};
-    const {state, label} = statusDot(panel.notebook);
-    return {title:panel.title, status:state, label};
+  toolbarActions.activate = slot => {
+    bench.activate(bench.panel(slot));
+    $(slot + '-tab').focus();
   };
-  function onLayout({mode, left, right, active}) {
-    const tabs = mode === 'tabs';
-    const layout = {mode, active:tabs && active === right ? 'right' : 'left',
-      left:summary(tabs && left), right:summary(tabs && right)};
-    if (previous && previous.mode === mode && previous.active === layout.active &&
-        ['left','right'].every(slot => previous[slot].title === layout[slot].title &&
-          previous[slot].status === layout[slot].status)) return;
-    previous = layout;
-    publish?.(layout);
-  }
-  return {onLayout, ports:{
-    ...toolbarPorts,
-    'roclet/studio/layout': {
-      subscribe: (_, {emit}) => {
-        publish = emit;
-        if (previous) emit(previous);
-        return () => { publish = undefined; };
-      },
-    },
-    'roclet/studio/activate': {
-      command: slot => {
-        if (bench.mode !== 'tabs') return;
-        bench.activate(bench.panel(slot));
-        $(slot + '-tab').focus();
-      },
-    },
-  }};
+  toolbarActions.unavailable = () => {
+    closeMenus();
+    active().notice('Choose a notebook for this panel first, or close it.');
+  };
+  const onLayout = workspace => publishToolbar(workspace, {engineDetails:preferences.engineDetails,serverProject,changingFormat});
+  return {onLayout,ports:toolbarPorts};
 }
 async function openSideDialog() {
   closeMenus();
@@ -234,20 +209,12 @@ function bind() {
   toolbarActions['attachments']=()=>{closeMenus();void active().perform(()=>attachmentDialog.open(active()));};
   const perform = work => active().perform(work);
   const notebook = () => active().notebook;
-  // A panel that was refused a document has none; only page-level commands apply.
-  const pageCommands = new Set(['open-side', 'close-side', 'engine-details', 'shortcuts', 'offline']);
-  document.querySelector('.header-menus').addEventListener('click', event => {
-    const control = event.target.closest('button,input,select');
-    if (!control || active().notebook.state || pageCommands.has(control.id) || control.closest('#theme')) return;
-    event.preventDefault(); event.stopPropagation(); closeMenus(); active().notice('Choose a notebook for this panel first, or close it.');
-  }, true);
   toolbarActions['notebook-view'] = () => active().setMode('notebook');
   toolbarActions['source-view'] = () => active().setMode('source');
   // Format choices are disabled while a conversion runs; the model keeps the
   // original format and source when diagnostics prevent it.
   toolbarActions.format = format => {
     const target = active();
-    if (changingFormat || format === target.notebook.state.format) return;
     changingFormat = true;
     reflectHeader('format');
     void target.perform(async () => {
