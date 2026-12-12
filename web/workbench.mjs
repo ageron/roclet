@@ -115,7 +115,9 @@ export class Workbench {
   constructor({ createPanel, store, onChange = () => {}, onLayout = () => {}, narrow = null, history = globalThis.history, location = globalThis.location, document: page = globalThis.document, fetch = globalThis.fetch?.bind(globalThis) }) {
     Object.assign(this, { createPanel, store, onChange, onLayout, narrow, history, location, page, fetch });
     this.panels = []; this.active = null; this.holdScheduling = false;
-    narrow?.addEventListener?.('change', () => this.layout());
+    this.opening = new Map();
+    this.resize = () => this.layout();
+    narrow?.addEventListener?.('change', this.resize);
   }
   get left() { return this.panels[0] ?? null; }
   get right() { return this.panels[1] ?? null; }
@@ -129,6 +131,11 @@ export class Workbench {
     // Each panel saves through its own DraftStore instance, so even a bypassed
     // same-notebook check surfaces as the existing conflict message.
     const store = slot === 'left' ? this.store : await this.store.fork();
+    if (this.disposed || this.panel(slot)) {
+      if (store !== this.store) store.close?.();
+      if (this.disposed) throw new DOMException('Workbench closed', 'AbortError');
+      return this.panel(slot);
+    }
     const panel = this.createPanel({ slot, prefix: slot === 'left' ? '' : 'right-', store, onActivate: target => this.activate(target), onChange: (target, reason) => this.changed(target, reason) });
     panel.slot = slot; this.panels.push(panel); this.active ??= panel;
     this.layout();
@@ -139,6 +146,7 @@ export class Workbench {
     this.active = panel; this.layout(); this.onChange(panel, 'activate');
   }
   changed(panel, reason) {
+    if (this.disposed || !this.panels.includes(panel)) return;
     this.layout();
     if (reason === 'document') this.writeUrl();
     if (panel === this.active) this.onChange(panel, reason);
@@ -166,18 +174,32 @@ export class Workbench {
   }
   // Every path that opens a document in a panel comes through here. A new
   // panel stays in its loading state until its first document is rendered.
-  async open(slot, request, { focus = true } = {}) {
+  async open(slot, request, options = {}) {
+    const id = request.id ?? request.record?.id;
+    // Reserve both the slot and the requested document before the first
+    // asynchronous store access. Live ids alone miss two concurrent opens.
+    if (this.opening.has(slot) || openDecision(Object.fromEntries(this.opening), slot, id).action === 'refuse') {
+      (this.panel(slot) ?? this.left)?.notice('A notebook is still opening. Try again when it finishes.');
+      return;
+    }
+    this.opening.set(slot, id);
+    try { return await this.#open(slot, request, id, options); }
+    finally { this.opening.delete(slot); }
+  }
+  async #open(slot, request, id, { focus = true }) {
     let panel = this.panel(slot);
     const created = !panel;
-    if (request.id != null) {
-      const decision = openDecision(this.ids(), slot, request.id);
+    if (id != null) {
+      const decision = openDecision(this.ids(), slot, id);
       if (decision.action === 'noop') { this.activate(panel); return panel; }
       if (decision.action === 'refuse') { panel ??= await this.addPanel(slot); this.refuse(panel, decision.other); await this.reveal(panel); return panel; }
     }
     panel ??= await this.addPanel(slot);
     try { await this.load(panel, request); }
     catch (error) { if (error.name !== 'AbortError') (panel.report ?? (e => panel.notice(e.message))).call(panel, error); }
+    if (!this.panels.includes(panel) || this.disposed) return;
     await this.reveal(panel);
+    if (!this.panels.includes(panel) || this.disposed) return;
     this.layout(); this.writeUrl();
     if (created && focus) { this.activate(panel); panel.focus(); }
     return panel;
@@ -187,11 +209,22 @@ export class Workbench {
     try { await panel.reveal?.({ schedule: !this.holdScheduling }); }
     catch (error) { if (error.name !== 'AbortError') panel.notice(error.message); }
   }
+  // Browser handles outlive a dialog or a tab. Revalidate the Roc ticket
+  // at commit time, even after a same-id reopen or discard.
+  guard(panel) {
+    const stamp = panel.notebook.captureGuard();
+    return () => {
+      if (this.disposed || !this.panels.includes(panel) || !panel.notebook.isCurrent(stamp)) {
+        throw new DOMException('The notebook changed. Try again.', 'AbortError');
+      }
+    };
+  }
   async load(panel, request) {
-    const notebook = panel.notebook, current = !!notebook.state;
+    const notebook = panel.notebook, current = !!notebook.state, check = this.guard(panel);
     if (request.id != null) {
       if (!current) return notebook.initialize({ id: request.id });
       const record = await panel.store.get(request.id);
+      check();
       if (!validDraft(record)) throw new Error('This notebook is unavailable in this browser.');
       return notebook.replace(record);
     }
@@ -202,6 +235,7 @@ export class Workbench {
       if (!entry) throw new Error('Unknown example.');
       if (entry[0].startsWith('https://gist.github.com/')) {
         const record = await loadGist(entry[0], {fetch:this.fetch});
+        check();
         record.title = exampleTitle(request.example);
         if (current) await notebook.replace(record); else await notebook.initialize({record});
         await notebook.mode('notebook');
@@ -217,11 +251,13 @@ export class Workbench {
           const response=await this.fetch(file.url);if(!response.ok)throw new Error('Example attachment is unavailable.');
           return attachment(file.path,await response.blob());
         }));
+        check();
         if(current)await notebook.replace(record);else await notebook.initialize({record});
         await notebook.mode('notebook');
         panel.notice('Opened an editable notebook with its CSV attachment. Use File → Attachments to inspect or replace the data.');
         return;
       }
+      check();
       if (current) await notebook.open(source, entry[1]);
       else { await notebook.initialize({ record: openedDraft(source, entry[1]) }); await notebook.mode('notebook'); }
       panel.notice('Opened your own editable copy. Download a copy to keep your changes.');
@@ -305,6 +341,9 @@ export class Workbench {
   }
   unsaved() { return this.panels.some(panel => panel.notebook.state && !panel.notebook.savedCurrent); }
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.narrow?.removeEventListener?.('change', this.resize);
     for (const panel of this.panels) { panel.dispose(); if (panel.store !== this.store) panel.store.close?.(); }
   }
 }
