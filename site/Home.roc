@@ -3,20 +3,20 @@ import pf.Html
 import pf.Port
 import pf.Web
 import Landing
+import Routes
 
 Home := [].{
 	Recent : {
 		id : Str,
 		title : Str,
-		href : Str,
+		version_one : Bool,
+		has_cells : Bool,
 		edited : Str,
 		date_time : Str,
 	}
-	ProjectEntry : { path : Str, href : Str }
 	Project : [
 		NoProject,
-		OpenProjectFile(Str),
-		ProjectFiles({ root : Str, entries : List(ProjectEntry) }),
+		ProjectFiles({ root : Str, entries : List(Str), initial : Str, home : Bool }),
 		ProjectFailed(Str),
 	]
 	Navigation : { href : Str, replace : Bool }
@@ -131,11 +131,11 @@ Home := [].{
 	file_opened : Model, Engine.File, Try(OpenResult, Port.Error) -> Model
 	file_opened = |model, _, result| match result {
 		# Back can restore this exact instance, without calling initial again.
-		Ok(Opened(href)) => {
+		Ok(Opened(id)) => {
 			..model,
 			opening: False,
 			open_status: "",
-			navigate: model.navigate.post({ href, replace: False }),
+			navigate: model.navigate.post({ href: Routes.editor(Notebook, id), replace: False }),
 		}
 		Ok(OpenFailed(message)) => { ..model, opening: False, open_status: message }
 		Err(_) => {
@@ -155,10 +155,9 @@ Home := [].{
 				|_| [Home.ports.list.ask({})],
 				state.on_result(
 					|current, _, result| match result {
-						Ok(recents) => {
-							..current,
-							recents,
-							recent_status: Home.recent_status(recents),
+						Ok(rows) => {
+							recents = rows.keep_if(|row| row.version_one and row.has_cells and !row.id.is_empty())
+							{ ..current, recents, recent_status: Home.recent_status(recents) }
 						}
 						Err(_) => {
 							..current,
@@ -175,7 +174,10 @@ Home := [].{
 				|_| [Home.ports.project.ask({})],
 				state.on_result(
 					|current, _, result| match result {
-						Ok(OpenProjectFile(href)) => { ..current, navigate: current.navigate.post({ href, replace: True }) }
+						Ok(ProjectFiles(files)) if !files.home and !files.initial.is_empty() and !current.opening => {
+							..current,
+							navigate: current.navigate.post({ href: Routes.editor(Project, files.initial), replace: True }),
+						}
 						Ok(project) => { ..current, project }
 						Err(_) => { ..current, project: ProjectFailed("Could not list project notebooks.") }
 					},
@@ -294,7 +296,7 @@ Home := [].{
 									[
 										Engine.element(
 											"a",
-											[Html.href_s(row.field(|recent| Home.checked_href(recent.href)))],
+											[Html.href_s(row.field(|recent| Home.checked_href(Routes.editor(Notebook, recent.id))))],
 											[
 												Engine.element(
 													"span",
@@ -386,12 +388,12 @@ Home := [].{
 							[Engine.class("recent-list")],
 							[
 								Engine.each(
-									entries.map(|list| Engine.Rows.distinct(list, |entry| entry.path)),
+									entries.map(|list| Engine.Rows.distinct(list, |path| path)),
 									|row| Engine.element(
 										"li",
 										[],
 										[
-											Engine.element("a", [Html.href_s(row.field(|entry| Home.checked_href(entry.href)))], [Engine.text_s(row.key())]),
+											Engine.element("a", [Html.href_s(row.key().map(|path| Home.checked_href(Routes.editor(Project, path))))], [Engine.text_s(row.key())]),
 										],
 									),
 								),

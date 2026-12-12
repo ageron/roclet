@@ -94,7 +94,7 @@ json = |value| (PortJson.encode(value) ?? crash "message too deep").json
 recent : U64, Str -> Home.Recent
 recent = |i, title| {
 	id = (1000000 + i).to_str()
-	{ id, title, href: "web/edit.html?notebook=${id}", edited: "Edited ${id}", date_time: "2026-12-12" }
+	{ id, title, version_one: True, has_cells: True, edited: "Edited ${id}", date_time: "2026-12-12" }
 }
 
 recents : U64 -> List(Home.Recent)
@@ -106,10 +106,10 @@ project = |n| {
 		List.with_capacity(n),
 		|list, i| {
 			path = "sub/${(1000000 + i).to_str()}.roc"
-			list.append({ path, href: "web/edit.html?file=${path}" })
+			list.append(path)
 		},
 	)
-	ProjectFiles({ root: "/project", entries })
+	ProjectFiles({ root: "/project", entries, initial: "", home: False })
 }
 
 load = |screen, rows| apply(run(answer(screen.page, request(screen.fx, "list-recents"), json(rows))), screen.dom)
@@ -131,7 +131,7 @@ check_rows = |dom, all, expanded, busy| {
 		row = child(dom, list, i)
 		link = child(dom, row, 0)
 		title = if (item.title.is_empty()) "Untitled" else item.title
-		if Dom.attr_of(Dom.node(dom, link), "href") != item.href or Dom.text_of(dom, child(dom, child(dom, link, 0), 0)) != title {
+		if Dom.attr_of(Dom.node(dom, link), "href") != "web/edit.html?notebook=${item.id}" or Dom.text_of(dom, child(dom, child(dom, link, 0), 0)) != title {
 			crash "wrong recent title or URL"
 		}
 		time = child(dom, child(dom, link, 0), 1)
@@ -176,9 +176,11 @@ history = |{ count, choice, title }| {
 		if !Dom.text_of(loaded.dom, element(loaded.dom, "recent-status")).starts_with("No recent") {
 			crash "empty status"
 		}
-		unsafe = { ..recent(0, title), href: "javascript:alert(1)" }
-		if Dom.by_attr(load(start({}), [unsafe]).dom, "href", unsafe.href).is_ok() {
-			crash "unsafe recent URL"
+		row = recent(0, title)
+		unsafe = { ..row, id: "x&new=1" }
+		test = load(start({}), [{ ..row, id: "" }, { ..row, version_one: False }, { ..row, has_cells: False }, unsafe])
+		if Dom.node(test.dom, element(test.dom, "recents")).kids.len() != 1 or Dom.by_attr(test.dom, "href", "web/edit.html?notebook=x%26new%3D1").is_err() {
+			crash "invalid recent accepted or id unescaped"
 		}
 		return Fuzz.keep
 	}
@@ -258,7 +260,9 @@ projects = |n| {
 	if Dom.by_attr((resolve("\"NoProject\"")).dom, "id", "project-heading").is_ok() {
 		crash "unexpected project"
 	}
-	navigation((resolve("{\"OpenProjectFile\":\"web/edit.html?file=x.roc\"}")).fx, "web/edit.html?file=x.roc", True)
+	initial : Home.Project
+	initial = ProjectFiles({ root: "/", entries: [], initial: "x&new=1.roc", home: False })
+	navigation((resolve(json(initial))).fx, "web/edit.html?file=x%26new%3D1.roc", True)
 	for reply in ["{\"ProjectFailed\":\"offline\"}", "null"] {
 		message = resolve(reply).dom
 		section = Dom.by_attr(message, "aria-labelledby", "project-heading") ?? crash "missing failure"
@@ -283,12 +287,14 @@ projects = |n| {
 	for i in (0.U64).until(n) {
 		a = child(dom, child(dom, list, i), 0)
 		path = "sub/${(1000000 + i).to_str()}.roc"
-		if Dom.text_of(dom, a) != path or Dom.attr_of(Dom.node(dom, a), "href") != "web/edit.html?file=${path}" {
+		if Dom.text_of(dom, a) != path or Dom.attr_of(Dom.node(dom, a), "href") != "web/edit.html?file=sub%2F${(1000000 + i).to_str()}.roc" {
 			crash "project link"
 		}
 	}
-	bad = resolve("{\"ProjectFiles\":{\"root\":\"/\",\"entries\":[{\"path\":\"unsafe\",\"href\":\"javascript:alert(1)\"}]}}").dom
-	if Dom.by_attr(bad, "href", "javascript:alert(1)").is_ok() {
+	manual : Home.Project
+	manual = ProjectFiles({ root: "/", entries: ["unsafe&new=1.roc"], initial: "startup.roc", home: True })
+	bad = resolve(json(manual)).dom
+	if Dom.by_attr(bad, "href", "web/edit.html?file=unsafe%26new%3D1.roc").is_err() {
 		crash "unsafe project URL"
 	}
 	Fuzz.keep
@@ -338,7 +344,7 @@ files_test = |suffix| {
 		}
 		retry = choose(failed)
 		next = request(retry.fx, "open-file")
-		success = apply(run(answer(retry.page, next, "{\"Opened\":\"web/edit.html?notebook=x\"}")), retry.dom)
+		success = apply(run(answer(retry.page, next, "{\"Opened\":\"x\"}")), retry.dom)
 		navigation(success.fx, "web/edit.html?notebook=x", False)
 		# A cached page gets a pageshow subscription event, not a fresh mount.
 		back = refresh(success, request(initial.fx, "refresh"))
@@ -350,7 +356,7 @@ files_test = |suffix| {
 		if again == next {
 			crash "reused completed file request"
 		}
-		navigation(apply(run(answer(reopened.page, again, "{\"Opened\":\"web/edit.html?notebook=y\"}")), reopened.dom).fx, "web/edit.html?notebook=y", False)
+		navigation(apply(run(answer(reopened.page, again, "{\"Opened\":\"y\"}")), reopened.dom).fx, "web/edit.html?notebook=y", False)
 	}
 	Fuzz.keep
 }
@@ -414,7 +420,7 @@ setup = |op, n| match op {
 			_ => {
 				path = "a".repeat(n)
 				value : Home.Project
-				value = ProjectFiles({ root: "/", entries: [{ path, href: "web/edit.html?file=${path}" }] })
+				value = ProjectFiles({ root: "/", entries: [path], initial: "", home: False })
 				answer(s.page, request(s.fx, "project"), json(value))
 			}
 		}
