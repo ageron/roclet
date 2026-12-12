@@ -457,6 +457,63 @@ CellsSpec := [].{
 		Fuzz.keep
 	}
 
+	## A native Roc notebook keeps the payload in the journal. In Wasm the
+	## same operation stores a handle to an immutable record and editor tree.
+	Version : {
+		text : Str,
+		selection : List(U32),
+		width : U32,
+		module_source : Str,
+	}
+
+	replay : List(U8) -> Fuzz.Outcome
+	replay = |events| {
+		if (events.len() > 96) return Fuzz.reject
+		var $live = { text: "A\r\n🙂B", selection: [4.U32, 2], width: 5.U32, module_source: "width = 5" }
+		empty : Document.History(Version)
+		empty = { past: [], future: [] }
+		var $journal = empty
+		# An independent linear tape truncates at the cursor on a new edit.
+		var $tape = [$live]
+		var $cursor = 0.U64
+		var $writes = 0.U64
+		for event in events {
+			choice = event % 5
+			before = $live
+			if choice < 3 {
+				next = match choice {
+					0 => { ..before, width: event.to_u32() }
+					1 => { ..before, text: before.text.concat("é"), selection: [0, 1] }
+					_ => { ..before, module_source: "width = ${event.to_str()}" }
+				}
+				(updated, _) = Document.move($journal, Remember(before))
+				$journal = updated
+				$live = next
+				$tape = $tape.take_first($cursor + 1).append(next)
+				$cursor = $cursor + 1
+				$writes = $writes + 1
+			} else {
+				back = choice == 3
+				(updated, restore) = Document.move($journal, if (back) Back(before) else Forward(before))
+				$journal = updated
+				possible = if (back) $cursor != 0 else $cursor + 1 < $tape.len()
+				match restore {
+					Stay => if possible { crash "lost history entry" }
+					Restore(version) => {
+						if (!possible) crash "unexpected history movement"
+						$live = version
+						$cursor = if (back) $cursor - 1 else $cursor + 1
+						$writes = $writes + 1
+					}
+				}
+			}
+			if ($tape.get($cursor) != Ok($live)) crash "wrong text, selection, input or project restored"
+			if ($journal.past.len() != $cursor or $journal.future.len() + 1 + $cursor != $tape.len()) crash "wrong command availability"
+		}
+		if ($writes > events.len()) crash "duplicated effect"
+		Fuzz.keep
+	}
+
 	typing : U64 -> List(U32)
 	typing = |n| {
 		var $turn = initial_draft
@@ -472,6 +529,7 @@ CellsSpec := [].{
 	sizes = [256, 512, 1024, 2048, 4096]
 
 	suite = [
+		Fuzz.target_with({ name: "document-history", generator: Fuzz.list(Fuzz.u8, 96), examples: [Fuzz.example({ name: "module-slider-undo-redo", revision: "1", make: || [2.U8, 5, 10, 1, 3, 3, 4, 1, 4] })], test: replay, show: Str.inspect }),
 		Fuzz.target_with({ name: "document-writes", generator: Fuzz.u8, examples: [Fuzz.example({ name: "older-first", revision: "1", make: || 0.U8 }), Fuzz.example({ name: "newer-first", revision: "1", make: || 1.U8 })], test: transactions, show: Str.inspect }),
 		Bench.workload({ name: "document-Typing", cases: sizes, setup: |n| n, run: typing, max_growth: Linear }),
 		Fuzz.target_with({

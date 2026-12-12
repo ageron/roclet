@@ -15,7 +15,7 @@ required_properties = {
     "toolbar", "formats-views", "panel-status", "panel-cards", "panel-results", "panel-commands",
     "history", "projects", "files", "refresh",
     "editor-motion", "editor-completion", "editor-text", "editor-shortcuts", "editor-columns",
-    "document-writes", "notebook-transitions", "workbench-close",
+    "document-history", "document-writes", "notebook-transitions", "workbench-close",
     "cell-selection", "cell-history", "cell-structure", "cell-clipboard", "cell-replies", "cell-lifecycle", "cell-attachments",
     "session-receipts", "session-fairness", "session-events", "session-prompts", "session-packages",
     "snippet-prepare", "snippet-picker", "source-positions",

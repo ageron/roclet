@@ -12,7 +12,7 @@ import {cells as cellPlan} from './roc.mjs';
 // Blob, worker, clock and IndexedDB handles used to fulfil its effects.
 const TRIM = 12, BEGIN = 16, SUMMARY = 19, DRAFT = 24;
 const PREVIEW = 15, PUBLISH = 16;
-const WRITE = 108, VIEW = 109;
+const WRITE = 108, VIEW = 109, HISTORY = 112, FORGET = 5;
 const EDIT_CELL=1, EDIT_SOURCE=2, EDIT_PREAMBLE=3, SET_INPUT=4, TITLE=5, CELLS=6, SNIPPET=7, REPLACE_SOURCE=8, PROJECT=9, ATTACHMENTS=10;
 const reasons=['document','edit','input','project','attachments'];
 const LOAD = 0, TRAVEL = 2, TRIMMED = 3, END_GROUP = 4, SAVE = 5, SETTLED = 6;
@@ -20,7 +20,7 @@ const DOWNLOAD = 7, KEEP = 8, GUARD = 9, MODE = 10, SHOWN = 11, FORMAT = 12, CON
 const SCHEDULE = 14, FINISH = 15, AUTO = 16, FIRE = 17, CANCEL_TIMER = 18, RESUME = 19, EVALUATE = 20;
 const INSPECT = 21, ABORT = 22, FINISHED = 23, DISPATCHED = 24, RECEIVED = 25, PUBLISHED = 26;
 const STOP = 27, DISPOSE = 28;
-const NONE = 0, CHECKPOINT = 1, FORWARD = 4, SAVED = 5, FAILED = 6, ALLOW = 7;
+const NONE = 0, CHECKPOINT = 1, SAVED = 5, FAILED = 6, ALLOW = 7;
 const RENDER_SOURCE = 10, PARSE_CELLS = 11, RESTORE = 12, RENDER_CACHED = 17;
 const CANCEL = 1, LATER = 2, NOW = 3, RUN = 4, CHECK = 5;
 
@@ -97,12 +97,15 @@ export class Notebook {
   #inputConflict = false;
   #epoch = 0;
   #epochs = new WeakMap();
+  #versions = new Map();
+  #timeline = [0];
+  #handle = 0;
   #deferredSave;
   constructor(bytes, store, { session = new DocumentSession(bytes), debounce = 550, timeout = 15000, onChange = () => {}, loadPackage, deferScheduling = false } = {}) {
     this.store = store; this.session = session; this.debounce = debounce; this.timeout = timeout; this.onChange = onChange;
     this.loadPackage = loadPackage;
     this.#token = [+deferScheduling];
-    this.state = null; this.result = null; this.history = []; this.future = [];
+    this.state = null; this.result = null;
     this.lastChecked = null;
     this.status = 'Ready'; this.saveStatus = 'Not saved yet'; this.saveChain = Promise.resolve();
     this.interactionId=0; this.historySizes=new WeakMap(); this.presentation=null;
@@ -131,7 +134,7 @@ export class Notebook {
     this.state = record;
     const {timer} = this.#step(LOAD, record.revision, +!!record.autoRun, ...viewOf(record));
     this.#applyTimer(timer);
-    this.history = []; this.future = []; this.otherFormat = null;
+    this.#versions.clear(); this.#timeline = [0]; this.otherFormat = null;
     this.interaction = null; this.lastPersist = null; this.group = null;
     this.lastChecked = null;
   }
@@ -281,9 +284,25 @@ export class Notebook {
     this.#cancelWorker(soft);
     this.result = null; this.status = 'Changed · results need updating';
   }
+  // The only ordered representation is Document.revise's opaque timeline.
+  // The map owns browser handles, including the shared attachment Blobs.
+  get history() { return this.#timeline.slice(1,1+this.#timeline[0]).reverse().map(id=>this.#versions.get(id)); }
+  get future() { return this.#timeline.slice(1+this.#timeline[0]).reverse().map(id=>this.#versions.get(id)); }
+  #revise(action, snapshot=this.state, drop=0) {
+    if (action!==FORGET) {
+      this.#epochs.set(snapshot,this.#epoch);
+      do { this.#handle = (this.#handle+1)>>>0 || 1; } while(this.#versions.has(this.#handle));
+      this.#versions.set(this.#handle,snapshot);
+    }
+    const [selected,...timeline]=cellPlan([HISTORY,action,action===FORGET ? drop : this.#handle,...this.#timeline]);
+    const restored=this.#versions.get(selected);
+    this.#timeline=timeline;
+    const live=new Set(timeline.slice(1));
+    for (const id of this.#versions.keys()) if (!live.has(id)) this.#versions.delete(id);
+    return restored;
+  }
   #checkpoint(snapshot = this.state) {
-    this.#epochs.set(snapshot,this.#epoch);
-    this.history.push(snapshot);
+    this.#revise(CHECKPOINT,snapshot);
     const sizes = this.history.map(record => {
       if (!this.historySizes.has(record)) {
         // Text is immutable. A conservative upper bound on JSON escaping
@@ -304,7 +323,7 @@ export class Notebook {
       return this.historySizes.get(record);
     });
     const [drop] = cellPlan([TRIM, ...sizes]);
-    if (drop) this.history.splice(0, drop);
+    if (drop) this.#revise(FORGET,null,drop);
   }
   // This call is synchronous. There is no second queue of unacknowledged
   // keystrokes. A retry carries the original generation/base/sequence tuple.
@@ -341,13 +360,18 @@ export class Notebook {
       input:JSON.stringify(payload.inputValues)};
     if (effect===CHECKPOINT) this.#checkpoint();
     if (renew) this.#epoch++;
-    this.group=group; this.groupAt=now; this.future=[]; this.otherFormat=null;
+    this.group=group; this.groupAt=now; this.otherFormat=null;
     this.#invalidate({soft:this.automaticActive});
     this.state=next;
     delete this.state.savedResults;
     this.interaction={id:++this.interactionId,revision:this.#projection.fields.revision,receivedAt:performance.now()};
-    trimAttachmentHistory(this.history,this.state);
-    if (this.history.length!==this.#projection.past) this.#step(TRIMMED,this.history.length);
+    if (op===ATTACHMENTS) {
+      const retained=this.history;
+      trimAttachmentHistory(retained,this.state);
+      const drop=this.#timeline[0]-retained.length;
+      if (drop) this.#revise(FORGET,null,drop);
+    }
+    if (this.#timeline[0]!==this.#projection.past) this.#step(TRIMMED,this.#timeline[0]);
     this.#commit(timer,reasons[reason],!!payload.source?.read || !!payload.preamble?.read);
     return {sequence:seq,revision:this.state.revision,duplicate:false};
   }
@@ -656,21 +680,20 @@ export class Notebook {
     this.otherFormat = before;
     this.state = {...this.state, source: converted.source, preamble: converted.preamble, metadata: converted.metadata,
       cells: converted.cells ? clone(converted.cells) : this.state.cells};
-    this.#checkpoint(before); this.#epoch++; this.future = []; this.group = null;
+    this.#checkpoint(before); this.#epoch++; this.group = null;
     if (this.history.length !== this.#projection.past) this.#step(TRIMMED, this.history.length);
     this.#commit(timer);
   }
   undo(redo = false, { editing = false } = {}) {
     this.#requireStable();
-    const snapshot = (redo ? this.future : this.history).at(-1);
+    const snapshot = this.#versions.get(this.#timeline[redo ? 1+this.#timeline[0] : 1]);
     const {effect, timer} = this.#step(TRAVEL, +redo, +editing, ...viewOf(snapshot));
     if (effect === NONE) return;
-    const [from, to] = effect === FORWARD ? [this.future, this.history] : [this.history, this.future];
-    this.#epochs.set(this.state,this.#epoch);
-    to.push(this.state);
+    const restored = this.#revise(effect);
+    if (restored!==snapshot) throw new Error('History receipt does not match the requested version.');
     if (this.#epochs.get(snapshot)!==this.#epoch) this.#epoch++;
     this.#invalidate();
-    this.state = Object.assign(copyRecord(from.pop()), {serverFile:this.state.serverFile});
+    this.state = Object.assign(copyRecord(restored), {serverFile:this.state.serverFile});
     this.group = null; this.otherFormat = null;
     this.#commit(timer);
   }

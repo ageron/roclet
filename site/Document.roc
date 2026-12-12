@@ -112,6 +112,47 @@ Document := [].{
 		_ => [0]
 	}
 
+	## The writer orders immutable version handles, newest first in each
+	## direction. The browser can release every payload absent from a receipt.
+	## A native replay can carry actual records instead of browser handles.
+	History(a) : { past : List(a), future : List(a) }
+	Movement(a) : [Remember(a), Back(a), Forward(a), Forget(U64)]
+
+	move : History(a), Movement(a) -> (History(a), [Restore(a), Stay])
+	move = |history, movement| match movement {
+		Remember(before) => ({ past: [before].concat(history.past.take_first(99)), future: [] }, Stay)
+		Forget(count) => ({ ..history, past: history.past.take_first(history.past.len() - count.min(history.past.len())) }, Stay)
+		Back(before) => match history.past {
+			[version, .. as older] => ({ past: older, future: [before].concat(history.future) }, Restore(version))
+			[] => (history, Stay)
+		}
+		Forward(before) => match history.future {
+			[version, .. as newer] => ({ past: [before].concat(history.past), future: newer }, Restore(version))
+			[] => (history, Stay)
+		}
+	}
+
+	revise : List(U32) -> List(U32)
+	revise = |request| match request {
+		[action, value, count, .. as ids] if count.to_u64() <= ids.len() and ids.len() <= 100 => {
+			current = { past: ids.take_first(count.to_u64()), future: ids.drop_first(count.to_u64()) }
+			event = match action {
+				1 if value != 0 => Remember(value)
+				3 if value != 0 => Back(value)
+				4 if value != 0 => Forward(value)
+				5 => Forget(value.to_u64())
+				_ => return []
+			}
+			(next, result) = move(current, event)
+			selected = match result {
+				Restore(id) => id
+				Stay => 0
+			}
+			[selected, next.past.len().to_u32_wrap()].concat(next.past).concat(next.future)
+		}
+		_ => []
+	}
+
 	# Projection updates have no undo, compiler or revision effects.
 	view : List(U32) -> List(U32)
 	view = |args| match args {
