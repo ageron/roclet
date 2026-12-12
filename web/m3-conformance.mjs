@@ -1,3 +1,4 @@
+import {draftRecovery} from '../tests/draft-recovery.mjs';
 import {assert} from '../tests/harness.mjs';
 import {zip,unzip,utf8,text,crc32} from './archive.mjs';
 import {captureExport,exportBundle,importBundle,exportReport,exportSite} from './sharing.mjs';
@@ -35,6 +36,7 @@ try {
   assert(await oldCache.match(new URL('b.wasm',base)));
   await repairRelease(old,base,{fetcher});assert.equal((await verifyRelease(old,base)).files,2);
   report('missing/corrupt cache members invalidate readiness; repair preserves the remaining files');
+  await draftRecovery(report);
   store1=new DraftStore(name);store2=new DraftStore(name);const record=newDraft('Concurrency');record.autoRun=false;
   await store1.save(record);const other=await store2.get(record.id);record.cells[0].source='saved by first';await store1.save(record);
   await store2.list();other.cells[0].source='unsaved second';await assert.rejects(store2.save(other),/Another tab/);
