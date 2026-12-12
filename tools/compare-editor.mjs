@@ -2,8 +2,9 @@
 // Build the site first. Run node tools/compare-editor.mjs [pairs] with
 // CHROME_PATH set as for tools/test-browser.mjs. No checkout is modified.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,readdirSync,mkdirSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,writeFileSync,readdirSync,mkdirSync} from 'node:fs';
 import {cpus,release,totalmem,tmpdir} from 'node:os';
 import {join,resolve,dirname,delimiter} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -120,10 +121,10 @@ async function measure() {
         result.ranges.every((r,i) => r.head === 2*n+1+i && r.empty), 'cursor mismatch');
     });
   }
-  const transfer=resources.reduce((total,r)=>total+r.transferSize,0);
+  const transfer=resources.concat(performance.getEntriesByType('navigation')).reduce((total,r)=>total+r.transferSize,0);
   const recovery = {id:record.id,url:location.href};
   return {samples, recovery, transfer, browser:navigator.userAgent, compilerBytes:compiler[0].decodedBodySize,
-    revision:record.revision, source:record.cells[0].source,
+    revision:record.revision,
     wasm:resources.some(r => r.name.endsWith('/editor.wasm'))};
 }
 
@@ -190,11 +191,13 @@ export default async function scenario({send,evaluate,base}) {
     }
     throw Error('Page did not become ready: '+url);
   }
+  const bytes=()=>evaluate("['navigation','resource'].flatMap(type=>performance.getEntriesByType(type)).reduce((sum,r)=>sum+r.transferSize,0)");
   await navigate('web/edit.html?new=1','window.editorReady');
   const measured=await evaluate('('+measure.toString()+')()');
   const {recovery,...data}=measured;
   await navigate(recovery.url,'window.editorReady');
   data.samples.recovery=[await evaluate('window.editorReady')];
+  data.transfer={editorCold:data.transfer,editorWarm:await bytes()};
   if (!await evaluate(`import('./edit.mjs').then(({workbench})=>workbench().active.notebook.state.id===${JSON.stringify(recovery.id)})`))
     throw Error('Recovered a different notebook');
   Object.assign(data.samples,await evaluate('('+interactions.toString()+')()'));
@@ -206,9 +209,12 @@ export default async function scenario({send,evaluate,base}) {
       }
     }).observe(document,{childList:true,subtree:true});
   `});
+  // Keep the same IndexedDB recents, discard HTTP responses shared with Studio.
+  await send('Network.clearBrowserCache');
   for(const metric of ['homeCold','homeWarm']) {
     await navigate('index.html','window.homeReady');
     data.samples[metric]=[await evaluate('window.homeReady')];
+    data.transfer[metric]=await bytes();
   }
   return data;
 }
@@ -219,6 +225,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const root = resolve(import.meta.dirname,'..');
   const js = mkdtempSync(join(tmpdir(),'roclet-js-'));
   const sessions = [];
+  const digest=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
+  const compiler=JSON.parse(readFileSync(join(root,'artifacts/manifest.json')));
+  const compilerSHA=digest(join(root,'artifacts/roclet.wasm'));
+  assert.equal(compilerSHA,compiler.artifacts['roclet.wasm'].sha256);
+  const builds={compilerSHA,optimize:compiler.wasmOptimize};
   const arms = ['js','previous','roc'];
   const dirs = {js,previous:join(js,'previous')};
   try {
@@ -249,6 +260,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     build(['signals.roc','build'],join(previous,'site'));
     const [id]=readdirSync(join(previous,'site/dist/assets'));
     writeFileSync(join(previous,'web/signals.mjs'),`export {mountRocEngineApp} from '../assets/${id}/runtime.mjs';\n`);
+    for(const [name,dir] of Object.entries({previous,roc:root})) {
+      builds[name]={editor:digest(join(dir,'web/editor.wasm')),studio:digest(join(dir,'web/studio.wasm')),
+        home:readdirSync(join(dir,'site/dist/assets'))};
+    }
     for (let i=0; i<pairs; i++) {
       const pair = {};
       // Rotate the middle arm as well as reversing the order.
@@ -277,5 +292,5 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   }
   const head = execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
   const dirty = !!execFileSync('git',['status','--porcelain','--','site','web'],{cwd:root,encoding:'utf8'});
-  console.log(JSON.stringify({baseline,checkpoint,head,dirty,host:[release(),cpus()[0].model,totalmem()],pairs,results,sessions},null,2));
+  console.log(JSON.stringify({baseline,checkpoint,head,dirty,builds,host:[release(),cpus()[0].model,totalmem()],pairs,results,sessions},null,2));
 }

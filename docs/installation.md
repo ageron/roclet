@@ -158,6 +158,20 @@ has separate drafts. Browser storage can be cleared or evicted, so keep download
 copies of important work. When an update is prepared, close all Roclet tabs and
 reopen to activate it.
 
+If an offline update fails before the editor confirms its first compiler
+request, the service worker retains the last verified version. Download a
+bundle for any changes first. If the editor paused after a conflicting
+transaction, use **Download pending text** as well. Close all other Roclet
+tabs. On the same origin and under the same deployment prefix, open
+`web/edit.html?controller=previous`. The worker checks the retained assets
+and switches the entire editor before loading a draft. The v1 draft store
+and attachment Blobs stay in place.
+
+After a successful compiler-backed boot, the previous cache can be retired.
+If there is no previous cache, restore the last verified deployment on the
+same origin and update the offline installation. Avoid clearing site data.
+An offline installation is separate from the browser's draft database.
+
 ## Install the latest server
 
 On macOS or Linux:
@@ -387,6 +401,15 @@ workbench checks both panels' receipts again after reading the draft that
 will replace the left panel. Dialogs and exports check the generation and
 revision, so an autosave of the same text can finish while a picker is open.
 
+On a text change, CodeMirror supplies pre-edit UTF-16 ranges and a selection
+in the resulting document. `Document.dispatch` checks the delivery order and
+edit envelope, then names the fields the browser can replace. The host binds
+the text tree to its previous field and tracks mixed line endings separately.
+`Document.move` orders undo and redo handles. The host retains the immutable
+records and releases handles absent from the new timeline. Automatic saves
+coalesce until 150 ms of idle time or an explicit flush. A v1 save, a compiler
+request or an export can still require the entire current text.
+
 The Studio toolbar receives a summary of both panels through
 `roclet/studio/workspace`. Each command names the active slot, draft and
 workspace binding. Changing tabs, reopening a draft or switching between
@@ -469,7 +492,9 @@ candidate took longer than the original JavaScript editor.
   `evaluation` measures dispatch to worker completion and `worker` records the
   worker's own timer. These use the same small Plotly figure on every build.
 - `homeCold` and `homeWarm` measure the first recent link on consecutive
-  homepage navigations after editing. Shared resources may already be cached.
+  homepage navigations after editing. The runner clears the HTTP cache before
+  the first navigation and retains the same recent drafts. Transfer totals use
+  the Navigation and Resource Timing entries, including HTTP headers.
 - `select500`, `reconcile500` and `changedKeys500` separate a selection
   from refreshing unchanged and reversed key lists. `insert500` finds
   insertion positions among 250 editable and 250 generated cells.
