@@ -93,6 +93,12 @@ export class Notebook {
   #disposed = false;
   #sequence = 0;
   #epoch = 0;
+  #permissions = [1,0];
+  #trust(record,ran=false) {
+    this.#permissions=cellPlan(120,+!!record.gist,+!!record.importedBundle,+!!record.savedResults,+ran);
+  }
+  get manualRunRequired() { return !this.#permissions[0]; }
+  get widgetScripts() { return !!this.#permissions[1]; }
   #epochs = new WeakMap();
   #deferredSave;
   constructor(bytes, store, { session = new DocumentSession(bytes), debounce = 550, timeout = 15000, onChange = () => {}, loadPackage, deferScheduling = false } = {}) {
@@ -124,6 +130,8 @@ export class Notebook {
   #load(record) {
     this.#sequence = 0;
     this.#epoch++;
+    this.#trust(record);
+    if(this.manualRunRequired) record.autoRun=false;
     this.state = record;
     const {timer} = this.#step(LOAD, record.revision, +!!record.autoRun, ...viewOf(record));
     this.#applyTimer(timer);
@@ -431,6 +439,8 @@ export class Notebook {
   }
   async check() { return this.run(undefined,{automatic:true,checkOnly:true}); }
   async run(selectedCell, { automatic = false, checkOnly = false } = {}) {
+    if(!this.#projection) this.#load(this.state);
+    if(automatic && this.manualRunRequired) return null;
     void this.flushEdits();
     const [soft, forceAll, reuseInteraction, reuseSave] = cellPlan(BEGIN, +automatic, +!!this.automaticActive,
       +(selectedCell != null), +(this.interaction?.revision === this.state.revision),
@@ -458,6 +468,8 @@ export class Notebook {
         }
         return null;
       }
+      // Only a current manual evaluation can enable authored scripts.
+      if(!automatic && !checkOnly && ['ok','partial'].includes(result.status)) this.#trust(this.state,true);
       interaction.workerCompletedAt=performance.now();
       this.#showResult(result);interaction.publishedAt=performance.now();
       this.status='Updating output…';this.emit('result');
@@ -510,10 +522,15 @@ export class Notebook {
   }
   stop(message = 'Stopped · automatic execution paused') {
     const {timer} = this.#step(STOP);
+    this.#epoch++;
+    this.#trust(this.state);
     this.#invalidate(); this.session.stop(); this.status = message;
     this.#commit(timer, 'status');
   }
-  setAuto(value) { this.#commit(this.#step(AUTO, +value).timer, 'status'); }
+  setAuto(value) {
+    if(value && this.manualRunRequired) return;
+    this.#commit(this.#step(AUTO, +value).timer, 'status');
+  }
   async inspect(action = 'parse', target = this.state.format, { draft = false, localFile = this.state?.serverFile, record = this.state } = {}) {
     this.#applyTimer(this.#step(INSPECT).timer);
     const revision = this.state.revision, id = this.state.id, token = this.runId;

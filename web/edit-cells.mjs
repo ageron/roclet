@@ -211,7 +211,7 @@ export function resultPlan(notebook, cards) {
     const root = analyzed?.output, value = indexed.values.get(root);
     const snapshots = analyzed?.outputs ?? cell.outputs;
     request.push((cell.kind === 'code') | (!!root << 1) | (!!value << 2)
-      | (['input', 'slider'].includes(value?.display?.kind) << 3) | (indexed.tests.has(index) << 4)
+      | (['input', 'slider', 'widget', 'plotly'].includes(value?.display?.kind) << 3) | (indexed.tests.has(index) << 4)
       | (indexed.events.has(index) << 5) | (indexed.errors.has(root) << 6) | (!!view?.observations.value << 7)
       | (!!view?.observations.debug << 8) | (indexed.snapshots.has(index) << 9) | ((view?.previewSource !== cell.source) << 10)
       | (rendering.has(index) << 11) | (!!snapshots?.length << 12) | (indexed.debug.has(index) << 13));
