@@ -1,15 +1,15 @@
 import {cells} from './roc.mjs';
+import {protocol, counters} from './compiler-wire.mjs';
 
 // A receipt identifies the operation and its private structured-cloned input.
 // A fresh operation always gets a new snapshot ID, even at an unchanged text
 // revision. Its source, selection, modules and file set travel together.
-export const protocol = 1;
-const fields = ['generation', 'epoch', 'job', 'base', 'target', 'input'];
+
 export function disposition(want, got) {
-  if (!got || !fields.every(name => Number.isInteger(got[name]) && got[name] >= 0 && got[name] <= 0xffffffff)) return 'invalid';
+  if (!got || !counters.every(name => Number.isInteger(got[name]) && got[name] >= 0 && got[name] <= 0xffffffff)) return 'invalid';
   const bound = got.protocol === protocol && got.build === want.build &&
-    got.session === want.session && got.notebook === want.notebook;
-  const [index] = cells([107, 0, +bound, ...fields.map(k => want[k]), ...fields.map(k => got[k])]);
+    got.parent === want.parent && got.session === want.session && got.notebook === want.notebook;
+  const [index] = cells([107, 0, +bound, ...counters.map(k => want[k]), ...counters.map(k => got[k])]);
   return ['stale', 'current', 'invalid'][index];
 }
 

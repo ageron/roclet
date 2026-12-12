@@ -13,7 +13,7 @@ export function fileChanges(previous,files) {
     if(next.has(path) || (!binary && typeof file.source!=='string')) throw new Error('Invalid or duplicate workspace file');
     const identity=binary?`blob:${file.sha256}`:`text:${file.source}`;
     next.set(path,identity);
-    if(previous.get(path)!==identity) put.push(binary?{path,blob:file.blob}:{path,source:file.source});
+    if(previous.get(path)!==identity) put.push(binary?{path,blob:file.blob,sha256:file.sha256}:{path,source:file.source});
   }
   for(const path of previous.keys()) if(!next.has(path)) drop.push(path);
   return {next,patch:{put,drop}};

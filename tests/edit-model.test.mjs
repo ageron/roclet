@@ -101,7 +101,7 @@ test('document worker survives completed requests but cancellation rejects late 
   }
   const session=new DocumentSession(new ArrayBuffer(1),FakeWorker);
   const first=session.request({source:'old'});
-  workers[0].onmessage({data:{result:{value:1}}});
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,result:{value:1}}});
   assert.equal((await first).value,1);
   session.invalidate();
   const second=session.request({source:'new'});
@@ -113,8 +113,8 @@ test('document worker survives completed requests but cancellation rejects late 
   await rejected;
   const third=session.request({source:'latest'});
   assert.equal(workers.length,2);
-  late({data:{result:{value:2}}});
-  workers[1].onmessage({data:{result:{value:3}}});
+  late({data:{ticket:session.pending?.ticket,result:{value:2}}});
+  workers[1].onmessage({data:{ticket:session.pending?.ticket,result:{value:3}}});
   assert.equal((await third).value,3);
   session.stop();
 });
@@ -252,10 +252,10 @@ test('automatic requests retain one worker and only the latest queued workspace'
   const aborted=assert.rejects(replaced,{name:'AbortError'});
   const last=session.request({source:'last',files:files('three')},{queue:true});
   await aborted;assert.equal(workers.length,1);assert.equal(workers[0].sent.length,1);
-  workers[0].onmessage({data:{result:{status:'ok'}}});await first;
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});await first;
   assert.equal(workers[0].sent.length,2);assert.equal(workers[0].sent[1].request.source,'last');
   assert.deepEqual(workers[0].sent[1].workspace.put,files('three'));
-  workers[0].onmessage({data:{result:{status:'ok'}}});await last;
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});await last;
   assert(!workers[0].terminated);session.stop();
 });
 
@@ -268,7 +268,7 @@ test('Stop rejects active and queued requests; superseding a slow request restar
   session.started=performance.now()-1000;
   const latest=session.request({source:'latest'},{queue:true});
   await activeRejected;assert(workers[0].terminated);assert.equal(workers.length,2);
-  workers[1].onmessage({data:{result:{status:'ok'}}});await latest;
+  workers[1].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});await latest;
   const a=session.request({source:'a'},{queue:true}),b=session.request({source:'b'},{queue:true});
   const rejected=Promise.all([assert.rejects(a,{name:'AbortError'}),assert.rejects(b,{name:'AbortError'})]);
   session.stop();await rejected;assert.equal(session.queued,null);
@@ -296,10 +296,10 @@ test('queued snapshots are owned immediately and dispatch notification waits for
   const snapshot={source:'owned',files:[{path:'/workspace/New.roc',source:'original'}]};
   const next=session.request(snapshot,{queue:true,onDispatch:()=>dispatched++});
   snapshot.source='mutated';snapshot.files[0].source='mutated';assert.equal(dispatched,0);
-  worker.onmessage({data:{result:{status:'ok'}}});await first;
+  worker.onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});await first;
   assert.equal(dispatched,1);assert.equal(worker.sent.request.source,'owned');
   assert.equal(worker.sent.workspace.put[0].source,'original');
-  worker.onmessage({data:{result:{status:'ok'}}});await next;session.stop();
+  worker.onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});await next;session.stop();
 });
 
 test('a late older automatic response cannot become a preview after a current response',async t=>{

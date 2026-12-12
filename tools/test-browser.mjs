@@ -29,6 +29,8 @@ const suites=[
   ['Insert picker, mobile','edit?new=1','browser-snippets-scenario.mjs','390x960'],
   ['Math','math-conformance'],
   ['Workspace and packages','workspace-conformance'],
+  ['Compiler service, per panel','compiler-service-conformance'],
+  ['Compiler service, shared slot','compiler-service-conformance?compiler=single'],
   ['Static package mirror','package-mirror-conformance',null,null,300000],
   ['Package sharing across tabs','edit?new=1','browser-package-sharing-scenario.mjs'],
   ['Package retries and progress','package-loading-conformance'],

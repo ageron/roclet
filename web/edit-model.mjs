@@ -269,7 +269,9 @@ export class Notebook {
     return this.#step(KEEP, ...stamp(guard)).effect === ALLOW;
   }
   #cancelWorker(soft) {
-    if (soft) this.session.clearQueued?.(); else this.session.invalidate();
+    // Superseding a chooser must revoke its pending file read. A finished
+    // computation may still supply a provisional preview.
+    if (soft && !this.session.waiting) this.session.clearQueued?.(); else this.session.invalidate();
   }
   cancelPending({soft = false} = {}) {
     if (this.state) this.#applyTimer(this.#step(ABORT).timer);
@@ -472,7 +474,10 @@ export class Notebook {
     }
     if (request.reactivity) this.#step(DISPATCHED);
     try {
-      return await this.session.request(request,{queue,onDispatch,notebook:state?.id,generation:this.#projection?.guard.generation,revision:state?.revision,loadPackage:this.loadPackage,onPackageProgress:details=>{
+      return await this.session.request(request,{queue,onDispatch,timeout:this.timeout,notebook:state?.id,generation:this.#projection?.guard.generation,revision:state?.revision,loadPackage:this.loadPackage && (details=>{
+        if (runId!==this.runId) throw new DOMException('Superseded package request','AbortError');
+        return this.loadPackage(details);
+      }),onPackageProgress:details=>{
         if(runId!==this.runId)return;
         this.status=packageProgressText(details);this.emit();
       },onPackageWaiting:(waiting,details)=>{
@@ -481,7 +486,7 @@ export class Notebook {
         this.status=waiting?(details?.kind==='download'?'Preparing package…':'Waiting for package bundle…'):'Running…';this.emit();
       }});
     } catch(error) {
-      if(runId===this.runId && error.compilerLost && error.name!=='AbortError') this.stop('Compiler stopped · automatic execution paused. Run again to rebuild.');
+      if(runId===this.runId && error.compilerLost && error.name!=='AbortError') this.stop(error.name==='TimeoutError'?`Stopped after ${this.timeout/1000} seconds · automatic execution paused`:'Compiler stopped · automatic execution paused. Run again to rebuild.');
       if(runId===this.runId && error.name==='AbortError') {this.status='Package loading cancelled · run to retry';this.emit();}
       throw error;
     }
@@ -500,15 +505,21 @@ export class Notebook {
     const received=interaction.receivedAt;
     const runId = this.runId, revision = this.state.revision, id = this.state.id;
     let timeout;
-    const armTimeout=()=>{timeout=setTimeout(() => { if (runId === this.runId || (this.session instanceof DocumentSession && this.session.pending)) this.stop('Stopped after 15 seconds · automatic execution paused'); }, this.timeout);};
+    // Real DocumentSessions own per-job deadlines, including slot and
+    // package waits. A superseded run cannot time out its successor.
+    const armTimeout=()=>{
+      if (!(this.session instanceof DocumentSession)) timeout=setTimeout(() => {
+        if (runId === this.runId) this.stop(`Stopped after ${this.timeout/1000} seconds · automatic execution paused`);
+      },this.timeout);
+    };
     try {
       const request = this.reactiveRequest(checkOnly?'analyze':'evaluate', selectedCell, !!forceAll);
       this.status = 'Saving before evaluation…'; this.emit();
       await (reuseSave ? this.lastPersist.promise : this.persist());interaction.savedAt=performance.now();
       if (runId !== this.runId) return null;
       this.status = 'Running…'; this.emit();
-      if(!(this.session instanceof DocumentSession))armTimeout();
-      const result = await this.request(request,{queue:automatic,localFile:capturedProject ? null : this.state.serverFile,onDispatch:()=>{interaction.dispatchedAt=performance.now();armTimeout();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
+      armTimeout();
+      const result = await this.request(request,{queue:automatic,localFile:capturedProject ? null : this.state.serverFile,onDispatch:()=>{interaction.dispatchedAt=performance.now();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
       const {effect: disposition} = this.#step(RECEIVED, runId, epoch, generation, revision, +automatic);
       if (disposition !== PUBLISH) {
         if (disposition === PREVIEW) {
