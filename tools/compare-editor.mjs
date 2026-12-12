@@ -234,12 +234,19 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     mkdirSync(host,{recursive:true});
     execFileSync('zig',['build-obj','site/platform/host.zig','-target','wasm32-freestanding','-Osmall','-fPIC','-ffunction-sections','-fdata-sections','-femit-bin='+join(host,'host.wasm')],{cwd:previous});
     const roc = process.env.ROCLET_ROC || 'roc';
-    for(const [source,output,extra] of [['notebook','editor',['--wasm-stack-size=1048576']],['studio-main','studio',[]]]) {
-      execFileSync(roc,['build','--target=wasm32','--opt=size',...extra,'site/'+source+'.roc','--output=web/'+output+'.wasm'],{cwd:previous,stdio:['ignore','ignore','inherit']});
-    }
     const env = {...process.env};
     if(process.env.ROCLET_ROC) env.PATH = dirname(roc) + delimiter + env.PATH;
-    execFileSync(roc,['signals.roc','build'],{cwd:join(previous,'site'),env,stdio:['ignore','ignore','inherit']});
+    function build(args,cwd) {
+      try { execFileSync(roc,args,{cwd,env,stdio:['ignore','ignore','inherit']}); }
+      catch (error) {
+        // Same warning-only exit as runSiteCompiler in tools/build-tool.zig.
+        if (error.status!==2) throw error;
+      }
+    }
+    for(const [source,output,extra] of [['notebook','editor',['--wasm-stack-size=1048576']],['studio-main','studio',[]]]) {
+      build(['build','--target=wasm32','--opt=size',...extra,'site/'+source+'.roc','--output=web/'+output+'.wasm'],previous);
+    }
+    build(['signals.roc','build'],join(previous,'site'));
     const [id]=readdirSync(join(previous,'site/dist/assets'));
     writeFileSync(join(previous,'web/signals.mjs'),`export {mountRocEngineApp} from '../assets/${id}/runtime.mjs';\n`);
     for (let i=0; i<pairs; i++) {

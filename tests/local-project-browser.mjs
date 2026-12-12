@@ -23,7 +23,12 @@
   await n.run();assert(n.result?.evaluation?.values?.[0]?.text==='42.0','Local imported module: '+JSON.stringify(n.result));
   const helper=(await project.call('read','Helper.roc')).source;
   await project.call('write','Helper.roc',{source:helper.replace('42','43'),expected:helper});
-  await n.run();assert(n.result?.evaluation?.values?.[0]?.text==='43.0','Imported module reread from disk');
+  const request=n.session.request.bind(n.session), before=n.state.cells[0].source;
+  let dispatched=0;
+  n.session.request=(...args)=>{dispatched++;return request(...args);};
+  await n.run();
+  assert(dispatched===1 && before===n.state.cells[0].source,'Changed import dispatches exactly once with unchanged notebook text');
+  assert(n.result?.evaluation?.values?.[0]?.text==='43.0','Imported module reread from disk');
   n.editCell(0,'import Helper\nout_1 = Helper.answer + 1');
   await files.save(n,()=>{throw new Error('Unexpected picker');});
   assert((await project.call('read','Notebook.roc')).source.includes('main! ='),'Saved runnable generated main');
