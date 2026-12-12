@@ -6,6 +6,7 @@ const byId = new Map(snippets.map(snippet => [snippet.id, snippet]));
 export class SnippetDialog {
   constructor() {
     this.dialog=document.getElementById('snippet-dialog');
+    this.epoch=0;
     this.$=id=>this.dialog.querySelector(`[data-snippet="${id}"]`);
     this.$('search').oninput=()=>this.renderList();
     this.$('category').onchange=()=>this.renderList();
@@ -28,7 +29,7 @@ export class SnippetDialog {
     };
     this.$('insert').onclick=()=>{
       try {
-        if(this.target.notebook.state.id!==this.documentId)throw Error('The notebook changed. Close and reopen Insert.');
+        if(!this.target.notebook.isCurrent(this.stamp))throw Error('The notebook changed. Close and reopen Insert.');
         this.target.insertSnippet(this.selected,this.urls,this.position);
         this.inserted=true;this.dialog.close();this.target.editSelection();
       } catch(error){this.$('status').textContent=error.message;}
@@ -36,13 +37,15 @@ export class SnippetDialog {
     this.dialog.addEventListener('close',()=>{
       if(this.dialog.open)return; // Ignore a queued close event after reopening.
       this.disposePreview();
-      if(!this.inserted && this.target?.notebook.state?.id===this.documentId)this.target.focusSelection();
+      if(!this.inserted && this.target?.notebook.isCurrent(this.stamp))this.target.focusSelection();
     });
   }
   async open(target,category='all',position) {
     closeMenus();
+    const epoch=++this.epoch;
     await target.prepareInsertion();
-    this.target=target;this.documentId=target.notebook.state.id;this.position=position??target.insertionPosition();this.inserted=false;
+    if (epoch!==this.epoch) return;
+    this.target=target;this.stamp=target.notebook.captureGuard();this.position=position??target.insertionPosition();this.inserted=false;
     this.$('target').textContent=`Insert into ${target.title} · ${this.position ? `after cell ${this.position}`:'at start'}`;
     this.$('category').value=category;this.$('search').value='';this.$('status').textContent='';
     // Resolve the curated pins from assets that are also included offline.
@@ -61,6 +64,7 @@ export class SnippetDialog {
         return urls;
       })();
     } catch(error){target.notice(error.message);return;}
+    if (epoch!==this.epoch || !target.notebook.isCurrent(this.stamp)) return;
     this.selected=null;this.renderList();this.dialog.showModal();this.$('search').focus();
   }
   renderList() {

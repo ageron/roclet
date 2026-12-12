@@ -48,5 +48,21 @@
   await wait(() => $('share-gist-status').textContent.includes('manually'));
   const link = $('share-gist-link');
   assert(!link.hidden && link.value === copied && link.selectionStart === 0 && link.selectionEnd === copied.length, 'Expected the same link selected for manual copy');
-  return {result:'pass', verified:'Gist copy, revision, entry file, import, clipboard fallback'};
+  $('share-dialog').close();
+  $('open-gist').click();
+  const before=notebook.captureGuard();
+  window.fetch=async()=>Response.json({files:{'a.roc':{content:'a'},'b.roc':{content:'b'}}});
+  $('gist-submit').click();
+  await wait(()=>$('gist-status').textContent.includes('gistFile'));
+  assert(notebook.isCurrent(before), 'Ambiguous import changed the active draft');
+  let release;
+  window.fetch=()=>new Promise(resolve=>{ release=resolve; });
+  const submit=$('gist-form').onsubmit(new Event('submit',{cancelable:true}));
+  await wait(()=>release);
+  $('gist-dialog').close();
+  $('open-gist').click();
+  release(Response.json({files:{'new.roc':{content:'out_1 = 4'}}}));
+  await submit;
+  assert(notebook.isCurrent(before) && $('gist-dialog').open, 'A canceled import changed the new dialog or draft');
+  return {result:'pass', verified:'Gist copy, revision, entry file, import, clipboard fallback, ambiguity and cancellation'};
 })()

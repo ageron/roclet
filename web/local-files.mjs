@@ -24,19 +24,22 @@ export class LocalFiles {
     return `${file.revision===state.revision ? 'Saved to' : 'Unsaved changes to'} ${file.handle.name}`;
   }
   async open(notebook,handle) {
+    const stamp=notebook.captureGuard?.();
     const file=await handle.getFile();
     if(file.exists===false)throw new Error('This file no longer exists on disk. Use Save as to keep your recovered edits.');
     if(file.size>256*1024)throw new Error('Roclet notebooks are limited to 256 KiB.');
     const source=await file.text();
+    if (stamp && !notebook.isCurrent(stamp)) throw new DOMException('The notebook changed while opening the file.', 'AbortError');
     await notebook.open(source,file.name);
     await this.bind(notebook,handle,source,notebook.state.revision,notebook.state.format);
   }
   async save(notebook,pick,{as=false}={}) {
     if(this.saving)throw new Error('A file save is already in progress.');
     this.saving=true;
-    const {id,revision,format}=notebook.state;
+    const {id,revision,format}=notebook.state, generation=notebook.captureGuard?.()?.generation;
+    const sameSession=()=>notebook.state.id===id && notebook.captureGuard?.()?.generation===generation;
     const current=this.get(notebook.state);
-    const unchanged=()=>{if(notebook.state.id!==id || notebook.state.revision!==revision)throw new Error('The notebook changed during saving. Save again to write the latest version.');};
+    const unchanged=()=>{if(!sameSession() || notebook.state.revision!==revision)throw new Error('The notebook changed during saving. Save again to write the latest version.');};
     let writable;
     try {
       // Invoke the picker before any asynchronous compilation loses user activation.
@@ -50,6 +53,7 @@ export class LocalFiles {
       if(handle.queryPermission && await handle.queryPermission({mode:'readwrite'})!=='granted') {
         if(await handle.requestPermission({mode:'readwrite'})!=='granted')throw new Error('File write permission was not granted. Your browser draft is still available.');
       }
+      unchanged();
       const result=await notebook.inspect('export',format,handle.serverPath ? {localFile:{project:handle.projectRoot,path:handle.serverPath}} : {});
       unchanged();
       if(!canExport(format, result.status))throw new Error('Fix the errors before saving runnable Roc, or switch to Markdown to save unfinished source.');
@@ -59,10 +63,10 @@ export class LocalFiles {
       unchanged();
       await writable.write(result.source);
       await writable.close();writable=null;
-      if(notebook.state.id===id)await this.bind(notebook,handle,result.source,revision,format);
-      else this.bindings.set(id,{handle,source:result.source,revision,format});
+      if(sameSession())await this.bind(notebook,handle,result.source,revision,format);
+      else if(notebook.state.id!==id)this.bindings.set(id,{handle,source:result.source,revision,format});
       // A completed disk write is also a recovery copy if browser storage fails.
-      if(notebook.state.id===id && notebook.state.revision===revision)notebook.markDownloaded?.();
+      if(sameSession() && notebook.state.revision===revision)notebook.markDownloaded?.();
       return handle.name;
     } finally {
       if(writable)await writable.abort().catch(()=>{});

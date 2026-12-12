@@ -34,16 +34,30 @@ async function fixture({moduleError=false}={}) {
 }
 
 try {
+  const rollback=document.createElement('iframe');
+  rollback.src='./edit.html?controller=previous';
+  frames.push(rollback);
+  document.body.append(rollback);
+  await until(()=>rollback.contentDocument?.documentElement.dataset.startup==='error');
+  assert.match(rollback.contentDocument.getElementById('startup-message').textContent,/previous offline release is unavailable/);
+  assert(!rollback.contentDocument.querySelector('.studio'));
+  rollback.remove();
+  report('a rollback without a verified release refuses startup before importing the current controller');
+
   const initializing=await fixture();
   let resumeStorage,storageStarted=false;
   const storageGate=new Promise(resolve=>{resumeStorage=resolve;}),opening=newDraft('Opening selected notebook');opening.autoRun=false;
   initializing.window.__testStore={list:async()=>{storageStarted=true;await storageGate;return [opening];},save:async()=>{}};
-  initializing.start("const {startNotebook}=await import('./edit.mjs');window.__notebook=await startNotebook(window.__testStore);");
+  initializing.start(`const {startNotebook}=await import('./edit.mjs');
+    const opening=startNotebook(window.__testStore);
+    window.__sameWriter=opening===startNotebook({list(){throw Error('duplicate writer')}});
+    window.__notebook=await opening;`);
   await until(()=>storageStarted);
   for(const extra of [{key:'s',ctrlKey:true},{key:'f',ctrlKey:true,shiftKey:true}]) {
     initializing.document.body.dispatchEvent(new initializing.window.KeyboardEvent('keydown',{bubbles:true,cancelable:true,...extra}));
   }
   assert(!initializing.document.querySelector('dialog[open]'));assert(initializing.hidden());
+  assert(initializing.window.__sameWriter);
   resumeStorage();await until(()=>initializing.document.documentElement.dataset.ready==='true');
   assert.equal(initializing.document.getElementById('title').value,opening.title);initializing.cleanup();
   report('global save and find shortcuts cannot interrupt initialization or open dialogs behind the loading gate');

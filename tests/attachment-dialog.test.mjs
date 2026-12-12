@@ -67,3 +67,14 @@ test('dropping another file during a pending read cannot navigate away or silent
     assert.deepEqual(left.state.attachments.map(file=>file.path),['data/slow.bin']);
   } finally {left.dispose();}
 });
+test('a pending attachment cannot mutate a same-id reopen',async()=>{
+  const {controller,left}=fixture(),read=deferred();
+  const slow=new File(['slow'],'slow.bin');slow.arrayBuffer=()=>read.promise;
+  try {
+    await controller.open({notebook:left,title:'Left'});
+    const work=controller.importFiles([slow]);
+    await left.replace(structuredClone(left.state));
+    read.resolve(new TextEncoder().encode('slow').buffer);await work;
+    assert.equal(left.state.attachments.length,0);
+  } finally {left.dispose();}
+});

@@ -421,6 +421,29 @@ try {
   } finally { bench.prompts.driver = driver; }
   report('D8 both panels needing one package share one prompt; Stop in one leaves it open for the other; a fresh worker restores the archive');
 
+  // Delay a real Studio command past a tab change and same-id reload.
+  // Neither the replacement nor the newly active notebook may receive it.
+  await show('left');
+  const originalFetch=bench.fetch, originalLoad=bench.load;
+  let releaseExample, opening;
+  try {
+    bench.fetch=()=>new Promise(resolve=>{releaseExample=resolve;});
+    bench.load=(...args)=>opening=originalLoad.apply(bench,args);
+    $('rich-example').click();
+    await until(()=>releaseExample,'example request');
+    await show('right');
+    const ids=bench.ids();
+    const revision=R().state.revision;
+    await L().replace({...structuredClone(L().state),title:'Reopened'});
+    releaseExample(new Response('# %%\nout_1 = 3'));
+    assert.equal(await opening.then(()=>'opened',error=>error.name),'AbortError');
+    assert.deepEqual(bench.ids(),ids);
+    assert.equal(L().state.title,'Reopened');
+    assert.equal(R().state.revision,revision);
+    assert(bench.active===bench.right);
+  } finally {bench.fetch=originalFetch;bench.load=originalLoad;}
+  report('a delayed Studio example cannot edit the selected tab or a same-id replacement');
+
   await Promise.all(bench.panels.map(panel=>panel.notebook.persist()));
   notebook.dispose(); store.close();
   await new Promise((resolve,reject)=>{const request=indexedDB.deleteDatabase(name); request.onsuccess=resolve;request.onerror=()=>reject(request.error);});

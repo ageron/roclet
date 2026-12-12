@@ -66,8 +66,11 @@ export class AttachmentDialog {
     this.$('attachment-controls').inert=false;
   }
   async run(work) {
+    if(this.notebook.captureGuard()?.generation!==this.generation) {
+      this.message('The notebook changed. Reopen Attachments.',true);return;
+    }
     if(this.busy){this.message('Wait for the current file operation to finish, then try again.',true);return;}
-    const epoch=this.epoch,current=()=>this.epoch===epoch && this.dialog.open;
+    const epoch=this.epoch,current=()=>this.epoch===epoch && this.dialog.open && this.notebook.captureGuard()?.generation===this.generation;
     this.busy=true;this.$('attachment-controls').inert=true;
     try {await work(current);}
     catch(error) {if(current())this.message(error.message,true);}
@@ -99,7 +102,7 @@ export class AttachmentDialog {
   }
   async open(target) {
     this.cancel();
-    this.notebook=target.notebook;this.selected=null;
+    this.notebook=target.notebook;this.generation=this.notebook.captureGuard().generation;this.selected=null;
     this.$('attachment-undo').hidden=true;
     this.$('attachments-title').textContent=`Attachments · ${target.title}`;
     this.message('');this.dialog.showModal();await this.render();

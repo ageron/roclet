@@ -12,6 +12,7 @@ root = Path(__file__).resolve().parents[1]
 site = root / "site"
 output = root / ".toolchain" / "home-oracles"
 required_properties = {
+    "search-literal",
     "toolbar", "formats-views", "panel-status", "panel-cards", "panel-results", "panel-commands",
     "history", "projects", "files", "refresh",
     "editor-motion", "editor-completion", "editor-text", "editor-shortcuts", "editor-columns",
@@ -22,6 +23,7 @@ required_properties = {
     "workbench-panels", "workbench-files", "workbench-widgets",
 }
 required_workloads = {
+    "search-Match", "search-Plan",
     "editor-Columns", "document-Typing", "notebook-Trace", "panel-Cards", "panel-Results", "panel-Remove", "panel-Edit",
     "toolbar-Title", "formats-Messages", "editor-Home", "editor-Prefix", "editor-ByteColumn", "cell-Reorder", "cell-Insertion",
     "cell-Attachments", "snippet-Collisions", "source-Positions",

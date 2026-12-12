@@ -402,3 +402,33 @@ test('a failed newer edit while closing cancels the close even after an older sa
   assert.equal(notebook.state.cells[0].source,'unsaved');
   assert.equal(await notebook.keep(),false);
 });
+
+test('concurrent opens reserve both slot and notebook before forking the database',async t=>{
+  const a=newDraft('Alpha'),b=newDraft('Beta');
+  const {bench}=fakeWorkbench(new Map([[a.id,a],[b.id,b]]));
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left');await left.notebook.initialize({id:a.id});
+  const right=bench.open('right',{id:b.id});
+  await Promise.all([bench.open('left',{id:b.id}),bench.open('right',{fresh:true}),right]);
+  assert.equal(bench.panels.length,2);
+  assert.deepEqual(bench.ids(),{left:a.id,right:b.id});
+  await bench.open('left',{record:b});
+  assert.deepEqual(bench.ids(),{left:a.id,right:b.id});
+});
+
+test('late example downloads cannot replace a newer generation or a later edit',async t=>{
+  const a=newDraft('Alpha');
+  const {bench}=fakeWorkbench(new Map([[a.id,a]]));
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left');await left.notebook.initialize({id:a.id});
+  for (const change of [()=>left.notebook.replace(a),()=>left.notebook.setTitle('Edited')]) {
+    let resume;
+    bench.fetch=()=>new Promise(resolve=>{resume=resolve;});
+    const opening=bench.load(left,{example:'reactivity'});
+    await change();
+    resume(new Response('# %%\nout_1 = 1'));
+    await assert.rejects(opening,{name:'AbortError'});
+    assert.equal(left.notebook.state.id,a.id);
+  }
+  assert.equal(left.notebook.state.title,'Edited');
+});
