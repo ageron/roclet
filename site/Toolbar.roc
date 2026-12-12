@@ -30,6 +30,7 @@ Toolbar := [].{
 		can_redo : Bool,
 	}
 	Workspace : {
+		binding : Str,
 		left : Panel,
 		right : Panel,
 		active : Str,
@@ -42,7 +43,7 @@ Toolbar := [].{
 		can_save_as : Bool,
 	}
 	Action : { id : Str, value : Str }
-	Command : { id : Str, value : Str, slot : Str, notebook : Str }
+	Command : { id : Str, value : Str, slot : Str, notebook : Str, binding : Str }
 	Ports : { workspace : Port.Subscription({}, Workspace), action : Port.Command(Command) }
 	ports : Ports
 	ports = {
@@ -72,6 +73,7 @@ Toolbar := [].{
 
 	start : Workspace
 	start = {
+		binding: "",
 		left: Toolbar.empty,
 		right: Toolbar.empty,
 		active: "left",
@@ -143,11 +145,12 @@ Toolbar := [].{
 			_ => False
 		}
 		if (id == "activate" and Workbench.layout(w.count, w.narrow) != Tabs) return current
+		if (id == "open-side" and s.two or id == "close-side" and !s.two) return current
 		if (id == "undo" and !s.can_undo or id == "redo" and !s.can_redo) return current
 		if (id == "format" and (s.changing_format or s.format == value)) return current
 		action = if (notebook.is_empty() and !page) "unavailable" else id
 		snapshot = if (action == "format") { ..s, changing_format: True } else s
-		{ ..current, snapshot, action: current.action.post({ id: action, value, slot: w.active, notebook }) }
+		{ ..current, snapshot, action: current.action.post({ id: action, value, slot: w.active, notebook, binding: w.binding }) }
 	}
 
 	click : State, Action -> Attribute
@@ -259,6 +262,7 @@ Toolbar := [].{
 								"input",
 								[
 									Engine.attr("id", "open"),
+									Html.disabled(state.signal().map(|m| Toolbar.panel(m.workspace).notebook.is_empty())),
 									Engine.attr("type", "file"),
 									Engine.attr("accept", ".roc,.md,.roclet.zip,.zip,text/plain,text/markdown,application/zip"),
 									Engine.attr("aria-label", "Open Roclet notebook"),

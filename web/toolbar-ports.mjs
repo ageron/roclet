@@ -2,7 +2,12 @@
 // or history contents cross this port. User commands stay synchronous for
 // clipboard and picker activation.
 export const toolbarActions = Object.create(null);
-let previous, send;
+let previous, send, binding = 0;
+let left, right;
+const generation = panel => panel?.notebook.captureGuard()?.generation;
+function changed(panel, prior) {
+  return panel !== prior?.panel || generation(panel) !== prior?.generation;
+}
 
 function panelFacts(panel) {
   const notebook = panel?.notebook, state = notebook?.state;
@@ -21,9 +26,19 @@ function update(next) {
   send?.(next);
 }
 export function publishToolbar(bench, {engineDetails, serverProject, changingFormat}) {
+  // Reopening the same draft and switching away then back both revoke
+  // in-flight commands. Tab and close commands also name the other slot.
+  const active = bench.slotOf(bench.active);
+  const narrow = !!bench.narrow?.matches;
+  if (active !== previous?.active || narrow !== previous.narrow || changed(bench.left,left) || changed(bench.right,right)) {
+    binding++;
+    left = {panel:bench.left, generation:generation(bench.left)};
+    right = {panel:bench.right, generation:generation(bench.right)};
+  }
   update({
+    binding:String(binding),
     left:panelFacts(bench.left), right:panelFacts(bench.right),
-    active:bench.slotOf(bench.active), count:bench.panels.length, narrow:!!bench.narrow?.matches,
+    active, count:bench.panels.length, narrow,
     engine_details:!!engineDetails, changing_format:!!changingFormat,
     theme:document.documentElement.dataset.themePreference ?? 'system',
     can_open:!!(serverProject || window.showOpenFilePicker),
@@ -41,14 +56,15 @@ export default {
       window.addEventListener('roclet-theme',themeChanged);
       return () => {
         window.removeEventListener('roclet-theme',themeChanged);
-        if (send===emit) { send=undefined; previous=undefined; }
+        if (send===emit) { send=undefined; previous=left=right=undefined; }
       };
     },
   },
   'roclet/studio/command': {
-    command: ({id,value,slot,notebook}) => {
+    command: ({id,value,slot,notebook,binding}) => {
       // A delayed DOM event for a replaced tab must never edit its new owner.
-      if (slot!==previous?.active || notebook!==previous[slot].notebook) return;
+      if (!send || !previous || binding!==previous.binding || slot!==previous.active || notebook!==previous[slot].notebook) return;
+      if (changed(left.panel,left) || changed(right.panel,right)) return;
       toolbarActions[id](value);
     },
   },

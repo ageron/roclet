@@ -242,6 +242,11 @@ dialog { background:var(--page); }
 }</script>
 <script type="module" id="notebook-bootstrap">
 try {
+  // The offline worker removes this parameter only after pinning the
+  // previous verified build. Never fall through to the current writer.
+  if (new URL(location.href).searchParams.get('controller') === 'previous') {
+    throw Error('The previous offline release is unavailable. Restore the previous deployment before reopening this notebook.');
+  }
   const { startNotebook } = await import('./edit.mjs');
   await startNotebook();
 } catch (error) {

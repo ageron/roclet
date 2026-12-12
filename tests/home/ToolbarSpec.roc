@@ -32,7 +32,7 @@ mount = |_| {
 	for action in asks {
 		match action {
 			ServiceAsk(req) => match Dom.web_service_ask(req) {
-				PortListen(subscription, "roclet/toolbar/state", _) => return { page: { instance, buf, work }, dom, subscription }
+				PortListen(subscription, "roclet/studio/workspace", _) => return { page: { instance, buf, work }, dom, subscription }
 				_ => {}
 			}
 			_ => {}
@@ -44,14 +44,14 @@ mount = |_| {
 json : a -> Str where [a.PortJson.Sendable]
 json = |value| (PortJson.encode(value) ?? crash "message too deep").json
 
-publish : Screen, Toolbar.Snapshot -> Turn
+publish : Screen, Toolbar.Workspace -> Turn
 publish = |screen, snapshot| {
 	body = Wire.put_str([], json(snapshot)).concat([0, 0, 0, 0, 0, 0, 0, 0])
 	payload = Wire.put_u32([32, 0, 14, 0, 0, 0, 0, 0], body.len().to_u32_wrap()).concat(body)
 	{ page: screen.page, node: 0xffffffff, handler: screen.subscription, payload }
 }
 
-step : Screen, Turn, List(Toolbar.Action) -> Screen
+step : Screen, Turn, List(Toolbar.Command) -> Screen
 step = |screen, turn, expected| {
 	page = run(turn)
 	(dom, _, effects) = Dom.apply_fx(screen.dom, page.buf)
@@ -67,13 +67,13 @@ step = |screen, turn, expected| {
 			_ => {}
 		}
 	}
-	if $commands != expected.map(|action| ("roclet/toolbar/action", json(action))) {
+	if $commands != expected.map(|action| ("roclet/studio/command", json(action))) {
 		crash "expected ${Str.inspect(expected)} got ${Str.inspect($commands)}"
 	}
 	{ ..screen, page, dom }
 }
 
-click : Screen, Str, Str, List(Toolbar.Action) -> Screen
+click : Screen, Str, Str, List(Toolbar.Command) -> Screen
 click = |screen, key, value, expected| {
 	index = Dom.by_attr(screen.dom, key, value) ?? crash "missing ${key}=${value}"
 	control = Dom.click_target(screen.dom, index) ?? crash "missing toolbar handler"
@@ -132,9 +132,33 @@ assert_toolbar = |dom, s| {
 
 test : { title : Str, seed : U64 } -> Fuzz.Outcome
 test = |{ title, seed }| {
-	initial = Toolbar.initial.snapshot
+	left = { ..Toolbar.empty, notebook: "a", title: "Left" }
+	right = {
+		..Toolbar.empty,
+		notebook: "b",
+		title,
+		format: "markdown",
+		mode: "source",
+		can_undo: seed % 2 == 0,
+		can_redo: seed % 3 == 0,
+		save_status: "Not saved to the browser",
+	}
+	workspace = {
+		..Toolbar.start,
+		binding: "9",
+		left,
+		right,
+		count: 2,
+		active: "right",
+		narrow: True,
+		engine_details: True,
+		can_open: True,
+		can_save_as: True,
+		theme: if (seed % 2 == 0) "dark" else "light",
+	}
+	# Expected values are derived independently of Toolbar.snapshot_of.
 	active = {
-		..initial,
+		..Toolbar.initial.snapshot,
 		title,
 		two: True,
 		engine_details: True,
@@ -142,31 +166,46 @@ test = |{ title, seed }| {
 		mode: "source",
 		can_open: True,
 		can_save_as: True,
-		can_undo: seed % 2 == 0,
-		can_redo: seed % 3 == 0,
-		save_status: "Not saved to the browser",
-		theme: if (seed % 2 == 0) "dark" else "light",
+		can_undo: right.can_undo,
+		can_redo: right.can_redo,
+		save_status: right.save_status,
+		theme: workspace.theme,
 	}
 	page = mount({})
-	assert_toolbar(page.dom, initial)
-	ready = step(page, publish(page, active), [])
+	assert_toolbar(page.dom, Toolbar.initial.snapshot)
+	ready = step(page, publish(page, workspace), [])
 	assert_toolbar(ready.dom, active)
+	if attribute(ready.dom, "id", "right-tab", "aria-selected") != "true" or attribute(ready.dom, "id", "right-tab", "aria-label") != "${title}, not saved" or attribute(ready.dom, "id", "workbench", "data-layout") != "tabs" {
+		crash "wrong active tab"
+	}
+	command = |id, value| [{ id, value, slot: "right", notebook: "b", binding: "9" }]
 	ids = ["new", "open-local", "recent", "open-gist", "rich-example", "save", "save-as", "recovery-copy", "download", "share", "attachments", "project-files", "offline", "find", "insert-code", "insert-markdown", "notebook-view", "source-view", "preview", "close-side", "engine-details", "shortcuts"]
 	id = ids.get(seed % ids.len()) ?? crash "id"
-	first = click(ready, "id", id, [{ id, value: "" }])
-	again = click(first, "id", id, [{ id, value: "" }])
-	theme = click(again, "data-theme", "system", [{ id: "theme", value: "system" }])
+	first = click(ready, "id", id, command(id, ""))
+	again = click(first, "id", id, command(id, ""))
+	undo = click(again, "id", "undo", if (right.can_undo) command("undo", "") else [])
+	redo = click(undo, "id", "redo", if (right.can_redo) command("redo", "") else [])
+	theme = click(redo, "data-theme", "system", command("theme", "system"))
 	category = ["widgets", "outputs", "code", "charts"].get(seed % 4) ?? crash "category"
-	picker = click(theme, "data-insert-category", category, [{ id: "insert-category", value: category }])
+	picker = click(theme, "data-insert-category", category, command("insert-category", category))
 	same = click(picker, "data-format", "markdown", [])
-	request = click(same, "data-format", "roc", [{ id: "format", value: "roc" }])
+	request = click(same, "data-format", "roc", command("format", "roc"))
 	busy = { ..active, changing_format: True }
 	assert_toolbar(request.dom, busy)
-	pending = step(request, publish(request, busy), [])
+	pending = step(request, publish(request, { ..workspace, changing_format: True }), [])
 	assert_toolbar(pending.dom, busy)
 	ignored = click(pending, "data-format", "roc", [])
-	done = step(ignored, publish(ignored, initial), [])
-	assert_toolbar(done.dom, initial)
+	switching = click(ignored, "id", "left-tab", command("activate", "left"))
+	wide = { ..workspace, binding: "10", active: "left", narrow: False }
+	switched = step(switching, publish(switching, wide), [])
+	if attribute(switched.dom, "id", "workbench", "data-layout") != "columns" or attribute(switched.dom, "id", "left-tab", "aria-selected") != "true" {
+		crash "wrong wide layout"
+	}
+	hidden = click(switched, "id", "right-tab", [])
+	saved = click(hidden, "id", "save", [{ id: "save", value: "", slot: "left", notebook: "a", binding: "10" }])
+	done = step(saved, publish(saved, Toolbar.start), [])
+	assert_toolbar(done.dom, Toolbar.initial.snapshot)
+	_ = click(done, "id", "save", [{ id: "unavailable", value: "", slot: "left", notebook: "", binding: "" }])
 	Fuzz.keep
 }
 
@@ -175,9 +214,14 @@ test = |{ title, seed }| {
 switch_panel : U64 -> Turn
 switch_panel = |n| {
 	cold = mount({})
-	first = { ..Toolbar.initial.snapshot, title: "猫".repeat(n), two: True }
+	first = {
+		..Toolbar.start,
+		left: { ..Toolbar.empty, notebook: "a", title: "猫".repeat(n) },
+		right: { ..Toolbar.empty, notebook: "b", title: "犬".repeat(n) },
+		count: 2,
+	}
 	ready = step(cold, publish(cold, first), [])
-	publish(ready, { ..first, title: "犬".repeat(n) })
+	publish(ready, { ..first, active: "right", binding: "2" })
 }
 
 ToolbarSpec := [].{

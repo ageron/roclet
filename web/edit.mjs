@@ -361,7 +361,13 @@ async function loadCompiler() {
   const hash = [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2,'0')).join('');
   return {binary, hash};
 }
-export async function startNotebook(drafts = new DraftStore()) {
+// A page mounts exactly one writer, even if a second bootstrap runs while
+// the first awaits storage. Reloading is the only controller switch.
+let startup;
+export function startNotebook(drafts) {
+  return startup ??= mountNotebook(drafts ?? new DraftStore());
+}
+async function mountNotebook(drafts) {
 const {ports, onLayout} = studioPorts();
 const mounting = mountRocEngineApp({
   root: $('notebook-app'), wasmUrl: new URL('./studio.wasm', import.meta.url), ports,
