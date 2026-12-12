@@ -51,6 +51,7 @@ const ready = () => document.documentElement.dataset.startup === 'ready';
 async function refreshLibrary() {
   if (!$('recent-dialog').open) return;
   const token = ++libraryToken, target = active(), slot = bench.slotOf(target), list = $('recent-list');
+  const check = bench.guard(target);
   try {
     const records = (await target.store.list()).filter(validDraft);
     if (token !== libraryToken) return;
@@ -70,6 +71,8 @@ async function refreshLibrary() {
             $('recent-status').textContent = 'Opening notebook…';
             if (!validDraft(await target.store.get(record.id))) throw new Error('This notebook is no longer available in this browser.');
           }
+          if (!$('recent-dialog').open || token !== libraryToken) return;
+          check();
           $('recent-dialog').close();
           if (!current) await target.perform(() => bench.open(slot, { id: record.id }));
           if (!elsewhere) target.focusSelection();
@@ -125,20 +128,27 @@ function studioPorts() {
 }
 async function openSideDialog() {
   closeMenus();
+  const target = active(), check = bench.guard(target);
   const choices = $('side-choices'), open = new Set(Object.values(bench.ids()).filter(Boolean));
   choices.replaceChildren();
   const choice = (label, request) => {
     const node = document.createElement('button'); node.textContent = label;
-    node.onclick = () => { $('side-dialog').close(); void bench.open('right', request()); };
+    node.onclick = () => target.perform(async () => {
+      $('side-dialog').close();
+      check();
+      if (!bench.right) await bench.open('right', request());
+    });
     return node;
   };
   const group = (heading, items) => { if (!items.length) return; const title = document.createElement('h3'); title.textContent = heading; choices.append(title, ...items); };
   let records = [];
   try { records = (await bench.left.store.list()).filter(record => validDraft(record) && !open.has(record.id)).slice(0, 8); } catch { /* Storage problems are reported by the save status. */ }
+  check();
+  if (bench.right || $('side-dialog').open) return;
   group('Recent notebooks', records.map(record => choice(record.title || 'Untitled', () => ({ id: record.id }))));
   group('New', [choice('New notebook', () => ({ fresh: true }))]);
   group('Examples', [...examples.keys()].map(name => choice(exampleTitle(name), () => ({ example: name }))));
-  if (active().notebook.state) group('This notebook', [choice('Independent copy of this notebook', () => ({ record: independentCopy(active().notebook.state) }))]);
+  if (target.notebook.state) group('This notebook', [choice('Independent copy of this notebook', () => ({ record: independentCopy(target.notebook.state) }))]);
   $('side-dialog').showModal();
 }
 // A source file protects only the revision it was exported from.
@@ -179,9 +189,12 @@ async function saveFile(target,as=false) {
 }
 async function openLocal(target,handle) {
   if(handle.serverPath) {
+    const check=bench.guard(target);
     const records=await target.notebook.store.list().catch(()=>[]);
+    check();
     const recovery=records.find(r=>r.serverFile?.project===handle.projectRoot && r.serverFile.path===handle.serverPath && r.revision!==r.serverFile.revision);
     if(recovery) {
+      if (openDecision(bench.ids(), bench.slotOf(target), recovery.id).action === 'refuse') throw new Error('This file is already open in the other panel.');
       await target.notebook.replace(recovery);await target.notebook.mode('notebook');
       target.notice('Recovered unsaved edits for this file. Save writes to disk; external changes are checked before saving.');
       return;
@@ -228,23 +241,36 @@ function bind() {
   toolbarActions['undo'] = () => active().undo(false); toolbarActions['redo'] = () => active().undo(true);
   toolbarActions['recovery-copy']=()=>perform(()=>notebook().recoveryCopy());
   toolbarActions['new'] = () => perform(async () => { const target = active(); await bench.load(target, { fresh: true }); bench.writeUrl(); target.editSelection(); });
-  toolbarActions['rich-example']=()=>perform(async()=>{const response=await fetch('../demos/03-rich-outputs.roc');if(!response.ok) throw new Error('Example unavailable; rebuild the offline distribution.');await notebook().open(await response.text(),'Rich Outputs and Widgets.roc');closeMenus();});
-  toolbarActions['open-gist'] = () => { closeMenus(); resetGistLink('gist'); $('gist-dialog').showModal(); };
+  toolbarActions['rich-example'] = () => {
+    const target = active();
+    return target.perform(() => bench.load(target, {example:'rich-outputs'}));
+  };
+  toolbarActions['open-gist'] = () => {
+    const target = active(), button = $('gist-submit'), dialog = $('gist-dialog');
+    const check = bench.guard(target);
+    closeMenus(); resetGistLink('gist'); button.disabled = false;
+    dialog.showModal();
+    $('gist-form').onsubmit = async event => {
+      event.preventDefault();
+      if (button.disabled) return;
+      const submission = $('gist-form').onsubmit;
+      const pending = () => dialog.open && $('gist-form').onsubmit === submission;
+      button.disabled = true; $('gist-status').textContent = 'Loading Gist…';
+      try {
+        const record = await loadGist($('gist-url').value, {filename:$('gist-file').value.trim() || undefined});
+        if (!pending()) return;
+        check();
+        await target.notebook.replace(record);
+        await target.notebook.mode('notebook');
+        if (pending()) dialog.close();
+        bench.writeUrl();
+        target.notice('Opened a copy of the Gist. Press Run to compute results. Copy the original link from File → Export & share.');
+      } catch (error) { if (pending()) $('gist-status').textContent = error.message; }
+      finally { if (pending()) button.disabled = false; }
+    };
+  };
   $('gist-form').oninput = () => resetGistLink('gist');
   $('gist-copy').onclick = () => copyGistLink('gist', $('gist-url').value, $('gist-file').value.trim());
-  $('gist-form').onsubmit = async event => {
-    event.preventDefault();
-    const target = active(), button = $('gist-submit');
-    button.disabled = true; $('gist-status').textContent = 'Loading Gist…';
-    try {
-      const record = await loadGist($('gist-url').value, {filename:$('gist-file').value.trim() || undefined});
-      await target.notebook.replace(record);
-      await target.notebook.mode('notebook');
-      $('gist-dialog').close(); bench.writeUrl();
-      target.notice('Opened a copy of the Gist. Press Run to compute results. Copy the original link from File → Export & share.');
-    } catch (error) { $('gist-status').textContent = error.message; }
-    finally { button.disabled = false; }
-  };
   toolbarActions['recent'] = () => {
     closeMenus(); $('recent-list').replaceChildren(); $('recent-status').textContent = 'Loading notebooks…';
     $('recent-dialog').showModal(); void refreshLibrary();
@@ -253,18 +279,48 @@ function bind() {
     const focused = document.activeElement;
     if (focused === document.body || focused === $('recent') || $('recent-dialog').contains(focused)) $('document-menu').querySelector('summary').focus({preventScroll:true});
   };
-  toolbarActions['open-local']=()=>{const target=active();return target.perform(async()=>{
+  toolbarActions['open-local']=()=>{const target=active(),check=bench.guard(target);return target.perform(async()=>{
     const [handle]=serverProject ? [await serverProject.pick()] : await window.showOpenFilePicker({multiple:false,types:[{description:'Roclet notebook',accept:{'text/plain':['.roc','.md']}}]});
     for(const panel of [bench.left,bench.right].filter(Boolean)) {
       const attached=panel.notebook.state && localFiles.get(panel.notebook.state);
       if(panel!==target && attached && await handle.isSameEntry(attached.handle))throw new Error('This file is already open in the other panel.');
     }
+    check();
     await openLocal(target,handle);target.render('saved');closeMenus();target.focusSelection();
     target.notice('Editing a local file. Use Save to write changes back; browser autosave keeps a recovery copy.');
   });};
   toolbarActions['save']=()=>{const target=active();return target.perform(()=>saveFile(target));};
   toolbarActions['save-as']=()=>{const target=active();return target.perform(()=>saveFile(target,true));};
-  $('open').onchange = () => perform(async () => { const target = active(), file = $('open').files[0]; if (!file) return; if(file.name.toLowerCase().endsWith('.zip')) {if(file.size>bundleLimit) throw new Error('Roclet bundles are limited to 40 MiB.');const {record}=await importBundle(await file.arrayBuffer(),compilerManifest);await target.notebook.replace(record);target.notice('Imported an independent copy. Saved results are unverified; press Run to recompute.');}else {if (file.size > 256 * 1024) throw new Error('This prototype supports Roclet notebooks up to 256 KiB.'); await target.notebook.open(await file.text(), file.name);} $('open').value = ''; closeMenus(); target.focusSelection(); });
+  // The native picker can stay open while the active slot changes.
+  let importing;
+  $('open').onclick = () => {
+    const target = active();
+    if (!target.notebook.state) return false;
+    importing = {target, check:bench.guard(target)};
+  };
+  $('open').oncancel = () => { importing = null; };
+  $('open').onchange = () => {
+    const file = $('open').files[0], target = importing?.target ?? active();
+    const check = importing?.check ?? bench.guard(target);
+    importing = null; $('open').value = '';
+    if (!file || !target.notebook.state) return;
+    return target.perform(async () => {
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        if (file.size > bundleLimit) throw new Error('Roclet bundles are limited to 40 MiB.');
+        const {record} = await importBundle(await file.arrayBuffer(), compilerManifest);
+        check();
+        await target.notebook.replace(record);
+        target.notice('Imported an independent copy. Saved results are unverified; press Run to recompute.');
+      } else {
+        if (file.size > 256 * 1024) throw new Error('This prototype supports Roclet notebooks up to 256 KiB.');
+        const source = await file.text();
+        check();
+        await target.notebook.open(source, file.name);
+      }
+      closeMenus();
+      if (target === active()) target.focusSelection();
+    });
+  };
   toolbarActions['preview'] = () => perform(async () => { const result = await notebook().inspect('export', 'roc'); $('generated').textContent = result.source; closeMenus(); $('generated-dialog').showModal(); });
   // Dialogs are shared by the page and bound to the panel active when opened.
   const showProjectFile = (target, path) => {
@@ -276,24 +332,29 @@ function bind() {
     $('project-remove').disabled=!file; $('project-status').textContent=`${files.length} project files saved with this notebook.`;
   };
   toolbarActions['project-files']=()=>{
-    const target=active(), project=target.notebook;closeMenus();
+    const target=active(), project=target.notebook, generation=project.captureGuard().generation;
+    const current=()=>$('project-dialog').open && project.captureGuard()?.generation===generation;
+    closeMenus();
     if(serverProject && project.state.serverFile?.project===serverProject.config.root) {
       target.notice('Local modules are read from disk before each run. Edit them with your text editor; no import is needed.');return;
     }
     $('project-select').onchange=()=>showProjectFile(target,$('project-select').value);
-    $('project-upload').onchange=()=>target.perform(async()=>{
-      const additions=[];
+    const upload=$('project-upload').onchange=()=>target.perform(async()=>{
+      const check=bench.guard(target), additions=[];
       for(const file of $('project-upload').files) {if(file.size>16*1024*1024) throw new Error('Project sources exceed the 16 MiB limit.'); additions.push({path:file.webkitRelativePath || file.name,source:await file.text()});}
+      if (!current() || $('project-upload').onchange!==upload) return;
+      check();
       const paths=new Set(additions.map(file=>file.path));
       project.setProjectFiles([...(project.state.files ?? []).filter(file=>!paths.has(file.path)),...additions]);
       $('project-upload').value='';showProjectFile(target,additions[0]?.path);
     });
     $('project-save').onclick=()=>target.perform(()=>{
+      if (!current()) return;
       const old=$('project-select').value,path=$('project-path').value,source=$('project-source').value;
       const files=(project.state.files ?? []).filter(file=>file.path!==old && file.path!==path);
       project.setProjectFiles([...files,{path,source}]);showProjectFile(target,path);$('project-status').textContent='File saved. Imports update with the next run.';
     });
-    $('project-remove').onclick=()=>{project.removeProjectFile($('project-select').value);showProjectFile(target);};
+    $('project-remove').onclick=()=>{if (!current()) return;project.removeProjectFile($('project-select').value);showProjectFile(target);};
     showProjectFile(target,project.state.files?.[0]?.path);$('project-dialog').showModal();
   };
   toolbarActions['download'] = () => { const target = active(); return target.perform(() => downloadCopy(target)); };
@@ -323,7 +384,7 @@ function bind() {
   $('prepare-offline').onclick=()=>perform(async()=>{const b=$('prepare-offline');b.disabled=true;$('offline-state').textContent='Downloading and verifying Roclet and its compiler…';try {$('offline-state').textContent=(await prepareOffline()).label;}catch(error){$('offline-state').textContent=error.message;}finally {b.disabled=false;}});
   $('persist-storage').onclick=()=>perform(async()=>{$('storage-state').textContent=await storageStatus(true);});
   toolbarActions['find']=()=>active().find();
-  toolbarActions['open-side']=()=>void openSideDialog();
+  toolbarActions['open-side']=()=>active().perform(openSideDialog);
   toolbarActions['close-side']=()=>closePanel('right');
   toolbarActions['engine-details']=()=>{
     preferences.engineDetails=!preferences.engineDetails;writePreference(storage,engineDetailsKey,preferences.engineDetails);

@@ -37,3 +37,16 @@ test('concurrent saves are refused and a failed write aborts its stream',async()
  const saving=files.save(n);while(!release)await new Promise(resolve=>setTimeout(resolve,0));await assert.rejects(files.save(n),/already in progress/);
  h.createWritable=async()=>({write:async()=>{throw Error('Disk full');},abort:async()=>{aborted=true;}});release({status:'ok',source:'new'});await assert.rejects(saving,/Disk full/);assert(aborted);assert.equal(files.get(n.state).source,'old');
 });
+test('same-id reopen invalidates a delayed file read and save picker', async()=>{
+  const {files,n,h}=await opened();
+  let generation=1;
+  n.captureGuard=()=>({generation});n.isCurrent=guard=>generation===guard.generation;
+  const reading=files.open(n,handle('other.roc'));
+  generation++;
+  await assert.rejects(reading,{name:'AbortError'});
+  assert.equal(n.state.id,'demo.roc');
+  const saving=files.save(n,async()=>h,{as:true});
+  generation++;
+  await assert.rejects(saving,/notebook changed/);
+  assert.equal(h.writes,0);
+});
