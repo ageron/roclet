@@ -85,3 +85,19 @@ test('a waiting automatic intent keeps its queue position when superseded, even 
   assert.equal(slot.switches,3);
   assert.deepEqual(slot.handles,{resident:0,running:0,waiting:0});
 });
+
+test('an idle crash releases the completed snapshot and the next request starts from an empty base',async()=>{
+  const doc=session(), first=doc.request({source:'one'});
+  const worker=doc.worker;
+  worker.answer({result:{}});
+  await first;
+  assert.equal(worker.onmessage,null);
+  worker.onerror({message:'worker lost'});
+  assert(worker.dead);
+  const second=doc.request({source:'two'});
+  assert.equal(doc.worker.last.ticket.base,0);
+  assert.equal(doc.worker.last.ticket.parent,0);
+  doc.worker.answer({result:{}});
+  await second;
+  doc.stop();
+});

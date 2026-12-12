@@ -243,7 +243,9 @@ export class Notebook {
     return this.#step(KEEP, ...stamp(guard)).effect === ALLOW;
   }
   #cancelWorker(soft) {
-    if (soft) this.session.clearQueued?.(); else this.session.invalidate();
+    // Superseding a chooser must revoke its pending file read. A finished
+    // computation may still supply a provisional preview.
+    if (soft && !this.session.waiting) this.session.clearQueued?.(); else this.session.invalidate();
   }
   cancelPending({soft = false} = {}) {
     if (this.state) this.#applyTimer(this.#step(ABORT).timer);
@@ -415,7 +417,10 @@ export class Notebook {
     }
     if (request.reactivity) this.#step(DISPATCHED);
     try {
-      return await this.session.request(request,{queue,onDispatch,timeout:this.timeout,notebook:state?.id,generation:this.#projection?.guard.generation,revision:state?.revision,loadPackage:this.loadPackage,onPackageProgress:details=>{
+      return await this.session.request(request,{queue,onDispatch,timeout:this.timeout,notebook:state?.id,generation:this.#projection?.guard.generation,revision:state?.revision,loadPackage:this.loadPackage && (details=>{
+        if (runId!==this.runId) throw new DOMException('Superseded package request','AbortError');
+        return this.loadPackage(details);
+      }),onPackageProgress:details=>{
         if(runId!==this.runId)return;
         this.status=packageProgressText(details);this.emit();
       },onPackageWaiting:(waiting,details)=>{

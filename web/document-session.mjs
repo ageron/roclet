@@ -170,6 +170,7 @@ export class DocumentSession {
 
   #fail(owner, error, lost=true) {
     if (this.#step(event.failed, owner) !== 'reject') return;
+    if (!(error instanceof Error || error instanceof DOMException)) error = new Error(String(error));
     if (lost && error.name !== 'AbortError') error.compilerLost = true;
     this.#terminate(error);
   }
@@ -292,6 +293,13 @@ export class DocumentSession {
       case 'drain':
         clearTimeout(owner.deadline);
         this.pending = null;
+        // Drop the dispatch closures (including the immutable request) while
+        // idle. A crash between calls retires only this resident.
+        const worker = this.worker;
+        worker.onmessage = null;
+        worker.onerror = worker.onmessageerror = () => {
+          if (worker === this.worker && !this.pending) this.slot.close(this);
+        };
         this.files = owner.files;
         this.#revision = owner.ticket.target;
         this.#parent = owner.id;
