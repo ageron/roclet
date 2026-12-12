@@ -12,7 +12,7 @@ export async function offlineStatus() {
   const reg=await navigator.serviceWorker.getRegistration(base.href);
   if(!reg?.active) return {label:'Not prepared for offline use'};
   const status=await verify(reg.active);
-  return {...status,label:reg.waiting?'Ready offline · update prepared; close all Roclet tabs and reopen to update':'Ready offline'};
+  return {...status,label:reg.waiting || status.waiting?'Ready offline · update prepared; close all Roclet tabs and reopen to update':'Ready offline'};
 }
 export async function prepareOffline() {
   if(!('serviceWorker' in navigator) || !isSecureContext) throw new Error('Offline installation needs HTTPS or localhost and a browser with service workers.');
@@ -29,7 +29,7 @@ export async function prepareOffline() {
   const candidate=reg.waiting??reg.active;
   if(!candidate) throw new Error('Offline installation did not complete.');
   const status=await verify(candidate,true);
-  return {...status,label:reg.waiting?'Update prepared · close all Roclet tabs and reopen to update':'Ready offline · reopen this same address without a network connection'};
+  return {...status,label:reg.waiting || status.waiting?'Update prepared · close all Roclet tabs and reopen to update':'Ready offline · reopen this same address without a network connection'};
 }
 export async function storageStatus(request=false) {
   const persistent=request?await navigator.storage?.persist?.():await navigator.storage?.persisted?.();

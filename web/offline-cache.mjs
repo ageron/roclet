@@ -69,7 +69,7 @@ export async function prepareRelease(release,base,{storage=caches,fetcher=fetch,
     }
     const name=cacheName(release,base)+'-'+crypto.randomUUID();
     const staged=await storage.open(name);
-    let committed=false;
+    let publishing=false;
     try {
       let done=0;
       for(const asset of release.assets) {
@@ -92,11 +92,19 @@ export async function prepareRelease(release,base,{storage=caches,fetcher=fetch,
       if(existing===state.active) state.active=entry;
       else if(existing===state.previous) state.previous=entry;
       else state.ready=state.ready.filter(item=>item!==existing).concat(entry);
+      publishing=true;
       await write(storage,base,state);
-      committed=true;
       return status;
-    } finally {
-      if(!committed) await storage.delete(name);
+    } catch(error) {
+      // A worker may lose the catalog write's acknowledgement. Reconcile
+      // before deleting anything. An unreadable catalog leaves the stage
+      // intact for cleanup by the next successful boot.
+      if(publishing) {
+        const saved=await readCatalog(base,storage);
+        if(find(saved,release,base).name===name) return check({release,name},base,storage);
+      }
+      await storage.delete(name);
+      throw error;
     }
   });
 }
@@ -139,11 +147,25 @@ export function activateRelease(release,base,storage=caches) {
 
 // Never combine a previous compiler with a current editor. Roll back only
 // between clients, before responding to the first navigation of a new boot.
-export function bootRelease(base,{rollback=false,canSwitch,storage=caches}) {
+export function bootRelease(base,{version,rollback=false,canSwitch,storage=caches}) {
   return locked(base,async()=>{
     const state=await readCatalog(base,storage);
-    if(!state.active) throw Error('Offline installation is missing.');
     if(!rollback) {
+      // Preparing again after a rollback may reuse the same installed SW.
+      // In that case there is no new 'activate' event. Select the explicitly
+      // restaged candidate only on a navigation after the last client closes.
+      const retry=state.ready.find(entry=>entry.release.version===version);
+      if(retry && await canSwitch()) {
+        try {
+          await check(retry,base,storage);
+          await write(storage,base,{
+            active:retry,previous:state.previous??state.active,
+            ready:state.ready.filter(entry=>entry!==retry),
+          });
+          return retry;
+        } catch(error) {if(!state.active) throw error;}
+      }
+      if(!state.active) throw Error('Offline installation is missing.');
       if(!state.previous) return state.active;
       try {await check(state.active,base,storage);return state.active;} catch { /* try previous */ }
     }

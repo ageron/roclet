@@ -50,11 +50,17 @@ export default async function ({evaluate,send,base}) {
   await navigate('test=rollback&controller=previous#editor',true);
   await wait(`navigator.serviceWorker.controller && !location.search.includes('controller') &&
     location.hash==='#editor' && document.lastChild.nodeValue==='previous editor'`,'Whole-release rollback and redirect');
-  // Re-register the same worker after the fallback, this time allowing a
-  // successful compiler-backed navigation to retire the rollback cache.
-  await evaluate('navigator.serviceWorker.getRegistration().then(reg=>reg.unregister())');
-  await navigate('test=online',false);
-  await install();
+  // Explicit preparation while the previous app is running stages a retry.
+  // The same service worker remains registered and serves the old client.
+  await send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  const staged=await evaluate(`(async()=>{
+    const {prepareOffline}=await import('./offline.mjs');
+    const result=await prepareOffline();
+    return result.waiting && (await (await fetch('./edit.html')).text()).endsWith('<!--previous editor-->');
+  })()`);
+  if(!staged) throw Error('Retry switched a running client');
+  await send('Page.navigate',{url:'about:blank'});
+  await wait("location.href==='about:blank'",'Release the last controlled page');
   await navigate('test=candidate&example=reactivity',true);
   await wait(`(async()=>{
     const {readCatalog}=await import('./offline-cache.mjs');
