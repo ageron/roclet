@@ -197,7 +197,7 @@ export class Workbench {
         record.title = exampleTitle(request.example);
         if (current) await notebook.replace(record); else await notebook.initialize({record});
         await notebook.mode('notebook');
-        panel.notice('Opened a copy of the Gist with its relative Roc package and planting notes. Press Run to compute results.');
+        panel.notice('Opened a copy of the Gist with its relative Roc package and planting notes. Press Run to compute results. Copy the original link from File → Export & share.');
         return;
       }
       const response = await this.fetch(entry[0]);

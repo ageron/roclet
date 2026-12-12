@@ -1,4 +1,4 @@
-import {loadGist} from './gist.mjs';
+import {gistShareUrl, loadGist} from './gist.mjs';
 import {serverProject,serverProjectReady} from './server-project.mjs';
 import { localFiles } from './local-files.mjs';
 import { AttachmentDialog } from './attachment-dialog.mjs';
@@ -14,6 +14,27 @@ import { PackagePrompts } from './package-dialog.mjs';
 import { NotebookPanel, closeMenus, showHelp } from './notebook-panel.mjs';
 import { Workbench, clonePanel, examples, exampleTitle, parseLayout, statusDot, engineDetailsKey, readPreference, writePreference } from './workbench.mjs';
 const $ = id => document.getElementById(id);
+function resetGistLink(prefix) {
+  const link = $(prefix + '-link');
+  link.hidden = true;
+  link.value = '';
+  $(prefix + '-status').textContent = '';
+}
+async function copyGistLink(prefix, reference, filename) {
+  resetGistLink(prefix);
+  const link = $(prefix + '-link'), status = $(prefix + '-status');
+  try { link.value = gistShareUrl(reference, filename); }
+  catch (error) { status.textContent = error.message; return; }
+  link.hidden = false;
+  try {
+    await navigator.clipboard.writeText(link.value);
+    if (!link.hidden) status.textContent = 'Roclet link copied.';
+  } catch {
+    if (link.hidden) return;
+    link.select();
+    status.textContent = 'Copy the selected link manually.';
+  }
+}
 let compilerManifest, libraryToken = 0, bench;
 const storage = (() => { try { return globalThis.localStorage; } catch { return null; } })();
 const preferences = { engineDetails: readPreference(storage, engineDetailsKey) };
@@ -218,7 +239,9 @@ function bind() {
   $('recovery-copy').onclick=()=>perform(()=>notebook().recoveryCopy());
   $('new').onclick = () => perform(async () => { const target = active(); await bench.load(target, { fresh: true }); bench.writeUrl(); target.editSelection(); });
   $('rich-example').onclick=()=>perform(async()=>{const response=await fetch('../demos/03-rich-outputs.roc');if(!response.ok) throw new Error('Example unavailable; rebuild the offline distribution.');await notebook().open(await response.text(),'Rich Outputs and Widgets.roc');closeMenus();});
-  $('open-gist').onclick = () => { closeMenus(); $('gist-dialog').showModal(); };
+  $('open-gist').onclick = () => { closeMenus(); resetGistLink('gist'); $('gist-dialog').showModal(); };
+  $('gist-form').oninput = () => resetGistLink('gist');
+  $('gist-copy').onclick = () => copyGistLink('gist', $('gist-url').value, $('gist-file').value.trim());
   $('gist-form').onsubmit = async event => {
     event.preventDefault();
     const target = active(), button = $('gist-submit');
@@ -228,7 +251,7 @@ function bind() {
       await target.notebook.replace(record);
       await target.notebook.mode('notebook');
       $('gist-dialog').close(); bench.writeUrl();
-      target.notice('Opened a copy of the Gist. Press Run to compute results. Changes are saved in this browser.');
+      target.notice('Opened a copy of the Gist. Press Run to compute results. Copy the original link from File → Export & share.');
     } catch (error) { $('gist-status').textContent = error.message; }
     finally { button.disabled = false; }
   };
@@ -287,6 +310,14 @@ function bind() {
   };
   $('download').onclick = () => { const target = active(); return target.perform(() => downloadCopy(target)); };
   $('share').onclick=()=>{
+    const gist = active().notebook.state.gist;
+    resetGistLink('share-gist');
+    $('share-gist').hidden = !gist;
+    if (gist) {
+      const version = gist.reference.startsWith('https:') ? 'the pinned revision' : 'the latest version on GitHub';
+      $('share-gist-description').textContent = `Anyone with the link can open ${version} in Roclet. To share your local edits, download a bundle below.`;
+      $('share-gist-copy').onclick = () => copyGistLink('share-gist', gist.reference, gist.filename);
+    }
     const target=active();closeMenus();$('share-dialog').showModal();$('share-results').checked=!!target.notebook.result?.evaluation?.values?.length;$('share-debug').checked=false;$('share-type').dispatchEvent(new Event('change'));
     $('export-share').onclick=()=>target.perform(async()=>{
       const exported={id:target.notebook.state.id,revision:target.notebook.state.revision};
@@ -415,7 +446,7 @@ try {
       const record = await loadGist(gist, {filename:launch.searchParams.get('gistFile')});
       await notebook.replace(record);
       await notebook.mode('notebook');
-      panel.notice('Opened a copy of the Gist. Press Run to compute results. Changes are saved in this browser.');
+      panel.notice('Opened a copy of the Gist. Press Run to compute results. Copy the original link from File → Export & share.');
       const url = new URL(location.href);
       url.searchParams.delete('gist'); url.searchParams.delete('gistFile');
       history.replaceState(null, '', url.pathname + url.search + url.hash);

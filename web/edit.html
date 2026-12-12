@@ -133,6 +133,7 @@ dialog select { max-width:100%; } #find-results { grid-template-columns:minmax(0
 :root { --page:#fff; --text:#352e40; --muted:#797080; --accent:#7546b8; --brand:#7546b8; --line:#e9e5ee; --hover:#f2edf8; --focus:#9165c6; --link:#7546b8; --bar:#fffffffa; --surface:#f9f7fb; --selected:#f1ebf8; --selection-border:#9165c6; --output:#ffffffad; --warning:#fff7e6; --debug:#fcfaf3; --error-bg:#fff3ef; --error:#a34132; --code-bg:#f0ecf5; --keyword:#8750a0; --string:#32784e; --number:#a45f28; --syntax-type:#326f9b; --operator:#755d91; --comment:#7d8981; --selection:#e6dcef; --selection-active:#dac5ef; }
 :root[data-theme="dark"] { color-scheme:dark; --page:#1b1720; --text:#e8e0ef; --muted:#b4a7bf; --accent:#c5a0f5; --brand:#c5a0f5; --line:#44384f; --hover:#34283f; --focus:#c5a0f5; --link:#c5a0f5; --bar:#1b1720fa; --surface:#251f2d; --selected:#362941; --selection-border:#b28cde; --output:#201a27cd; --warning:#393021; --debug:#302c20; --error-bg:#3a2523; --error:#ffb2a4; --code-bg:#302637; --keyword:#d5a5ed; --string:#9ad8a6; --number:#e9bc89; --syntax-type:#9cccec; --operator:#c8b1e6; --comment:#a3b2a7; --selection:#49365c; --selection-active:#604579; }
 dialog { background:var(--page); }
+.gist-link { width:100%; box-sizing:border-box; margin-top:.6rem; }
 .cm-editor .cm-panels,.cm-editor .cm-tooltip { background:var(--surface); color:var(--text); border-color:var(--line); }
 .cm-editor .cm-searchMatch { background:#c99e4938; outline:1px solid var(--number); }
 .cm-editor .cm-searchMatch-selected { background:#c99e4966; }
@@ -289,6 +290,14 @@ dialog { background:var(--page); }
   <p>Use the triangle beside a cell to collapse or expand it, including Markdown. Arrow keys connect the App header and the first cell in both editing and cell-selection mode. Click a cell number to select it; Shift-click to select a range. Open ⋯ on any selected cell to move, collapse/expand, or merge the group. Click prose to edit Markdown. Tab moves between controls; it indents in an editor. Press Esc first to navigate controls.</p>
 </dialog>
 <dialog id="share-dialog" aria-labelledby="share-title"><div class="dialog-title"><h2 id="share-title">Export & share</h2><button data-close aria-label="Close export">×</button></div>
+<section id="share-gist" hidden>
+  <h3>Share original Gist</h3>
+  <p id="share-gist-description"></p>
+  <button id="share-gist-copy" type="button">Copy Roclet link</button>
+  <input id="share-gist-link" class="gist-link" aria-label="Roclet link to original Gist" readonly hidden>
+  <p id="share-gist-status" role="status"></p>
+  <hr>
+</section>
 <p><label>Export as <select id="share-type"><option value="bundle">Roclet bundle (.roclet.zip)</option><option value="report">Static report (.html)</option><option value="site">Interactive site (.site.zip)</option></select></label></p>
 <p><label><input type="checkbox" id="share-results"> Include current result snapshots</label><br><label><input type="checkbox" id="share-debug"> Include debug messages from this run</label><br><label><input type="checkbox" id="share-source" checked> Show code in the static report</label></p>
 <p>Roclet bundles include the source, attachments, project files, cell structure, and compiler identity. Open them in a compatible version of Roclet. Reports open directly in a browser. Interactive sites include Roclet and the compiler for hosting on HTTPS or localhost. Existing saved-output comments stay part of the source. Nothing is uploaded.</p>
@@ -321,7 +330,15 @@ dialog { background:var(--page); }
 <p class="attachment-footnote">Save a <strong>Roclet bundle</strong> to take your data with you. A .roc or .md source file contains only the notebook code and prose.</p>
 </dialog>
 <dialog id="gist-dialog" aria-labelledby="gist-title"><div class="dialog-title"><h2 id="gist-title">Open GitHub Gist</h2><button data-close aria-label="Close Gist import">×</button></div>
-<form id="gist-form"><p><label>Gist URL or ID <input id="gist-url" required placeholder="https://gist.github.com/…"></label></p><p><label>Notebook filename (optional) <input id="gist-file" placeholder="notebook.roc"></label></p><p>Open an editable copy with its supporting files. Changes are saved in this browser.</p><p id="gist-status" role="status"></p><button id="gist-submit" type="submit">Open copy</button></form></dialog>
+<form id="gist-form">
+  <p><label>Gist URL or ID <input id="gist-url" required placeholder="https://gist.github.com/…"></label></p>
+  <p><label>Notebook filename (optional) <input id="gist-file" placeholder="notebook.roc"></label></p>
+  <p>Open an editable copy or share a link that opens this Gist in Roclet. Anyone with the link can read the Gist. Edits stay in your browser.</p>
+  <button id="gist-submit" type="submit">Open copy</button>
+  <button id="gist-copy" type="button">Copy Roclet link</button>
+  <input id="gist-link" class="gist-link" aria-label="Roclet link to Gist" readonly hidden>
+  <p id="gist-status" role="status"></p>
+</form></dialog>
 <dialog id="project-dialog" aria-labelledby="project-title"><div class="dialog-title"><h2 id="project-title">Project files</h2><button data-close aria-label="Close project files">×</button></div>
 <p>Add Roc modules and text files beside your notebook. Import a module with <code>import Geometry</code>. Download a Roclet bundle to include these files.</p>
 <p><label class="file-label">Add files…<input id="project-upload" type="file" multiple accept=".roc,.json,.csv,.txt,text/plain" aria-label="Add project files"></label></p>

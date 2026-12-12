@@ -18,6 +18,7 @@ const suites=[
   ['Desktop notebook UI','edit-ui-conformance'],
   ['Compact notebook UI','edit-ui-conformance',null,'390x960'],
   ['Sharing and offline','m3-conformance'],
+  ['Gist sharing','edit?new=1','browser-gist-share-probe.mjs','390x960'],
   ['Rich outputs','m5-conformance'],
   ['Plotly charts','plotly-conformance'],
   ['Responsive controls','edit?new=1','browser-responsive-scenario.mjs'],

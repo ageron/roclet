@@ -19,6 +19,22 @@ export function gistReference(value) {
   throw new Error('Enter a GitHub Gist URL or Gist ID, optionally with a revision in the URL.');
 }
 
+// Keep only the GitHub reference, never a local draft URL or query parameters.
+function gistSource(value, filename) {
+  const {id, revision} = gistReference(value);
+  if (filename && !/\.(roc|md)$/i.test(filename)) throw new Error('Choose a .roc or .md notebook filename.');
+  const reference = revision ? `https://gist.github.com/${new URL(value).pathname.split('/')[1]}/${id}/${revision}` : id;
+  return {reference, filename};
+}
+
+export function gistShareUrl(value, filename) {
+  const source = gistSource(value, filename);
+  const url = new URL('https://ageron.github.io/roclet/web/edit.html');
+  url.searchParams.set('gist', source.reference);
+  if (filename) url.searchParams.set('gistFile', filename);
+  return url.href;
+}
+
 // Bound the response before JSON parsing, including metadata and escaped text.
 async function gistJSON(response) {
   const reader = response.body.getReader(), chunks = [];
@@ -67,6 +83,7 @@ export async function loadGist(value, {filename, fetch:request = globalThis.fetc
   if (!main) throw new Error('Choose a .roc or .md notebook using gistFile in the link, or name it notebook.roc or notebook.md.');
   if (encoder.encode(main.source).length > 256 * 1024) throw new Error('Roclet notebooks are limited to 256 KiB.');
   const record = openedDraft(main.source, main.path);
+  record.gist = gistSource(value, main.path);
   const supporting = files.filter(file => file !== main);
   record.files = projectFiles(supporting.filter(file => /\.roc$/i.test(file.path)));
   // Validate all paths and aggregate attachment size before copying their data.

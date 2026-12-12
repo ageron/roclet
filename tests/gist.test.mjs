@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {gistReference, loadGist} from '../web/gist.mjs';
+import {gistReference, gistShareUrl, loadGist} from '../web/gist.mjs';
 import {validDraft, requestFor} from '../web/edit-model.mjs';
 
 const id = 'abc123def456';
@@ -13,6 +13,18 @@ test('Gist references accept IDs, page URLs and pinned revisions', () => {
   assert.deepEqual(gistReference(`https://gist.github.com/user/${id}#file-notebook-roc`), {id});
   assert.deepEqual(gistReference(`https://gist.github.com/user/${id}/${revision}`), {id, revision});
   for (const value of ['http://gist.github.com/user/'+id, 'https://evil.test/'+id, 'https://gist.github.com/user/'+id+'/extra', '../abc', '', 'https://gist.github.com/user/'+id+'/a/b']) assert.throws(()=>gistReference(value), /Gist URL/);
+});
+
+test('Gist links preserve the revision and entry file without copying unrelated URL data', async () => {
+  const pinned = `https://gist.github.com/user/${id}/${revision}`;
+  const filename = 'café + #2.md';
+  const record = await loadGist(pinned + '?token=secret#file', {fetch:async()=>response({[filename]:'# Heading'})});
+  assert.deepEqual(record.gist, {reference:pinned, filename});
+  const url = new URL(gistShareUrl(record.gist.reference, record.gist.filename));
+  assert.deepEqual([...url.searchParams], [['gist',pinned],['gistFile',filename]]);
+  assert.equal(gistShareUrl(`https://gist.github.com/user/${id}?token=secret`), `https://ageron.github.io/roclet/web/edit.html?gist=${id}`);
+  assert.throws(() => gistShareUrl('https://example.com/'+id), /Gist URL/);
+  assert.throws(() => gistShareUrl(id, 'data.csv'), /filename/);
 });
 
 test('Gist imports carry modules and text attachments into independent paused drafts', async () => {

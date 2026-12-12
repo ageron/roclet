@@ -80,8 +80,11 @@ for building or running the downloaded distribution.
 
 ## Open a GitHub Gist
 
-Choose **File → Open GitHub Gist…**, paste a Gist URL or ID, and open a copy.
-You can also share a direct Roclet link:
+Choose **File → Open GitHub Gist…**, paste a Gist URL or ID, then choose
+**Open copy** or **Copy Roclet link**. After opening a Gist, you can also copy
+the link from **File → Export & share…**. Anyone with the link can read the
+original Gist in the public Roclet editor. To share your local edits, download
+a Roclet bundle instead.
 
 ```text
 https://ageron.github.io/roclet/web/edit.html?gist=GIST_ID
