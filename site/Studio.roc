@@ -113,12 +113,9 @@ Studio := [].{
 
 	program : Engine.Program({})
 	program = Engine.program(
-		|| Html.div(
-			"studio",
-			[
-				Engine.state(Toolbar.initial, |state| Engine.fragment([Toolbar.view(state), Studio.view(state)])),
-				Dialogs.view({}),
-			],
+		|| Engine.state(
+			Toolbar.initial,
+			|state| Html.div("studio", [Toolbar.view(state), Studio.view(state), Dialogs.view({})]),
 		),
 	).with_ports(Toolbar.registrations)
 }
