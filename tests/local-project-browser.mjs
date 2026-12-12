@@ -56,6 +56,8 @@
   await project.call('write','Fresh.roc',{source:clean.replace('+ 10','+ 11'),expected:clean});
   win.dispatchEvent(new win.Event('focus'));
   await until(()=>n.state.source.includes('+ 11'),'clean notebook reloads external edits on focus');
+  // LocalFiles.open publishes the new source before it rebinds the disk file.
+  await until(()=>n.state.serverFile,'reloaded notebook binds its disk file');
   assert(n.state.serverFile.path==='Fresh.roc','Reload keeps file identity');
   // Test the actual local file menu and accessible picker, not just transport calls.
   win.document.querySelector('#open-local').click();
