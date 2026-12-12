@@ -27,6 +27,7 @@ cells = |args| match args {
 	[109, .. as request] => Document.view(request)
 	[110, .. as request] => if (Document.valid(request)) [1] else [0]
 	[112, .. as request] => Document.revise(request)
+	[120, .. as request] => Inputs.permissions(request)
 	_ => Cells.dispatch(args)
 }
 

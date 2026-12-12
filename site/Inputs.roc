@@ -1,5 +1,15 @@
 ## User controls and generated InputValues source.
 Inputs := [].{
+	## Opening or recovering shared data never authorizes code. Loading
+	## another draft and losing a compiler both discard the live permission.
+	## Return automatic job eligibility and authored script eligibility.
+	permissions : List(U32) -> List(U32)
+	permissions = |facts| match facts {
+		[_, _, _, 1] => [1, 1]
+		[0, 0, 0, 0] => [1, 0]
+		_ => [0, 0]
+	}
+
 	is_finite : F64 -> Bool
 	is_finite = |n| !n.is_nan() and !n.is_infinite()
 
@@ -36,3 +46,9 @@ Inputs := [].{
 
 ## With no controls the generated module returns the caller's default.
 expect Inputs.source("") == "InputValues := [].{\n    get : Str, F64 -> F64\n    get = |_key, default| default\n}\n"
+
+expect Inputs.permissions([1, 0, 0, 0]) == [0, 0]
+expect Inputs.permissions([0, 1, 0, 0]) == [0, 0]
+expect Inputs.permissions([0, 0, 1, 0]) == [0, 0]
+expect Inputs.permissions([0, 0, 0, 0]) == [1, 0]
+expect Inputs.permissions([1, 0, 1, 1]) == [1, 1]

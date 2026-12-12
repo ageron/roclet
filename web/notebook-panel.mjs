@@ -99,6 +99,19 @@ export class NotebookPanel {
       ]);
     };
     let previousRun = panelText.status(notebook.status, false, false).stale;
+    // Active controls retain a binding across input-only changes. Drop the
+    // live frame immediately when that generation ends, even if the stale
+    // observation itself will not be painted until the next animation frame.
+    const bindings=new Map();
+    function removeRich(block) {
+      const rich=block?.querySelector(':scope > .rich-output');
+      bindings.delete(block);
+      if(!rich) return;
+      rich.dispose?.();
+      rich.remove();
+      block.querySelector(':scope > pre').hidden=false;
+      block.richKey=block.binding=block.displayValue=undefined;
+    }
     function markPrevious(block, kind) {
       block.dataset.stale = 'true';
       block.dataset.updating = String(previousRun.updating);
@@ -109,7 +122,7 @@ export class NotebookPanel {
     // pending. The model still invalidates results immediately for execution/export.
     function renderObservation(view, kind, content, stale = false) {
       view.observations[kind] = content;
-      if (!content) { view.outputBlocks[kind]?.querySelector(':scope > .rich-output')?.dispose?.();view.outputBlocks[kind]?.remove(); delete view.outputBlocks[kind]; return; }
+      if (!content) { removeRich(view.outputBlocks[kind]);view.outputBlocks[kind]?.remove(); delete view.outputBlocks[kind]; return; }
       let block = view.outputBlocks[kind];
       if (!block) {
         block = view.outputBlocks[kind] = outputBlock('', '', kind);
@@ -120,20 +133,35 @@ export class NotebookPanel {
       const output = block.querySelector(':scope > pre');
       if (block.firstChild.textContent !== content.heading) block.firstChild.textContent = content.heading;
       if (output.textContent !== content.text) output.textContent = content.text;
-      if(block.displayValue!==content.display || block.displayText!==content.text) {
+      const display=content.display?.kind;
+      const control=['input','slider','widget','plotly'].includes(display);
+      const scripts=display==='input' || display==='widget';
+      const interactive=!control || (content.epoch===notebook.widgetEpoch &&
+        notebook.state.mode==='notebook' && (!scripts || notebook.widgetScripts));
+      const binding=control && interactive ? content.epoch : null;
+      if(block.displayValue!==content.display || block.displayText!==content.text ||
+         block.binding!==binding || block.outputRoot!==content.root) {
         const richKey=JSON.stringify([content.display??null,content.text]);
-        if(block.richKey!==richKey) {
+        const reusable=block.binding===binding && block.outputRoot===content.root;
+        if(!reusable || block.richKey!==richKey) {
           const existing=block.querySelector(':scope > .rich-output');
-          if(!existing?.update?.(content.display,content.text)) {
-            existing?.dispose?.();existing?.remove();
-            const id=notebook.state.id;
-            const rich=renderDisplay(content.display,content.text,{onInput:(key,value)=>{
-              if(notebook.state.id===id) notebook.setInputValue(key,value);
-            }});output.hidden=!!rich;
-            if(rich) block.insertBefore(rich,output);
+          if(!reusable || !existing?.update?.(content.display,content.text)) {
+            removeRich(block);
+            const cell=view.card.dataset.key;
+            const isCurrent=()=>binding===notebook.widgetEpoch && notebook.state.mode==='notebook' &&
+              cards.get(cell)===view && view.outputBlocks[kind]===block &&
+              block.parentNode===view.results && rich.parentNode===block && root.contains(block);
+            const rich=renderDisplay(content.display,content.text,{interactive,isCurrent,
+              onInput:(key,value)=>{if(isCurrent()) notebook.setInputValue(key,value);}});
+            output.hidden=!!rich;
+            if(rich) {
+              block.insertBefore(rich,output);
+              if(binding) bindings.set(block,isCurrent);
+            }
           }
           block.richKey=richKey;
         }
+        block.binding=binding;block.outputRoot=content.root;
         block.displayValue=content.display;block.displayText=content.text;
       }
       if (stale) markPrevious(block, kind);
@@ -481,7 +509,8 @@ export class NotebookPanel {
       switch (action) {
         case 'clear': return renderObservation(view, kind, null);
         case 'retain': return renderObservation(view, kind, view.observations[kind], true);
-        case 'preview': case 'current': return renderObservation(view, kind, content(), action === 'preview');
+        case 'preview': return renderObservation(view, kind, content(), true);
+        case 'current': return renderObservation(view, kind, {...content(),epoch:notebook.widgetEpoch});
       }
     }
     function renderResults() {
@@ -529,7 +558,7 @@ export class NotebookPanel {
         const root = analyzed?.output;
         paint(view, 'value', row.value, () => {
           const value = indexed.values.get(root), type = indexed.definitions.get(root)?.type;
-          return { heading:`Result${type ? ` · ${type}` : ''}`, text:value.text, display:value.display };
+          return { heading:`Result${type ? ` · ${type}` : ''}`, text:value.text, display:value.display, root };
         });
         if (row.blocked) view.meta.textContent = 'Blocked by document diagnostics';
         if (row.error) {
@@ -584,8 +613,14 @@ export class NotebookPanel {
     function reflect(reason) {
       if (!notebook?.state) return;
       const s = notebook.state;
+      for(const [block,isCurrent] of bindings) {
+        if(!isCurrent()) removeRich(block);
+        else if(reason==='input' || reason==='document') block.querySelector(':scope > .rich-output')?.syncInput?.(s.inputValues);
+      }
       if (part('title').value !== s.title) part('title').value = s.title;
       part('auto').checked = s.autoRun;
+      part('auto').disabled = notebook.manualRunRequired;
+      part('auto').title = notebook.manualRunRequired ? 'Run the notebook before enabling automatic execution.' : '';
       // Run and Stop swap in one slot while the current operation is active,
       // and focus follows the control it was on.
       const focused = document.activeElement, busy = notebook.busy;

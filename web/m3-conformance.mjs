@@ -2,14 +2,13 @@ import {draftRecovery} from '../tests/draft-recovery.mjs';
 import {assert} from '../tests/harness.mjs';
 import {zip,unzip,utf8,text,crc32} from './archive.mjs';
 import {captureExport,exportBundle,importBundle,exportReport,exportSite} from './sharing.mjs';
-import {prepareRelease,verifyRelease,repairRelease,sha256,cacheName} from './offline-cache.mjs';
+import {sha256} from './offline-cache.mjs';
+import {offlineRecovery} from '../tests/offline-recovery.mjs';
 import {DraftStore} from './edit-store.mjs';
 import {Notebook,newDraft,makeCell} from './edit-model.mjs';
 const $=id=>document.getElementById(id);let count=0,notebook,store1,store2;
 const report=message=>{$('log').textContent+=`PASS ${message}\n`;$('status').textContent=`${++count} checks passed…`;};
-const name=`roclet-m3-test-${crypto.randomUUID()}`,base=new URL(`./${name}/`,location.href).href;
-const release=(version,assets)=>({schema:1,version,assets});
-const releaseNames=[];
+const name=`roclet-m3-test-${crypto.randomUUID()}`;
 try {
   assert.equal(crc32(utf8('123456789')),0xcbf43926);
   const archive=zip(new Map([['notebook.roc',utf8('# %%\n"🙂"')],['notes/α.md',utf8('# Heading')]]));
@@ -17,25 +16,7 @@ try {
   const corrupt=new Uint8Array(await archive.arrayBuffer());corrupt[42]^=1;await assert.rejects(unzip(corrupt));
   assert.throws(()=>zip(new Map([['../escape','no']])),/path/);await assert.rejects(unzip(await archive.arrayBuffer(),{maxBytes:16}),/size/);
   report('ZIP round trips Unicode; corrupt archives, traversal and oversized input are rejected');
-  const files=new Map([['a.mjs',utf8('export const a=1;')],['b.wasm',new Uint8Array([0,97,115,109])]]),assets=[];
-  for(const [path,bytes] of files) assets.push({path,bytes:bytes.length,sha256:await sha256(bytes)});
-  const fetcher=async url=>new Response(files.get(new URL(url).pathname.split('/').at(-1)),{headers:{'Content-Type':'application/octet-stream'}});
-  const old=release('old',assets),next=release('next',assets);releaseNames.push(old,next);
-  await prepareRelease(old,base,{fetcher});assert.equal((await verifyRelease(old,base)).files,2);
-  await assert.rejects(prepareRelease(next,base,{fetcher:async url=>{if(url.endsWith('b.wasm')) throw new Error('Network interrupted');return fetcher(url);}}),/interrupted/);
-  assert.equal((await verifyRelease(old,base)).version,'old');assert(!await caches.has(cacheName(next,base)));
-  report('interrupted offline updates leave the previous complete release usable');
-  await assert.rejects(prepareRelease(next,base,{fetcher:async()=>new Response('wrong')}),/Integrity/);
-  assert.equal((await verifyRelease(old,base)).version,'old');
-  const quotaStorage={open:async()=>({delete:async()=>{},put:async()=>{throw new DOMException('No space','QuotaExceededError');}}),delete:async()=>{}};
-  await assert.rejects(prepareRelease(next,base,{fetcher,storage:quotaStorage}),/No space/);assert.equal((await verifyRelease(old,base)).files,2);
-  report('hash mismatch and quota exhaustion never commit a partial release');
-  const oldCache=await caches.open(cacheName(old,base));await oldCache.put(new URL('a.mjs',base),new Response('corrupt'));
-  await assert.rejects(verifyRelease(old,base),/Integrity/);
-  await assert.rejects(repairRelease(old,base,{fetcher:async()=>{throw new Error('offline');}}),/offline/);
-  assert(await oldCache.match(new URL('b.wasm',base)));
-  await repairRelease(old,base,{fetcher});assert.equal((await verifyRelease(old,base)).files,2);
-  report('missing/corrupt cache members invalidate readiness; repair preserves the remaining files');
+  await offlineRecovery(report);
   await draftRecovery(report);
   store1=new DraftStore(name);store2=new DraftStore(name);const record=newDraft('Concurrency');record.autoRun=false;
   await store1.save(record);const other=await store2.get(record.id);record.cells[0].source='saved by first';await store1.save(record);
@@ -75,4 +56,4 @@ try {
   report('interactive site includes all editor/compiler assets, notices and a publication covered by its offline manifest');
   $('status').textContent=`PASS — ${count} M3 contracts`;document.documentElement.dataset.result='pass';
 }catch(error){$('status').textContent='FAIL';$('log').textContent+=error.stack??error.message;document.documentElement.dataset.result='fail';}
-finally {notebook?.dispose();store1?.close();store2?.close();indexedDB.deleteDatabase(name);for(const r of releaseNames) await caches.delete(cacheName(r,base));}
+finally {notebook?.dispose();store1?.close();store2?.close();indexedDB.deleteDatabase(name);}

@@ -1,31 +1,72 @@
-import {prepareRelease,verifyRelease,cacheName,verified,repairRelease} from './offline-cache.mjs';
+import {activateRelease,bootRelease,confirmRelease,prepareRelease,readCatalog,verified,verifyRelease} from './offline-cache.mjs';
+
 export function installOffline(release) {
-  const base=new URL('./',self.location.href).href, name=cacheName(release,base);
-  const paths=new Map(release.assets.map(a=>[new URL(a.path,base).href,a]));
+  const base=new URL('./',self.location.href).href;
+  const editor=new URL('edit.html',base).href;
+  const manifest=new URL('offline-release.json',base).href;
+  let active;
+  function select(entry) {
+    const paths=new Map(entry.release.assets.map(asset=>[new URL(asset.path,base).href,asset]));
+    return {...entry,paths,cache:caches.open(entry.name)};
+  }
+  function current() {
+    return active??=readCatalog(base).then(state=>select(state.active));
+  }
   self.addEventListener('install',event=>event.waitUntil(prepareRelease(release,base)));
-  // Updates wait until all clients of the previous release have closed. No
-  // skipWaiting: a running editor and its worker must use one coherent release.
-  self.addEventListener('activate',event=>event.waitUntil((async()=>{
-    await verifyRelease(release,base);
-    // First installation also takes effect on a new navigation, never midway
-    // through an already loaded editor.
-    for(const key of await caches.keys()) if(key.startsWith(`roclet-release-${encodeURIComponent(new URL(base).pathname)}-`) && key!==name) await caches.delete(key);
-  })()));
+  // No skipWaiting or clients.claim. Activation never takes over a running app.
+  self.addEventListener('activate',event=>event.waitUntil(activateRelease(release,base)));
   self.addEventListener('fetch',event=>{
     if(event.request.method!=='GET') return;
-    const url=new URL(event.request.url);url.search='';url.hash='';
-    if(url.href===new URL('./offline-release.json',base).href) {event.respondWith(Promise.resolve(Response.json(release)));return;}
-    const asset=paths.get(url.href);if(!asset) return;
+    const url=new URL(event.request.url);
+    if(!url.href.startsWith(new URL('../',base).href)) return;
+    const rollback=url.searchParams.get('controller')==='previous';
+    url.search='';url.hash='';
     event.respondWith((async()=>{
-      const cache=await caches.open(name),cached=await cache.match(url.href);
+      if(event.request.mode==='navigate' && url.href===editor) {
+        const canSwitch=async()=>(await self.clients.matchAll({type:'window'})).every(client=>client.id===event.replacesClientId);
+        try {
+          const entry=await bootRelease(base,{rollback,canSwitch});
+          active=Promise.resolve(select(entry));
+          if(rollback) {
+            const destination=new URL(event.request.url);
+            destination.searchParams.delete('controller');
+            return Response.redirect(destination.href,302);
+          }
+        } catch(error) {return unavailable(error.message);}
+      }
+      const selected=await current();
+      if(url.href===manifest) return Response.json(selected.release);
+      const asset=selected.paths.get(url.href);
+      if(!asset) return fetch(event.request);
+      const cached=await (await selected.cache).match(url.href);
       if(cached) return cached;
-      // Repair an evicted individual file only if it still matches this release.
-      try {const response=await fetch(url.href,{cache:'no-store'}),bytes=await verified(response,asset);const repaired=new Response(bytes,{headers:response.headers});await cache.put(url.href,repaired.clone());return repaired;}
-      catch {return new Response('This offline installation is incomplete. Reconnect and prepare Roclet again.',{status:503,headers:{'Content-Type':'text/plain'}});}
+      // Never mutate an installed release to fill an evicted file. An online
+      // response may stand in only when byte-identical to this version.
+      try {
+        const response=await fetch(url.href,{cache:'no-store',redirect:'error'});
+        return new Response(await verified(response,asset),{headers:{'Content-Type':response.headers.get('Content-Type')}});
+      } catch {return unavailable('This offline installation is incomplete. Reconnect and prepare Roclet again.');}
     })());
   });
   self.addEventListener('message',event=>{
-    if(!['VERIFY_OFFLINE','REPAIR_OFFLINE'].includes(event.data?.type) || !event.ports[0]) return;
-    event.waitUntil((event.data.type==='REPAIR_OFFLINE'?repairRelease(release,base):verifyRelease(release,base)).then(result=>event.ports[0].postMessage({ok:true,...result}),error=>event.ports[0].postMessage({ok:false,error:error.message})));
+    const type=event.data?.type;
+    if(type==='OFFLINE_BOOT') {
+      if(event.source?.url?.split(/[?#]/)[0]===editor) event.waitUntil(confirmRelease(release,base,event.data.hash));
+      return;
+    }
+    const reply=event.ports[0];
+    if(!reply || !['VERIFY_OFFLINE','REPAIR_OFFLINE'].includes(type)) return;
+    event.waitUntil((async()=>{
+      try {
+        const repair=type==='REPAIR_OFFLINE';
+        const status=repair?await prepareRelease(release,base):await verifyRelease(release,base);
+        if(repair) active=null;
+        reply.postMessage({ok:true,...status});
+      } catch(error) {reply.postMessage({ok:false,error:error.message});}
+    })());
   });
+}
+
+function unavailable(message) {
+  return new Response(message,{status:503,headers:{'Content-Type':'text/plain'}});
 }

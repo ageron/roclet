@@ -43,7 +43,7 @@ export function normalizeDisplay(value) {
   return out;
 }
 
-export function renderDisplay(raw,text,{doc=document,interactive=true,onInput}={}) {
+export function renderDisplay(raw,text,{doc=document,interactive=true,onInput,isCurrent=()=>true}={}) {
   if (raw==null) return null;
   const root=doc.createElement('div');root.className='rich-output';
   let value=normalizeDisplay(raw);
@@ -58,8 +58,15 @@ export function renderDisplay(raw,text,{doc=document,interactive=true,onInput}={
       input.disabled=!interactive || !onInput;input.setAttribute('aria-label',config.label);current.value=String(config.value);
       input.style.cssText='width:min(300px,55vw);vertical-align:middle;accent-color:var(--accent,#8050be);margin:0 1em;';
       input.onchange=()=>input.oninput();
-      input.oninput=()=>{const n=input.valueAsNumber;if(!acceptsValue(config,n))return;current.value=String(n);onInput?.(config.key,n);};
+      input.oninput=()=>{if(input.disabled || !isCurrent())return;const n=input.valueAsNumber;if(!acceptsValue(config,n))return;current.value=String(n);onInput?.(config.key,n);};
       label.append(input,current);root.append(label);root.sliderKey=config.key;
+      root.dispose=()=>{input.disabled=true;input.oninput=input.onchange=null;};
+      root.syncInput=values=>{
+        const n=values?.[config.key] ?? config.default;
+        if(isCurrent() && acceptsValue(config,n) && input.valueAsNumber!==n) {
+          input.value=String(n);current.value=String(n);
+        }
+      };
       root.update=(raw,text)=>{
         const next=normalizeDisplay(raw),c=next?.kind==='slider'?sliderConfig(next.content):null;
         if(!c || JSON.stringify({...c,value:0})!==JSON.stringify({...config,value:0})) return false;
@@ -94,24 +101,31 @@ export function renderDisplay(raw,text,{doc=document,interactive=true,onInput}={
       const frame=doc.createElement('iframe');
       const config=value.kind==='input'?sliderConfig(value.content,true):null;
       const scripts=interactive && (value.kind==='widget' || (config && !!onInput));
+      const nonce=config && scripts ? crypto.randomUUID() : null;
       frame.title=text || (scripts?'Interactive output':'HTML output');
       frame.className='display-html';frame.setAttribute('sandbox',scripts?'allow-scripts':'');
       frame.referrerPolicy='no-referrer';
       // No same-origin, fetch/subresource, form, popup, or parent navigation privileges.
       // The policy precedes user markup and cannot be relaxed by another meta tag.
       const policy=`default-src 'none'; script-src ${scripts?"'unsafe-inline'":"'none'"}; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
-      frame.srcdoc=`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>:root{color-scheme:light dark}body{font:16px system-ui;margin:12px;overflow-wrap:anywhere}img,svg{max-width:100%}input,button,select{font:inherit;accent-color:#8050be}a{color:inherit}</style></head><body>${config && scripts?widgetBootstrap:''}${config?config.html:value.content}</body></html>`;
+      frame.srcdoc=`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>:root{color-scheme:light dark}body{font:16px system-ui;margin:12px;overflow-wrap:anywhere}img,svg{max-width:100%}input,button,select{font:inherit;accent-color:#8050be}a{color:inherit}</style></head><body>${nonce?widgetBootstrap(nonce):''}${config?config.html:value.content}</body></html>`;
       frame.style.cssText='width:100%;height:280px;border:0;display:block;resize:vertical;min-height:80px;max-height:900px;';
       if(config && scripts) {
-        connectWidget(root,frame,config,onInput);
+        connectWidget(root,frame,config,{nonce,onInput,isCurrent});
+        root.syncInput=values=>{
+          const n=values?.[config.key] ?? config.default;
+          if(acceptsValue(config,n)) root.setWidgetValue(n);
+        };
         root.update=(raw,text)=>{
           const next=normalizeDisplay(raw),c=next?.kind==='input'?sliderConfig(next.content,true):null;
           if(!c || JSON.stringify({...c,value:0})!==JSON.stringify({...config,value:0})) return false;
-          frame.title=text || 'Interactive output';root.setWidgetValue(c.value);
+          if(!root.setWidgetValue(c.value)) return false;
+          frame.title=text || 'Interactive output';
           const pre=root.querySelector('pre');if(pre)pre.textContent=text;
           return true;
         };
       }
+      if(scripts && !config) root.dispose=()=>frame.remove();
       root.append(frame);
       if((value.kind==='widget' || config) && !scripts)note('Saved widget preview. Run this cell to enable interaction.');
     }

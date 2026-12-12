@@ -52,6 +52,8 @@ export async function draftRecovery(report) {
     const forged = structuredClone(ticket);
     forged.record.attachments[0].blob = new Blob(['xyz'], {type:blob.type});
     await assert.rejects(reopened.commitSave(forged), conflict);
+    // A forged digest cannot be committed as a fresh write either.
+    await assert.rejects(reopened.save(forged.record), conflict);
     const restored = await old.get(id);
     assert.equal((await old.open()).version, 1);
     assert.equal(await restored.attachments[0].blob.text(), 'abc');
@@ -68,6 +70,25 @@ export async function draftRecovery(report) {
     await assert.rejects(reopened.save(latest), conflict);
     assert.equal(await old.get(id), undefined);
     report('lost receipts replay the same immutable save across reopen and refuse mismatches, competing writers and deletion');
+
+    const quota = newDraft('Before quota');
+    await reopened.save(quota);
+    const original = await old.get(quota.id);
+    quota.title = 'Still in memory';
+    const pendingQuota = reopened.prepareSave(quota);
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(record,...args) {
+      if (this.transaction.db.name === name) throw new DOMException('Full','QuotaExceededError');
+      return put.call(this,record,...args);
+    };
+    try {
+      await assert.rejects(reopened.commitSave(pendingQuota), {name:'QuotaExceededError'});
+    } finally { IDBObjectStore.prototype.put = put; }
+    assert.deepEqual(await old.get(quota.id), original);
+    assert.equal(quota.title,'Still in memory');
+    await reopened.commitSave(pendingQuota);
+    assert.equal((await old.get(quota.id)).title,quota.title);
+    report('an injected quota failure aborts a real IndexedDB transaction and leaves the same save retryable');
 
     const copy = newDraft('Still exportable');
     candidate.commitSave = async ticket => { await commit(ticket); throw lost(); };

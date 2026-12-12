@@ -66,6 +66,9 @@ export async function importBundle(bytes,compiler) {
   const doc=JSON.parse(text(files.get('document.json')));
   if(doc.schema!==1 || !['roc','markdown'].includes(doc.format) || typeof doc.title!=='string' || doc.title.length>120 || typeof doc.source!=='string' || typeof doc.preamble!=='string' || typeof doc.metadata!=='string' || typeof doc.sourceCurrent!=='boolean' || !['source','notebook'].includes(doc.mode) || !Array.isArray(doc.cells) || doc.cells.length>500) throw new Error('Malformed notebook in bundle.');
   const record=newDraft(doc.title);
+  // Persist provenance, never execution permission. Older v1 readers also
+  // see autoRun=false on import, including bundles without saved results.
+  record.importedBundle=true;
   record.inputValues=inputValues(doc.inputValues);
   record.format=doc.format;record.source=doc.source;record.sourceCurrent=doc.sourceCurrent;record.preamble=doc.preamble;record.metadata=doc.metadata;record.mode=doc.mode;record.autoRun=false;
   if(doc.files!=null && (!Array.isArray(doc.files) || doc.files.length>256)) throw new Error('Malformed project file list.');

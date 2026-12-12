@@ -34,9 +34,14 @@ function sameData(a, b) {
   return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b,key) && sameData(a[key], b[key]));
 }
 
+// Browser Blobs are immutable. Hash each handle once, including a restored
+// ticket or a replay read back from IndexedDB, outside the write transaction.
+const digests = new WeakMap();
 async function verifyBlobs(record) {
   for (const file of record.attachments ?? []) {
-    if (!(file.blob instanceof Blob) || await sha256(await file.blob.arrayBuffer()) !== file.sha256) throw conflict();
+    if (!(file.blob instanceof Blob)) throw conflict();
+    if (!digests.has(file.blob)) digests.set(file.blob, await sha256(await file.blob.arrayBuffer()));
+    if (digests.get(file.blob) !== file.sha256) throw conflict();
   }
 }
 
@@ -45,6 +50,10 @@ async function verifyBlobs(record) {
 export class DraftStore {
   constructor(name = 'roclet-notebooks-v1') { this.name = name; this.defaultName = name === 'roclet-notebooks-v1'; this.versions=new Map(); }
   async open() {
+    if (!this.opening) this.opening = this.#connect().finally(() => {this.opening = null;});
+    return this.opening;
+  }
+  async #connect() {
     // Reuse an existing app database across product renames. Test stores always
     // provide an explicit name. Never move or delete the user's draft records.
     if (this.defaultName) {
@@ -81,8 +90,11 @@ export class DraftStore {
   prepareSave(record) {
     if (this.#unconfirmed.has(record.id)) throw uncertain();
     const create = !this.versions.has(record.id);
+    const snapshot = structuredClone(payload(record));
+    // Keep immutable source handles for deduplication across autosaves.
+    snapshot.attachments?.forEach((file,i) => { file.blob = record.attachments[i].blob; });
     return immutable({
-      record: structuredClone(payload(record)), create,
+      record: snapshot, create,
       expected: create ? null : this.versions.get(record.id),
       next: crypto.randomUUID(),
     });
@@ -94,6 +106,7 @@ export class DraftStore {
         typeof create !== 'boolean' || (create && expected !== null)) throw conflict();
     const {id} = record;
     if (this.#unconfirmed.has(id) && this.#unconfirmed.get(id) !== next) throw uncertain();
+    if (record.attachments?.length) await verifyBlobs(record);
     const db = await this.open();
     const duplicate = await new Promise((resolve, reject) => {
       const tx = db.transaction('drafts','readwrite'), store = tx.objectStore('drafts'), read = store.get(id);
@@ -116,12 +129,8 @@ export class DraftStore {
       tx.oncomplete = () => resolve(old);
       tx.onabort = () => reject(failure ?? tx.error ?? new Error('Draft save was interrupted.'));
     });
-    // A replay never writes. Hash only on replay and outside the IndexedDB
-    // transaction. Any intervening write still invalidates the next CAS.
-    if (duplicate) {
-      await verifyBlobs(record);
-      await verifyBlobs(duplicate);
-    }
+    // A replay never writes. Any intervening write still invalidates the next CAS.
+    if (duplicate) await verifyBlobs(duplicate);
     this.versions.set(id, next);
     return {version:next, duplicate:!!duplicate};
   }
