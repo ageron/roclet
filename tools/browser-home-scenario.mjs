@@ -26,7 +26,26 @@ export default async function ({ evaluate, send }) {
     input.files = transfer.files;
     input.dispatchEvent(new Event('change', {bubbles: true}));
   })()`);
-  await upload('invalid.txt', 'This is not a notebook.');
+  // Select a file as soon as the prerendered input exists, before hydration.
+  const early = await send('Page.addScriptToEvaluateOnNewDocument', {source: `
+    new MutationObserver((_, observer) => {
+      const input = document.getElementById('open-notebook');
+      if (!input) return;
+      observer.disconnect();
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['This is not a notebook.'], 'invalid.txt'));
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+      window.earlySelection = true;
+    }).observe(document, {childList:true, subtree:true});
+  `});
+  await send('Page.reload', {ignoreCache:true});
+  for (let i = 0; i < 200; i++) {
+    try { if (await evaluate('window.earlySelection === true')) break; }
+    catch (error) { if (!/context|navigat/i.test(error.message)) throw error; }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  await send('Page.removeScriptToEvaluateOnNewDocument', {identifier:early.identifier});
   await evaluate(`(async () => {
     for (let i=0; i<200; i++) {
       const input = document.getElementById('open-notebook');

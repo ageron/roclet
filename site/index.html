@@ -30,6 +30,10 @@
       ports,
       onFault: showError,
     });
+    // The prerendered picker can receive a file before Signals starts listening.
+    // The open-file port clears the input as soon as it handles a selection.
+    const picker = document.getElementById("open-notebook");
+    if (picker.files.length) picker.dispatchEvent(new Event("change", { bubbles: true }));
   } catch (error) {
     console.error(error);
     showError();
