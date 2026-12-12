@@ -18,7 +18,9 @@ export function installOffline(release) {
   self.addEventListener('fetch',event=>{
     if(event.request.method!=='GET') return;
     const url=new URL(event.request.url);
-    if(!url.href.startsWith(new URL('../',base).href)) return;
+    // Dynamic local-project requests always go directly to the server. A
+    // disconnected server is a normal startup condition for a static client.
+    if(url.pathname.startsWith('/api/') || !url.href.startsWith(new URL('../',base).href)) return;
     const rollback=url.searchParams.get('controller')==='previous';
     url.search='';url.hash='';
     event.respondWith((async()=>{
