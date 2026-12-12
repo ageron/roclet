@@ -28,7 +28,13 @@ const assertCellNumbers = () => cards().forEach((card,index) => {
   assert.match(card.querySelector('.cell-label').textContent,new RegExp(`^Cell ${index+1}(?: · |$)`));
   assert.equal(Number(card.querySelector('.gutter').textContent),index+1);
 });
-const clipboard = (action,data=new DataTransfer()) => { const event=new ClipboardEvent(action,{bubbles:true,cancelable:true,clipboardData:data}); document.activeElement.dispatchEvent(event); return {data,event}; };
+const clipboard = (action,data=new DataTransfer()) => {
+  const event=new ClipboardEvent(action,{bubbles:true,cancelable:true,clipboardData:data});
+  // Firefox creates a new transfer for synthetic events, losing the paste fixture.
+  if(event.clipboardData!==data) Object.defineProperty(event,'clipboardData',{value:data});
+  document.activeElement.dispatchEvent(event);
+  return {data,event};
+};
 try {
   const range=new CellSelection(); range.reconcile(['a','b','c']); range.select('b'); range.move(1,true); assert.deepEqual(range.selected,['b','c']); range.move(-1,true); assert.deepEqual(range.selected,['b']); range.move(-1,true); assert.deepEqual(range.selected,['a','b']); range.move(-1,true); assert.deepEqual(range.selected,['a','b']); range.reconcile(['c']); assert.deepEqual(range.selected,['c']); range.reconcile([]); assert.deepEqual(range.selected,[]);
   report('range selection extends, shrinks, reverses, clamps and reconciles removed cells');

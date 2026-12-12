@@ -1,6 +1,19 @@
 // A fresh profile and a real service worker under the Pages deployment prefix.
 // The previous build differs only by a visible marker in its editor HTML.
 export default async function ({evaluate,send,base}) {
+  await send('Network.enable');
+  await send('Network.setCacheDisabled',{cacheDisabled:true});
+  return checkOffline({
+    base,evaluate,
+    setOffline:offline=>send('Network.emulateNetworkConditions',{offline,latency:0,downloadThroughput:-1,uploadThroughput:-1}),
+    async go(url) {
+      const result=await send('Page.navigate',{url});
+      if(result.errorText) throw Error('Navigation failed: '+result.errorText);
+    },
+  });
+}
+
+export async function checkOffline({evaluate,go,setOffline,base}) {
   const wait=async (condition,label)=>{
     for(let attempt=0;attempt<600;attempt++) {
       try {if(await evaluate(condition)) return;}
@@ -38,12 +51,9 @@ export default async function ({evaluate,send,base}) {
       return state.previous?.name===${JSON.stringify(oldName)} && await caches.has(state.previous.name);
     })()`,'Verified release retained after activation');
   };
-  await send('Network.enable');
-  await send('Network.setCacheDisabled',{cacheDisabled:true});
   const navigate=async (query,offline)=>{
-    await send('Network.emulateNetworkConditions',{offline,latency:0,downloadThroughput:-1,uploadThroughput:-1});
-    const result=await send('Page.navigate',{url:new URL('web/edit.html?'+query,base).href});
-    if(result.errorText) throw Error('Navigation failed: '+result.errorText);
+    await setOffline(offline);
+    await go(new URL('web/edit.html?'+query,base).href);
     await wait(ready+' && location.search.includes('+JSON.stringify(query.split('&')[0])+')','Startup '+query);
   };
   await install();
@@ -52,14 +62,14 @@ export default async function ({evaluate,send,base}) {
     location.hash==='#editor' && document.lastChild.nodeValue==='previous editor'`,'Whole-release rollback and redirect');
   // Explicit preparation while the previous app is running stages a retry.
   // The same service worker remains registered and serves the old client.
-  await send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  await setOffline(false);
   const staged=await evaluate(`(async()=>{
     const {prepareOffline}=await import('./offline.mjs');
     const result=await prepareOffline();
     return result.waiting && (await (await fetch('./edit.html')).text()).endsWith('<!--previous editor-->');
   })()`);
   if(!staged) throw Error('Retry switched a running client');
-  await send('Page.navigate',{url:'about:blank'});
+  await go('about:blank');
   await wait("location.href==='about:blank'",'Release the last controlled page');
   await navigate('test=candidate&example=reactivity',true);
   await wait(`(async()=>{
