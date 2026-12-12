@@ -311,3 +311,196 @@ test('a late older automatic response cannot become a preview after a current re
   requests[0].resolve(documentResult());await older;
   assert.equal(notebook.result,current);assert.equal(notebook.presentation,null);
 });
+
+test('a stale save cannot authorize replacing a newer edit when its queued save fails', async t => {
+  const {notebook} = pendingNotebook(t);
+  const first = deferred(), writes = [];
+  notebook.store.save = async record => {
+    writes.push(record);
+    if (writes.length === 1) await first.promise;
+    else throw new Error('Quota exceeded');
+  };
+  const switching = notebook.replace(newDraft('B'));
+  await waitFor(() => writes.length === 1);
+  notebook.editCell(0, 'out_1 = 42');
+  first.resolve();
+  await assert.rejects(switching, /changed while saving/);
+  await waitFor(() => notebook.saveStatus.startsWith('Not saved'));
+  assert.deepEqual(writes.map(r => r.revision), [1, 2]);
+  assert.equal(notebook.state.id, writes[0].id);
+  assert.equal(notebook.state.cells[0].source, 'out_1 = 42');
+  assert.match(notebook.saveStatus, /Quota exceeded/);
+});
+
+test('switch and discard permissions expire across newer saves and draft generations', async t => {
+  const {notebook} = pendingNotebook(t);
+  const save = deferred();
+  notebook.store.save = () => save.promise;
+  const keep = notebook.keep();
+  const guard = notebook.captureGuard();
+  notebook.setAuto(true);
+  save.resolve();
+  assert.equal(await keep, false);
+  assert.equal(notebook.isCurrent(guard), false);
+  await notebook.saveChain;
+
+  notebook.store.save = async () => { throw new Error('Conflict'); };
+  const refusal = await notebook.replace(newDraft('Other')).catch(error => error);
+  assert.equal(refusal.name, 'UnsavedError');
+  notebook.editCell(0, 'latest');
+  await assert.rejects(refusal.discard(), /changed/);
+  assert.equal(notebook.state.cells[0].source, 'latest');
+  const current = notebook.captureGuard();
+  const same = structuredClone(notebook.state);
+  notebook.markDownloaded();
+  assert.equal(await notebook.keep(), true);
+  await notebook.replace(same);
+  assert.equal(notebook.isCurrent(current), false);
+  assert.equal(notebook.downloadedCurrent, false);
+  assert.equal(await notebook.keep(), false);
+});
+
+test('a source download cannot protect portable project modules from a failed save', async t => {
+  const {notebook} = pendingNotebook(t);
+  notebook.store.save = async () => { throw new Error('Quota exceeded'); };
+  notebook.setProjectFile('Util.roc', 'module [x]\nx = 3');
+  assert.equal(notebook.needsBundle, true);
+  notebook.markDownloaded();
+  assert.equal(notebook.downloadedCurrent, false);
+  assert.equal(await notebook.keep(), false);
+  await assert.rejects(notebook.replace(newDraft('Other')), {name: 'UnsavedError'});
+  assert.equal(notebook.state.files[0].path, 'Util.roc');
+  notebook.markDownloaded({complete:true});
+  assert.equal(await notebook.keep(), true);
+  notebook.setProjectFile('Util.roc', 'module [x]\nx = 4');
+  assert.equal(notebook.downloadedCurrent, false);
+  assert.equal(await notebook.keep(), false);
+});
+
+test('auto-run preference survives delayed format conversion, restoration and history', async t => {
+  const {notebook, requests} = pendingNotebook(t);
+  const writes = [];
+  notebook.store.save = async record => writes.push(record);
+  notebook.setAuto(true);
+  const conversion = notebook.format('markdown');
+  notebook.setAuto(false);
+  requests[0].resolve({...documentResult(), source:'# Hello'});
+  await conversion;
+  await notebook.saveChain;
+  assert.equal(notebook.state.format, 'markdown');
+  assert.equal(notebook.state.source, '# Hello');
+  assert.equal(notebook.state.autoRun, false);
+  assert.equal(writes.at(-1).autoRun, false);
+  assert.equal(notebook.timer, null);
+  await notebook.format('roc');
+  assert.equal(notebook.state.autoRun, false);
+  assert.equal(notebook.timer, null);
+  assert.equal(requests.length, 1);
+  notebook.setAuto(true);
+  notebook.undo();
+  assert.equal(notebook.state.format, 'markdown');
+  assert.equal(notebook.state.autoRun, true);
+  notebook.setAuto(false);
+  notebook.undo(true);
+  assert.equal(notebook.state.autoRun, false);
+  assert.equal(notebook.state.format, 'roc');
+});
+
+test('editing while converting cancels stale completion and discards the cached format', async t => {
+  const {notebook, requests} = pendingNotebook(t);
+  const conversion = notebook.format('markdown');
+  notebook.editCell(0, 'out_1 = 9');
+  requests[0].resolve({...documentResult(), source:'stale'});
+  await assert.rejects(conversion, {name:'AbortError'});
+  assert.equal(notebook.state.format, 'roc');
+  assert.equal(notebook.state.cells[0].source, 'out_1 = 9');
+  const next = notebook.format('markdown');
+  requests[1].resolve({...documentResult(), source:'fresh'});
+  await next;
+  notebook.editSource('changed');
+  const back = notebook.format('roc');
+  requests[2].resolve({...documentResult(), source:'out_1 = 10'});
+  await back;
+  assert.equal(notebook.state.source, 'out_1 = 10');
+});
+
+test('source view renders cells-only format snapshots before restoring them', async t => {
+  const {notebook, requests} = pendingNotebook(t);
+  notebook.editCell(0, 'out_1 = 42');
+  const markdown = notebook.format('markdown');
+  requests[0].resolve({...documentResult(), source:'```roc\nout_1 = 42\n```'});
+  await markdown;
+  await notebook.mode('source');
+  const restoring = notebook.format('roc');
+  assert.equal(requests[1].value.format, 'roc');
+  assert.equal(requests[1].value.target, 'roc');
+  assert.equal(requests[1].value.draft.cells[0].source, 'out_1 = 42');
+  requests[1].resolve({...documentResult(), source:'out_1 = 42'});
+  await restoring;
+  assert.equal(notebook.state.mode, 'source');
+  assert.equal(notebook.state.sourceCurrent, true);
+  assert.equal(notebook.state.source, 'out_1 = 42');
+  assert.equal(requestFor(notebook.state, 'evaluate').source, notebook.state.source);
+  await notebook.format('markdown');
+  assert.equal(requests.length, 2, 'the Markdown snapshot is already exact');
+});
+
+for (const outcome of ['success', 'failure', 'disabled']) {
+  test(`enabling auto during conversion waits for completion (${outcome})`, async t => {
+    const {notebook, requests} = pendingNotebook(t, {debounce: 0});
+    const conversion = notebook.format('markdown');
+    notebook.setAuto(true);
+    // Turn the event loop with the converter still waiting. A running
+    // debounce here would have invalidated that request.
+    assert.equal(notebook.timer, null);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(requests.length, 1);
+    if (outcome === 'disabled') notebook.setAuto(false);
+    if (outcome === 'failure') {
+      requests[0].reject(new Error('Cannot convert'));
+      await assert.rejects(conversion, /Cannot convert/);
+    } else {
+      requests[0].resolve({...documentResult(), source:'# Hello'});
+      await conversion;
+    }
+    assert.equal(notebook.state.format, outcome === 'failure' ? 'roc' : 'markdown');
+    if (outcome === 'disabled') {
+      assert.equal(notebook.timer, null);
+      assert.equal(requests.length, 1);
+    } else {
+      await waitFor(() => requests.length === 2);
+      assert.equal(requests[1].value.action, 'evaluate');
+      assert.equal(requests[1].value.format, notebook.state.format);
+      requests[1].resolve(documentResult());
+      await waitFor(() => !notebook.busy);
+    }
+  });
+}
+
+test('saving and automatic preference updates expose only confirmed recovery', async t => {
+  const {notebook} = pendingNotebook(t);
+  await notebook.persist();
+  assert.equal(notebook.savedCurrent, true);
+  const save = deferred();
+  notebook.store.save = () => save.promise;
+  notebook.setAuto(true);
+  assert.equal(notebook.savedCurrent, false);
+  save.resolve();
+  await notebook.saveChain;
+  assert.equal(notebook.savedCurrent, true);
+  notebook.editCell(0, 'out_1 = 42');
+  assert.equal(notebook.savedCurrent, false);
+});
+
+test('superseded startup cannot restart the clock after stop or disposal', async t => {
+  for (const cancel of ['stop', 'dispose']) {
+    const save = deferred();
+    const {notebook} = pendingNotebook(t);
+    notebook.store.save = () => save.promise;
+    const opened = notebook.replace(newDraft('B'), {discard:true});
+    notebook[cancel]();
+    save.resolve();
+    await assert.rejects(opened, {name:'AbortError'});
+    assert.equal(notebook.timer, null);
+  }
+});

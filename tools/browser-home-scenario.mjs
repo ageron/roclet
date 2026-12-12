@@ -55,8 +55,10 @@ export default async function ({ evaluate, send }) {
     throw new Error('File-open failure must be visible and the picker must be ready to retry');
   })()`);
   await send('Page.addScriptToEvaluateOnNewDocument', {source: "sessionStorage.setItem('lastNavigation', location.href)"});
-  await upload('Homepage upload.md', '# Uploaded from the homepage');
-  let redirected = false;
+  await evaluate("addEventListener('pageshow', event => { window.restored = event.persisted; })");
+  let source = '# Uploaded from the homepage';
+  await upload('Homepage upload.md', source);
+  let redirected = false, returned = false, restored = false;
   for (let i=0; i<500; i++) {
     try {
       const ready = await evaluate(`(async () => {
@@ -68,9 +70,27 @@ export default async function ({ evaluate, send }) {
         const store = new DraftStore();
         const record = await store.get(id);
         store.close();
-        return record?.source === '# Uploaded from the homepage';
+        return record?.source === ${JSON.stringify(source)};
       })()`);
-      if (ready && !redirected) {
+      if (ready && !returned) {
+        await evaluate('history.back()');
+        for (let j=0; j<200; j++) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          const home = await evaluate(`(() => {
+            const input = document.getElementById('open-notebook');
+            if (!input || input.disabled || document.getElementById('open-status').textContent) return null;
+            return {restored: !!window.restored};
+          })()`).catch(() => null);
+          if (home) {
+            restored = home.restored;
+            returned = true;
+            break;
+          }
+        }
+        if (!returned) throw new Error('File picker still busy after Back');
+        source = '# Second notebook after Back';
+        await upload('Another notebook.md', source);
+      } else if (ready && !redirected) {
         const legacy = await evaluate(`(() => {
           const url = new URL(sessionStorage.getItem('lastNavigation'));
           url.pathname = url.pathname.replace(/edit[.]html$/, 'studio.html');
@@ -80,7 +100,7 @@ export default async function ({ evaluate, send }) {
         redirected = true;
         await send('Page.navigate', {url:legacy});
       } else if (ready && await evaluate("location.hash === '#legacy'")) {
-        return {result: 'pass', verified: 'prerender, prefixed links, failed open, file picker recovery, persisted draft and legacy Studio redirect'};
+        return {result: 'pass', restored, verified: 'prerender, prefixed links, failed open, file picker recovery, persisted drafts, Back, second upload and legacy Studio redirect'};
       }
     } catch (error) {
       if (!/context|navigat/i.test(error.message)) throw error;

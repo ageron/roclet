@@ -52,6 +52,7 @@ function runSuite([label,page,script,viewport,timeout=180000,sitePrefix]) {
   if(script)args.push(script.endsWith('-scenario.mjs')?'--scenario':'--script',fileURLToPath(new URL(script,import.meta.url)));
   if(viewport)args.push('--viewport',viewport);
   if(sitePrefix)args.push('--site-prefix',sitePrefix);
+  if(script==='browser-home-scenario.mjs')args.push('--cache-pages');
   return new Promise(resolve=>{
     const child=spawn(process.execPath,args,{stdio:['ignore','pipe','pipe']});
     const chunks=[];

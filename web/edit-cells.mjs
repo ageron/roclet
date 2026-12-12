@@ -1,4 +1,4 @@
-import { cells as cellPlan } from './roc.mjs';
+import { cells as cellPlan, transform } from './roc.mjs';
 import { makeCell } from './edit-model.mjs';
 
 // site/Cells.roc owns positions, structural edits and clipboard policy.
@@ -9,7 +9,7 @@ const PASTE = 9, VALIDATE = 10, FITS = 11;
 export class CellSelection {
   constructor() {
     this.keys = []; this.positions = new Map(); this.anchor = null; this.focus = null;
-    this.mode = 'cells'; this.first = this.past = 0;
+    this.active = false; this.mode = 'cells'; this.first = this.past = 0;
   }
   position(key) { return this.positions.get(key) ?? 0; }
   apply(action, value = 0, extend = false) {
@@ -18,7 +18,7 @@ export class CellSelection {
     const [anchor, focus, first, past] = result;
     this.anchor = this.keys[anchor - 1] ?? null; this.focus = this.keys[focus - 1] ?? null;
     this.first = first; this.past = past;
-    if (action !== RECONCILE) this.mode = 'cells';
+    if (action !== RECONCILE) { this.active = true; this.mode = 'cells'; }
   }
   reconcile(keys) {
     const previous = this.position(this.focus);
@@ -30,6 +30,18 @@ export class CellSelection {
   move(delta, extend = false) { this.apply(delta < 0 ? UP : DOWN, Math.abs(delta), extend); }
   get selected() { return this.keys.slice(this.first, this.past); }
   all() { this.apply(ALL); }
+  edit(key) { this.select(key); this.mode = 'text'; }
+  deactivate() { this.active = false; this.mode = 'cells'; }
+  reset() { this.deactivate(); this.anchor = this.focus = null; }
+  targets(key) {
+    const [first, past] = cellPlan(PANEL, TARGET, mode(this), this.first, this.past, this.position(key));
+    return this.keys.slice(first, past);
+  }
+  adjacent(key, forward) {
+    const [target] = cellPlan(PANEL, ADJACENT, this.position(key), this.keys.length, +forward);
+    // The header has no cell key. An absent target means the editor boundary.
+    return target === 0 ? null : this.keys[target - 1];
+  }
 }
 
 const kindCode = cell => cell?.kind === 'code' ? 1 : cell?.kind === 'markdown' ? 2 : 0;
@@ -54,15 +66,29 @@ export function collapseValue(cells, override) {
   return !!cellPlan([COLLAPSE, override == null ? 2 : +override, ...cells.map(cell => +!!cell.collapsed)])[0];
 }
 
-export function commentFinalExpression(source, facts) {
-  const last = facts.statements.at(-1);
-  // Preserve definitions and incomplete source; do not guess at parser recovery.
-  if (facts.errors.length || last?.kind !== 'expr') return source;
-  const bytes = new TextEncoder().encode(source), decoder = new TextDecoder('utf-8', {ignoreBOM:true});
-  const before = decoder.decode(bytes.subarray(0, last.start));
-  const expression = decoder.decode(bytes.subarray(last.start, last.end));
-  const after = decoder.decode(bytes.subarray(last.end));
-  return before + expression.split('\n').map(line => `# ${line}`).join('\n') + after;
+// A structural change is one undoable edit. Transfer only selected source
+// and compiler facts. Opaque identities and generated blocks stay in place.
+export function editCells(cells, indices, event, {at = 0, target = '', parsed, attributes} = {}) {
+  const first = cells[indices[0]];
+  const parts = indices.map(index => {
+    const facts = parsed?.model.cells[index].facts, last = facts?.statements.at(-1);
+    return {
+      source: cells[index].source, errors: !!facts?.errors.length, last: last?.kind ?? '',
+      start: last?.start ?? 0, end: last?.end ?? 0,
+    };
+  });
+  const request = {event, at, target, kind: first.kind, collapsed: !!first.collapsed, parts};
+  const patch = JSON.parse(transform(86, JSON.stringify(request)));
+  if (patch.error) throw new Error(patch.error);
+  const {tail, ...fields} = patch;
+  const changed = {...first, ...fields, attributes: attributes ?? first.attributes, outputs: []};
+  delete changed.editorSelection;
+  const inserted = tail.map(source => makeCell(changed.kind, source));
+  const removed = new Set(indices.slice(1));
+  const result = cells.filter((_, i) => !removed.has(i));
+  result.splice(indices[0], 1, changed, ...inserted);
+  if (inserted.length) checkInsertion(result, []);
+  return {cells: result, changed, focus: inserted.at(-1)?.key ?? changed.key};
 }
 
 export const cellMime = 'application/x-roclet-cells+json';
@@ -111,6 +137,92 @@ export function indexResults(evaluation, transcript, saved) {
     events: grouped(transcript),
     snapshots: grouped(saved?.snapshots),
     debug: grouped(saved?.events),
+  };
+}
+
+// Panel.dispatch exchanges one word per card. Numeric tags stay here and in
+// the Roc wire encoder, so event handlers only see named actions. Selection
+// endpoints are editable positions, evaluation indexes include generated cells.
+const PANEL = 100, CARDS = 0, RESULTS = 1, REMOVE = 2, RUN = 3, TARGET = 4, CLIPBOARD = 5, BLUR = 6, ADJACENT = 7;
+const mode = selection => !selection.active ? 0 : selection.mode === 'cells' ? 1 : 2;
+export function cardPlan(selection, cells) {
+  const request = [PANEL, CARDS, mode(selection), selection.first, selection.past, selection.position(selection.focus)];
+  for (const cell of cells) request.push((cell.kind === 'markdown') | (!!cell.collapsed << 1));
+  const words = cellPlan(request);
+  if (words.length !== cells.length + 2) throw Error('Invalid Roc card plan');
+  return {
+    count: words[0], allCollapsed: !!words[1],
+    card(position) {
+      const flags = words[position + 2];
+      return {
+        active: !!(flags & 1), focused: !!(flags & 2), current: !!(flags & 4),
+        selected: !!(flags & 8), editing: !!(flags & 16), collapsed: !!(flags & 32),
+        editor: !!(flags & 64), preview: !!(flags & 128), group: !!(flags & 256),
+        disableUp: !!(flags & 512), disableDown: !!(flags & 1024), disableMerge: !!(flags & 2048),
+        markdown: !!(flags & 4096),
+      };
+    },
+  };
+}
+
+export function removePlan(cells, first, width) {
+  const [focus, ...order] = cellPlan([PANEL, REMOVE, first, width, ...cells.map(kindCode)]);
+  return focus == null ? null : {focus, cells: order.map(index => cells[index])};
+}
+
+export function runPlan(selection, cell, advance, insert, rendered) {
+  const [add, focus, action] = cellPlan(PANEL, RUN, selection.position(cell.key), selection.keys.length,
+    +(cell.kind === 'markdown'), +advance, +insert, +!!rendered);
+  return action == null ? null : {add: !!add, focus: selection.keys[focus - 1], action: ['evaluate', 'preview', 'parse'][action]};
+}
+
+export function ownsClipboard(selection, {loading, notebook, inside, native, paste, text}) {
+  return !!cellPlan(PANEL, CLIPBOARD, mode(selection), +loading, +notebook, +inside, +native, +paste,
+    selection.past - selection.first, +text)[0];
+}
+
+export function blurPlan(selection, {same, connected, inside, current, collapsed}) {
+  return ['ignore', 'finish', 'collapse'][cellPlan(PANEL, BLUR, mode(selection), +same, +connected,
+    +inside, +current, +!!collapsed)[0]];
+}
+
+const observations = ['clear', 'retain', 'current', 'preview'];
+export function resultPlan(notebook, cards) {
+  const preview = !notebook.result && notebook.presentation;
+  const result = notebook.result ?? preview?.result;
+  const evaluation = result?.evaluation;
+  const indexed = indexResults(evaluation, evaluation?.events, notebook.state.savedResults);
+  const rendering = new Map(result?.rendering?.map(item => [item.cell, item.events]));
+  const status = ['ok', 'partial', 'diagnostic'].indexOf(result?.status) + 1;
+  const request = [PANEL, RESULTS, +!!preview, +!!notebook.diagnosticsDeferred, status, +!!result?.graph,
+    +!!evaluation, +['ok', 'partial'].includes(evaluation?.status), +Array.isArray(evaluation?.values),
+    +(notebook.state.mode === 'source')];
+  for (const [index, cell] of notebook.state.cells.entries()) {
+    const view = cards.get(cell.key), analyzed = result?.model?.cells?.[index];
+    const root = analyzed?.output, value = indexed.values.get(root);
+    const snapshots = analyzed?.outputs ?? cell.outputs;
+    request.push((cell.kind === 'code') | (!!root << 1) | (!!value << 2)
+      | (['input', 'slider'].includes(value?.display?.kind) << 3) | (indexed.tests.has(index) << 4)
+      | (indexed.events.has(index) << 5) | (indexed.errors.has(root) << 6) | (!!view?.observations.value << 7)
+      | (!!view?.observations.debug << 8) | (indexed.snapshots.has(index) << 9) | ((view?.previewSource !== cell.source) << 10)
+      | (rendering.has(index) << 11) | (!!snapshots?.length << 12) | (indexed.debug.has(index) << 13));
+  }
+  const words = cellPlan(request);
+  if (words.length !== notebook.state.cells.length + 1) throw Error('Invalid Roc result plan');
+  const flags = words[0];
+  return {
+    result, indexed, rendering, diagnostics: !!(flags & 1), failure: !!(flags & 2),
+    transcript: flags & 4 ? evaluation?.events ?? [] : [],
+    sourceTests: !!(flags & 8), sourceValues: !!(flags & 16),
+    row(index) {
+      const row = words[index + 1];
+      return {
+        value: observations[row & 3], tests: observations[(row >> 2) & 3], debug: observations[(row >> 4) & 3],
+        blocked: !!(row & 64), error: !!(row & 128), imported: !!(row & 256),
+        importedDebug: !!(row & 512), snapshot: !!(row & 1024), fallback: !!(row & 2048),
+        markdown: !!(row & 4096), debugFailed: !!(row & 8192),
+      };
+    },
   };
 }
 

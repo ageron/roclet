@@ -32,9 +32,9 @@
     assert(stored.attachments.length===1 && await stored.attachments[0].blob.text()===original,'Direct demo launch did not persist its CSV attachment');
     return {result:'pass',checks:['direct CSV demo URL loads, mounts and persists its attachment before evaluation']};
   }
-  notebook.state.autoRun=false;
+  notebook.setAuto(false);
   const source='app [main!] {}\n# %%\nimport "data/values.csv" as csv : Str\nout_text = Str.to_utf8(csv)\n# %%\nimport "data/raw.bin" as bytes : List(U8)\nout_bytes = bytes\n# %%\nout_constant = 7\n';
-  await notebook.open(source,'Attachment checks.roc');notebook.state.autoRun=false;
+  await notebook.open(source,'Attachment checks.roc');notebook.setAuto(false);
   const open=async()=>{$('document-menu').open=true;$('attachments').click();await until(()=>$('attachments-dialog').open,'attachments dialog');};
   const close=()=>$('attachments-dialog').close();
   const select=async path=>{
@@ -144,7 +144,7 @@
     const packageSource=await fetch('/fixtures/documents/roc-parser-package.roc').then(response=>response.text());
     const primed=await packages.evaluate(raw,{operation:'document',action:'evaluate',format:'roc',source:packageSource});
     assert(primed.status==='ok',JSON.stringify(primed));
-    await bench.load(bench.active,{example:'csv-attachments'});notebook.state.autoRun=false;
+    await bench.load(bench.active,{example:'csv-attachments'});notebook.setAuto(false);
     result=await notebook.run();assert(result.status==='ok',JSON.stringify(result));
     assert(value('out_revenue').includes('15420'),'CSV demo did not calculate the expected revenue');
     assert(notebook.result.evaluation.values.find(value=>value.root==='out_rows').display.rows.some(row=>row[0]==='Tea, Earl Grey'),'Quoted CSV field was not decoded');
@@ -157,5 +157,42 @@
   await open();await select(notebook.state.attachments[0].path);
   const overflow=$('attachments-dialog').scrollWidth>$('attachments-dialog').clientWidth+1;
   assert(!overflow,'Attachments dialog overflows horizontally');
+  close();
+
+  // A single-file download cannot recover a browser-only project module.
+  // Drive the real switch warning and verify the contents of its recovery ZIP.
+  await notebook.open('# Project recovery', 'Recovery.md');
+  notebook.setAuto(false);
+  await notebook.persist();
+  const originalSave = notebook.store.save, click = HTMLAnchorElement.prototype.click;
+  const downloads = [];
+  const module = 'module [x]\nx = 42';
+  try {
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({name:this.download, bytes:fetch(this.href).then(r => r.arrayBuffer())});
+    };
+    notebook.store.save = async () => { throw new Error('No space left'); };
+    notebook.setProjectFile('Util.roc', module);
+    await until(() => notebook.saveStatus.startsWith('Not saved'), 'storage failure');
+    $('download').click();
+    await until(() => downloads.length === 1, 'source download');
+    assert(downloads[0].name.endsWith('.md') && !notebook.downloadedCurrent, 'Source marked project as recoverable');
+    assert($('notice').textContent.includes('project files'), 'Missing source download warning');
+    const id = notebook.state.id;
+    $('new').click();
+    const recovery = () => [...$('notice').querySelectorAll('button')].find(b => b.textContent === 'Download a copy');
+    await until(recovery, 'recovery action after refused switch');
+    assert(notebook.state.id === id, 'Unsaved project was silently discarded');
+    recovery().click();
+    await until(() => downloads.length === 2 && notebook.downloadedCurrent, 'complete recovery bundle');
+    assert(downloads[1].name.endsWith('.roclet.zip'), 'Recovery omitted the bundle');
+    const restored = await importBundle(await downloads[1].bytes,manifest);
+    assert(restored.record.files.some(file => file.path === 'Util.roc' && file.source === module), 'Missing project module in recovery bundle');
+    assert(await notebook.keep(), 'Complete recovery bundle did not protect the saved revision');
+    reports.push('quota failure, source-only warning, refused switch and project recovery bundle');
+  } finally {
+    notebook.store.save = originalSave;
+    HTMLAnchorElement.prototype.click = click;
+  }
   return {result:'pass',buildMode:manifest.wasmOptimize,checks:reports,dialogOverflow:overflow};
 })()

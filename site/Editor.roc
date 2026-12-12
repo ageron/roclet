@@ -18,6 +18,32 @@ Editor := [].{
 	include_boundary : Motion, Bool, Bool -> Bool
 	include_boundary = |motion, extend, boundary| motion != Line and extend and boundary
 
+	## Offscreen CodeMirror line. Resolve every cursor in one forward pass.
+	## The host supplies ascending visual goals, then UTF-16 cluster ends
+	## encoded as 2 * end + is_tab. A goal inside a tab snaps to its end.
+	## Large goals clamp to the last cluster without padding the line.
+	columns : List(U32) -> List(U32)
+	columns = |request| match request {
+		[tab, count, .. as data] if tab > 0 and count.to_u64() <= data.len() => {
+			var $next = count.to_u64()
+			var $offset = 0.U32
+			var $column = 0.U64
+			var $result = List.with_capacity(count.to_u64())
+			for i in (0.U64).until(count.to_u64()) {
+				goal = (data.get(i) ?? crash "missing goal").to_u64()
+				while $column < goal and $next < data.len() {
+					cluster = data.get($next) ?? crash "missing cluster"
+					$next = $next + 1
+					$offset = cluster // 2
+					$column = $column + (if (cluster % 2 == 0) 1 else tab.to_u64() - $column % tab.to_u64())
+				}
+				$result = $result.append($offset)
+			}
+			$result
+		}
+		_ => []
+	}
+
 	indent : Str -> U32
 	indent = |text| {
 		var $spaces = 0.U32

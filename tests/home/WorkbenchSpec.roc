@@ -18,10 +18,11 @@ step = |s, action| match action {
 	Save => { ..s, dirty: False }
 	CloseLeft | CloseRight => {
 		if (s.right == 0) return s
-		match Workbench.close(action == CloseLeft, !s.dirty, !s.dirty) {
+		receipt = if (s.dirty) Failed else Safe
+		match Workbench.close(action == CloseLeft, receipt, receipt, True) {
 			Remove => { ..s, right: 0 }
 			Promote => { ..s, left: s.right, right: 0 }
-			SaveRight | SaveLeft => s
+			WarnRight | WarnLeft | Wait | ReadRight | Cancel => s
 		}
 	}
 	OpenLeft | OpenRight | Other => {
@@ -59,6 +60,49 @@ panels = {
 		Model.sometimes("two tabs with unsaved changes", |s| s.right != 0 and s.dirty and s.narrow),
 		Model.sometimes("promote the right document", |s| s.left == 2 and s.right == 0),
 	],
+}
+
+# Replay save receipts and the later storage read against the command the
+# browser actually issues. A subsequent edit invalidates even a successful
+# receipt, and a callback from an older save cannot restore it.
+closing : List(U8) -> Fuzz.Outcome
+closing = |trace| {
+	var $right = 0.U32
+	var $left = 0.U32
+	var $loaded = False
+	for byte in trace {
+		match byte % 7 {
+			0 if $right == 0 => {
+				$right = 1
+			}
+			1 if $left == 0 => {
+				$left = 1
+			}
+			2 if $right == 0 => {
+				$right = 2
+			}
+			3 if $left == 0 => {
+				$left = 2
+			}
+			4 => {
+				$right = 3
+			}
+			5 => {
+				$left = 3
+			}
+			6 if $right == 1 and $left == 1 => {
+				$loaded = True
+			}
+			_ => {}
+		}
+		action = Workbench.decide(2, if ($loaded) 2 else 1, $right, $left)
+		if (action == 0) crash "promotion lost the right notebook"
+		if ((action == 1) != ($loaded and $right == 1 and $left == 1)) crash "promotion without current saves"
+		if ((action == 4) != (!$loaded and $right == 1 and $left == 1)) crash "unexpected promotion read"
+		if (($right == 3 or $left == 3) and action != 6) crash "stale receipt"
+		if ((Workbench.decide(2, 0, $right, $left) == 0) != ($right == 1)) crash "unsafe right close"
+	}
+	Fuzz.keep
 }
 
 files : Str -> Fuzz.Outcome
@@ -105,6 +149,18 @@ sizes = [128, 256, 512, 1024, 2048]
 WorkbenchSpec := [].{
 	suite : List(Target)
 	suite = [
+		Fuzz.target_with({
+			name: "workbench-close",
+			generator: Fuzz.list(Fuzz.u8, 24),
+			examples: [
+				Fuzz.example({ name: "both saved", revision: "1", make: || [1.U8, 0, 6] }),
+				Fuzz.example({ name: "edit during read", revision: "1", make: || [0.U8, 1, 4, 6, 0] }),
+				Fuzz.example({ name: "late save", revision: "1", make: || [5.U8, 0, 1, 6] }),
+				Fuzz.example({ name: "quota", revision: "1", make: || [2.U8, 3, 6] }),
+			],
+			test: closing,
+			show: Str.inspect,
+		}),
 		Model.walk_target({
 			name: "workbench-panels",
 			machine: panels,

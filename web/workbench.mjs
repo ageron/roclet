@@ -8,6 +8,8 @@ import {loadGist} from './gist.mjs';
 import {workbench as decide, transform} from './roc.mjs';
 
 const OPEN = 0, LAYOUT = 1, CLOSE = 2, STATUS = 3;
+const REMOVE = 0, PROMOTE = 1, WARN_RIGHT = 2, WARN_LEFT = 3, READ_RIGHT = 4;
+const PENDING = 0, SAFE = 1, FAILED = 2, STALE = 3;
 const TITLE = 0, UNSAVED = 1, BUSY = 2, ATTENTION = 3, SLOT = 4;
 
 // Curated bundled examples and revision-pinned Gists; query parameters select only these names.
@@ -234,36 +236,62 @@ export class Workbench {
       ['Open an independent copy here', async () => { await this.load(panel, { record: independentCopy(other.notebook.state) }); this.layout(); this.writeUrl(); }],
     ]);
   }
-  // Closing a panel saves it first. A notebook that cannot be saved (another
-  // tab changed its draft, or storage failed) keeps the panel open with a
-  // notice offering a download, after which closing proceeds, or closing
-  // without saving that notebook, named in `discard`. Closing the left panel
-  // moves the right document into the left slot (a document switch, so the
-  // engine starts a fresh baseline) and loses the right undo history.
-  async close(slot, { discard = [] } = {}) {
+  // Both panels stay mounted until the last asynchronous read succeeds.
+  // Each receipt, including explicit discard, protects one revision only.
+  async close(slot, { discard = new Map() } = {}) {
     const left = this.left, right = this.right;
     if (!right) return false;
-    const kept = async panel => !panel.notebook.state || discard.includes(panel) || await panel.notebook.keep();
     const promote = slot === 'left' && !!right.notebook.state;
-    const action = decide(CLOSE, promote, await kept(right), false);
-    if (action === 2) return this.closeRefused(right, slot, discard);
-    if (action === 3) {
-      if (decide(CLOSE, promote, true, await kept(left)) !== 1) return this.closeRefused(left, slot, discard);
-      const id = right.notebook.state.id;
+    const protect = panel => {
+      const {notebook} = panel;
+      const skipped = discard.has(panel) && notebook.isCurrent(discard.get(panel));
+      const pending = !notebook.state || skipped || notebook.keep();
+      // keep starts a new save synchronously. Take its stamp before yielding.
+      return {notebook, pending, stamp:notebook.captureGuard()};
+    };
+    const origin = protect(right), destination = promote ? protect(left) : null;
+    const [rightSafe, leftSafe] = await Promise.all([origin.pending, destination?.pending]);
+    const receipt = (request, safe) => !request.notebook.isCurrent(request.stamp) ? STALE : safe ? SAFE : FAILED;
+    const action = loaded => decide(CLOSE, !promote ? 0 : loaded ? 2 : 1,
+      receipt(origin, rightSafe), destination ? receipt(destination, leftSafe) : PENDING);
+    if (this.right !== right || this.left !== left) return false;
+    let step = action(false), record;
+    if (step === READ_RIGHT) {
+      record = await left.store.get(right.notebook.state.id);
+      if (this.right !== right || this.left !== left) return false;
+      step = action(true);
+    }
+    if (step === WARN_RIGHT) return this.closeRefused(right, slot, discard, origin.stamp);
+    if (step === WARN_LEFT) return this.closeRefused(left, slot, discard, destination.stamp);
+    if (step === PROMOTE) {
+      if (!validDraft(record) || record.id !== right.notebook.state.id) throw new Error('The right notebook is unavailable in this browser.');
+      // replace(discard) and initialize(record) install the record synchronously.
+      const installed = left.notebook.state
+        ? left.notebook.replace(record, {discard:true})
+        : left.notebook.initialize({record});
       this.remove(right);
-      const record = await left.store.get(id);
-      if (!validDraft(record)) throw new Error('The right notebook is unavailable in this browser.');
-      if (left.notebook.state) await left.notebook.replace(record, { discard: true }); else await left.notebook.initialize({ id });
-    } else this.remove(right);
+      await installed;
+    } else if (step === REMOVE) {
+      this.remove(right);
+    } else {
+      right.notice('A notebook changed while closing. Review the latest edits and try again.');
+      return false;
+    }
     this.replaceUrl({});
     left.focus();
     return true;
   }
-  closeRefused(panel, slot, discard) {
+  closeRefused(panel, slot, discard, stamp) {
     const name = this.slotOf(panel);
     panel.notice(`The ${name} notebook could not be saved, so the ${slot} panel stays open. ${panel.notebook.saveStatus}`, [
       ['Download a copy', () => panel.download?.()],
-      ['Close without saving (discards unsaved changes in this tab)', () => this.close(slot, { discard: [...discard, panel] })],
+      ['Close without saving (discards unsaved changes in this tab)', () => {
+        if (!this.panels.includes(panel) || !panel.notebook.isCurrent(stamp)) {
+          panel.notice('The notebook changed since this warning. Review the latest edits and try again.');
+          return false;
+        }
+        return this.close(slot, {discard:new Map(discard).set(panel, stamp)});
+      }],
     ]);
     this.activate(panel);
     return false;
@@ -275,7 +303,7 @@ export class Workbench {
     if (panel.store !== this.store) panel.store.close?.();
     this.layout(); this.onChange(this.active, 'activate');
   }
-  unsaved() { return this.panels.some(panel => panel.notebook.state && panel.notebook.saveStatus !== 'Saved in this browser'); }
+  unsaved() { return this.panels.some(panel => panel.notebook.state && !panel.notebook.savedCurrent); }
   dispose() {
     for (const panel of this.panels) { panel.dispose(); if (panel.store !== this.store) panel.store.close?.(); }
   }

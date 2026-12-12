@@ -1,3 +1,4 @@
+import Draft
 import Attachments
 
 ## Notebook interactions. The host keeps opaque keys, CodeMirror editors,
@@ -143,48 +144,6 @@ Cells := [].{
 		(sizes.len() - $keep).to_u32_wrap()
 	}
 
-	Edit : { same_group : Bool, elapsed : U32, composing : Bool, input : Bool }
-	History : [Change(Edit), Undo, Redo]
-	Plan : { action : [Nothing, Checkpoint, Coalesce, Back, Forward], timer : [Hold, Debounce, Immediate] }
-
-	transition : History, U32, U32 -> Plan
-	transition = |event, history, future| match event {
-		Undo if history > 0 => { action: Back, timer: Debounce }
-		Redo if future > 0 => { action: Forward, timer: Debounce }
-		Change(edit) => {
-			action = if (history > 0 and edit.same_group and edit.elapsed <= 800) Coalesce else Checkpoint
-			timer = if (edit.composing) Hold else if (edit.input) Immediate else Debounce
-			{ action, timer }
-		}
-		_ => { action: Nothing, timer: Hold }
-	}
-
-	## Late results can be shown provisionally only for an automatic run
-	## from this document and content epoch that improves on both baselines.
-	reply : { same_run : Bool, same_draft : Bool, same_revision : Bool, automatic : Bool, same_epoch : Bool, newer_than_published : Bool, newer_than_preview : Bool } -> [Publish, Preview, Drop]
-	reply = |event| {
-		if (!event.same_draft) return Drop
-		if (event.same_run and event.same_revision) return Publish
-		if (event.automatic and event.same_epoch and event.newer_than_published and event.newer_than_preview) return Preview
-		Drop
-	}
-
-	## A timer firing uses the latest auto-run preference. Leaving text editing
-	## can flush a pending debounce but must not preempt a run already in flight.
-	Clock : { deferred : Bool, pending : Bool, editing : Bool, auto : Bool }
-	Tick : [Schedule(Bool), Finish(Bool), Toggle, Fire]
-	Timer : [Leave, Cancel, Later, Now, Run, Check]
-
-	schedule : Clock, Tick -> Timer
-	schedule = |state, event| match event {
-		Finish(flush) if !state.editing or !flush or !state.pending => Leave
-		Toggle if !state.auto => Cancel
-		_ if state.deferred => Cancel
-		Finish(_) | Fire => if (state.auto) Run else Check
-		Schedule(True) => Now
-		_ => Later
-	}
-
 	## The worker reuses a baseline only within the same live notebook.
 	## Manual requests supersede automatic work and force a full run unless
 	## the user chose a particular cell.
@@ -202,29 +161,6 @@ Cells := [].{
 		force_all: !request.automatic and !request.selected,
 		reuse_interaction: request.automatic and request.same_interaction,
 		reuse_save: request.same_save,
-	}
-
-	## A late IndexedDB response cannot claim the current revision was saved.
-	Save : [Settled({ same_draft : Bool, same_revision : Bool, latest : Bool, success : Bool }), Download({ complete : Bool, attachments : Bool })]
-	saved : Save -> [Ignore, Saved, Failed, Protect]
-	saved = |event| match event {
-		Settled(status) if status.same_draft and status.latest and status.same_revision => if (status.success) Saved else Failed
-		Download(record) if record.complete or !record.attachments => Protect
-		_ => Ignore
-	}
-
-	## Source/cell mode changes preserve an exact source when possible.
-	## Format changes use a cached view only while it still matches the draft.
-	View : [Mode({ source : Bool, source_current : Bool }), Format(Bool)]
-	view : Bool, View -> [Keep, ShowSource, RenderSource, ParseCells, Restore, Convert]
-	view = |same, event| {
-		if (same) return Keep
-		match event {
-			Mode({ source: False, .. }) => ParseCells
-			Mode({ source_current: True, .. }) => ShowSource
-			Mode(_) => RenderSource
-			Format(cached) => if (cached) Restore else Convert
-		}
 	}
 
 	## Only result counts cross the boundary. Diagnostics and output payloads
@@ -292,79 +228,9 @@ Cells := [].{
 		[10, .. as kinds] => [if (!kinds.is_empty() and kinds.len() <= Cells.max_cells.to_u64() and kinds.all(|k| k == 1 or k == 2)) 1 else 0]
 		[11, count, bytes] => [if (count <= Cells.max_cells and bytes <= Cells.max_bytes) 1 else 0]
 		[12, .. as sizes] => [Cells.drop_history(sizes)]
-		[13, history, future, action, same, elapsed, composing, input] => {
-			event = match action {
-				1 => Undo
-				2 => Redo
-				_ => Change({ same_group: same == 1, elapsed, composing: composing == 1, input: input == 1 })
-			}
-			plan = Cells.transition(event, history, future)
-			[
-				match plan.action {
-					Nothing => 0
-					Checkpoint => 1
-					Coalesce => 2
-					Back => 3
-					Forward => 4
-				},
-				match plan.timer {
-					Hold => 0
-					Debounce => 1
-					Immediate => 2
-				},
-			]
-		}
-		[14, same_run, same_draft, same_revision, automatic, same_epoch, published, preview] => {
-			decision = Cells.reply({ same_run: same_run == 1, same_draft: same_draft == 1, same_revision: same_revision == 1, automatic: automatic == 1, same_epoch: same_epoch == 1, newer_than_published: published == 1, newer_than_preview: preview == 1 })
-			match decision {
-				Drop => [0]
-				Preview => [1]
-				Publish => [2]
-			}
-		}
-		[15, event, option, deferred, pending, editing, auto] => {
-			tick = match event {
-				0 => Schedule(option == 1)
-				1 => Finish(option == 1)
-				2 => Toggle
-				_ => Fire
-			}
-			timer = Cells.schedule({ deferred: deferred == 1, pending: pending == 1, editing: editing == 1, auto: auto == 1 }, tick)
-			[
-				match timer {
-					Leave => 0
-					Cancel => 1
-					Later => 2
-					Now => 3
-					Run => 4
-					Check => 5
-				},
-				Cells.flag(event == 1 and editing == 1),
-			]
-		}
 		[16, automatic, previous, selected, interaction, saved_revision] => {
 			plan = Cells.begin({ automatic: automatic == 1, previous_automatic: previous == 1, selected: selected == 1, same_interaction: interaction == 1, same_save: saved_revision == 1 })
 			[Cells.flag(plan.soft), Cells.flag(plan.force_all), Cells.flag(plan.reuse_interaction), Cells.flag(plan.reuse_save)]
-		}
-		[17, event, a, b, c, d] => {
-			message = if (event == 0) Settled({ same_draft: a == 1, same_revision: b == 1, latest: c == 1, success: d == 1 }) else Download({ complete: a == 1, attachments: b == 1 })
-			match Cells.saved(message) {
-				Ignore => [0]
-				Saved => [1]
-				Failed => [2]
-				Protect => [3]
-			}
-		}
-		[18, event, same, value, current] => {
-			message = if (event == 0) Mode({ source: value == 1, source_current: current == 1 }) else Format(value == 1)
-			match Cells.view(same == 1, message) {
-				Keep => [0]
-				ShowSource => [1]
-				RenderSource => [2]
-				ParseCells => [3]
-				Restore => [4]
-				Convert => [5]
-			}
 		}
 		[19, state, check, values, errors, tests, failed, ms] => {
 			status = match state {
@@ -387,6 +253,7 @@ Cells := [].{
 			Oversized => [2]
 		}
 		[23, limit, current, .. as costs] => [Attachments.drop_history(limit, current, costs)]
+		[24, .. as words] => Draft.dispatch(words)
 		_ => crash "invalid cell command"
 	}
 }

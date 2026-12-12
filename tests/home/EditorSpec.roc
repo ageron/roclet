@@ -234,6 +234,43 @@ shortcuts = |seed| {
 	Fuzz.keep
 }
 
+# Concrete multi-cursor destinations, including duplicate goals, tabs,
+# emoji and combining accents. Each "🙂é\t" block has five UTF-16 units.
+columns_test : { blocks : U64, tab : U64 } -> Fuzz.Outcome
+columns_test = |{ blocks, tab }| {
+	n = (blocks % 128).to_u32_wrap()
+	stop = 3 + (tab % 14).to_u32_wrap()
+	var $goals = [stop, n * 5 + 2]
+	var $clusters = []
+	var $expected = []
+	for i in (0.U32).until(n) {
+		base = i * 5
+		col = i * stop
+		$goals = $goals.concat([col, col + 1, col + 2, col + 3, col + stop])
+		$clusters = $clusters.concat([(base + 2) * 2, (base + 4) * 2, (base + 5) * 2 + 1])
+		$expected = $expected.concat([base, base + 2, base + 4, base + 5, base + 5])
+	}
+	request = $goals.concat([n * stop, U32.highest]).concat($clusters)
+	if Editor.columns(request) != $expected.concat([n * 5, n * 5]) {
+		crash "cursor goals must respect graphemes, tab stops and end of line"
+	}
+	Fuzz.keep
+}
+
+# N cursors jump to columns N through 2N - 1 on a single 2N-unit line.
+column_workload : U64 -> List(U32)
+column_workload = |size| {
+	n = size.to_u32_wrap()
+	var $request = List.with_capacity(size * 3 + 2).append(4.U32).append(n)
+	for i in n.until(n * 2) {
+		$request = $request.append(i)
+	}
+	for i in (0.U32).until(n * 2) {
+		$request = $request.append((i + 1) * 2)
+	}
+	$request
+}
+
 sizes : List(U64)
 sizes = [2048, 4096, 8192, 16384, 32768]
 
@@ -272,6 +309,14 @@ EditorSpec := [].{
 			test: shortcuts,
 			show: Str.inspect,
 		}),
+		Fuzz.target_with({
+			name: "editor-columns",
+			generator: { blocks: Fuzz.u64, tab: Fuzz.u64 }.Fuzz,
+			examples: [0.U64, 1, 2, 127].map(|blocks| Fuzz.example({ name: "clusters-${blocks.to_str()}", revision: "1", make: || { blocks, tab: blocks } })),
+			test: columns_test,
+			show: Str.inspect,
+		}),
+		Bench.workload({ name: "editor-Columns", cases: sizes, setup: column_workload, run: Editor.columns, max_growth: Linear }),
 		Bench.workload({ name: "editor-Home", cases: sizes, setup: |n| " ".repeat(n).concat("x"), run: Editor.indent, max_growth: Linear }),
 		Bench.workload({ name: "editor-Prefix", cases: sizes, setup: |n| "a".repeat(n).concat("!"), run: Editor.prefix, max_growth: Linear }),
 		Bench.workload({ name: "editor-ByteColumn", cases: sizes, setup: |n| "🙂".repeat(n), run: |line| Editor.column(line, U32.highest, True), max_growth: Linear }),

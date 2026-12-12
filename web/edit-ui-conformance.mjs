@@ -311,6 +311,19 @@ try {
   input(inputs()[0],'abcdefghij\nx\nabcdefghij');setCursor(0,1,7);await measure();key('PageDown');assert.deepEqual(at(0),[3,7]);key('PageDown');await measure();assert.deepEqual(at(1),[1,7]);key('PageUp');await measure();assert.deepEqual(at(0),[3,7]);key('ArrowUp',{metaKey:true});assert.deepEqual(at(0),[1,7]);
   input(inputs()[0],Array.from({length:100},()=> 'abcdefghij').join('\n'));setCursor(0,1,7);await measure();key('PageDown');const pageLine=at(0)[0];assert(pageLine>2 && pageLine<100);assert.equal(at(0)[1],7);key('ArrowDown',{metaKey:true});await measure();assert.deepEqual(at(0),[100,7]);key('ArrowDown',{metaKey:true});await measure();assert(document.activeElement===inputs()[1]);assert.deepEqual(at(1),[1,7]);key('ArrowUp',{metaKey:true});await measure();assert.deepEqual(at(0),[100,7]);key('ArrowUp',{metaKey:true});await measure();assert.deepEqual(at(0),[1,7]);
   report('Page keys move by a viewport; Cmd+Up/Down jump to cell edges and cross cells at boundaries, preserving columns');
+  const multiView = viewAt(0), columns = [1, 3, 6];
+  multiView.dispatch({selection:EditorSelection.create(columns.map(col => EditorSelection.cursor(col)), 1), scrollIntoView:true});
+  await measure();
+  const checkCursors = row => {
+    const {doc, selection} = multiView.state, start = doc.line(row).from;
+    assert.equal(selection.mainIndex, 1);
+    assert.deepEqual(selection.ranges.map(range => range.head - start), columns);
+  };
+  key('ArrowDown');await measure();checkCursors(2);
+  assert(multiView.viewport.to < multiView.state.doc.line(100).from, 'Last line must begin offscreen');
+  key('ArrowDown',{metaKey:true});await measure();checkCursors(100);
+  key('ArrowUp',{metaKey:true});await measure();checkCursors(1);
+  report('Each cursor retains its own column and the primary cursor survives an offscreen round trip');
   input(inputs()[0],'abcdefghij\nx\nlast full line');setCursor(0,1,4);await measure();key('ArrowDown',{metaKey:true,shiftKey:true});await measure();
   assert.equal(viewAt(0).state.selection.main.anchor,4);assert.equal(viewAt(0).state.selection.main.head,viewAt(0).state.doc.length);
   setCursor(0,3,4);key('PageUp',{shiftKey:true});await measure();assert.equal(viewAt(0).state.selection.main.head,0);

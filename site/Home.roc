@@ -104,7 +104,8 @@ Home := [].{
 
 	file_opened : Model, Engine.File, Try(OpenResult, Port.Error) -> Model
 	file_opened = |model, _, result| match result {
-		Ok(Opened(href)) => { ..model, navigate: model.navigate.post({ href, replace: False }) }
+		# Back can restore this exact instance, without calling initial again.
+		Ok(Opened(href)) => { ..model, opening: False, open_status: "", navigate: model.navigate.post({ href, replace: False }) }
 		Ok(OpenFailed(message)) => { ..model, opening: False, open_status: message }
 		Err(_) => { ..model, opening: False, open_status: "Could not open this notebook." }
 	}

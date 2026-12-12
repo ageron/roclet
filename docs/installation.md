@@ -340,24 +340,38 @@ CodeMirror cursor motion, selection, shortcuts and suggestions, notebook
 history, clipboard operations, generated cells, attachments, side-by-side
 panels, worker cancellation, package prompts, snippet insertion and widgets.
 The homepage examples cover recents, removal and focus, project links, file
-opening, failures, retries and out-of-order replies.
+opening, failures, retries, out-of-order replies and opening a second
+notebook after returning with the browser's Back button.
 
 The synchronous editor module and the notebook compiler have separate jobs.
 `web/roc.mjs` calls the editor while a browser event is still in progress.
 For example, Roc decides whether an arrow key moves within the current cell
-or crosses to the next one. CodeMirror measures the line and applies the
-selection. The host retains live views, worker instances, drafts, IndexedDB
-transactions and file handles. The compiler still evaluates notebook source
-in a worker. The editor module takes values and returns decisions. The host
-copies the results before the next call reuses the module's scratch memory.
+or crosses to the next one. CodeMirror measures visible lines and applies
+the selection. For offscreen lines, the adapter groups cursor goals by
+destination and supplies grapheme boundaries. `Editor.columns` resolves
+each group in one forward pass, accounting for tab stops.
+
+Each notebook has its own `Draft.Model`. The host passes its encoded state
+back to `Draft.step` with each event. Roc advances revisions, chooses undo
+and redo operations, schedules automatic checks and decides which worker
+replies to publish. A save receipt identifies the loaded notebook generation,
+content revision and save attempt. The workbench checks both panels' receipts
+again after reading the draft that will replace the left panel.
+
+`Panel` computes card visibility, selection, cell edits and how to present
+current, provisional and stale outputs. The browser retains document and undo
+payloads, attachment blobs, live views, workers, timers and storage handles.
+It applies the returned changes to those objects and copies results before
+the next call reuses the module's scratch memory.
 
 Run `zig build fuzz-site` for 1,000 mutation attempts per property. The runner
 keeps corpora and reports under `.toolchain/home-oracles/`.
 
-CI measures 26 operations on an optimized, uninstrumented build. Each sample
+CI measures 32 operations on an optimized, uninstrumented build. Each sample
 times a Signals event or editor operation, excluding fixture construction
 and DOM checks. The five input sizes span at least 16×. The editor sweeps
-include cell reordering, insertion, attachment paths, long CodeMirror lines,
+include draft event sequences, cell edits, card and result updates,
+reordering, insertion, attachment paths, many cursors on long lines,
 source offsets, worker events, release URLs, widget source generation and
 snippet name collisions. Additional sweeps measure switching between two
 loaded panel titles and displaying playground messages.
@@ -369,13 +383,15 @@ instruction counts must also stay within 10% of the smallest case or decrease.
 Inspect `.toolchain/home-oracles/bench/bench.json` for the measurements.
 
 After building, run `node --test tests/*.test.mjs` for the WebAssembly boundary
-and browser-side logic, including ordering, result indexing and bulk edits.
+and browser-side logic, including delayed storage failures and edits during
+panel closure. The CodeMirror adapter tests count character reads and array
+shifts during movement and remeasurement with up to 1,024 cursors.
 `node tools/test-browser.mjs` runs the real CodeMirror views in Chrome on
 desktop and compact layouts. It also checks worker reuse and offline startup.
 
 ## Save, open, and share
 
-- **Browser autosave** keeps a local draft; it does not write to a downloaded file.
+- **Browser autosave** keeps a local draft. Downloaded files stay unchanged.
 - **File → Download a copy** saves a Roc or Markdown notebook. Open it later with **File → Open**.
 - **File → Open GitHub Gist… → Copy Roclet link** creates a public Roclet editor link
   for the Gist URL or ID you enter. You can also find this button under **File → Export & share**
@@ -387,7 +403,11 @@ desktop and compact layouts. It also checks worker reuse and offline startup.
 - Bundles can include results, but imported results remain unverified until you run them.
 - **File → Project files** adds ordinary Roc modules and text file imports beside
   the notebook. These sources are autosaved, undoable, and included in Roclet
-  bundles; downloading a single `.roc` or `.md` file keeps those files separate.
+  bundles. A single `.roc` or `.md` download leaves those files out.
+- If autosave fails while switching notebooks or closing a panel, choose
+  **Download a copy** in the warning. For notebooks with project files or
+  attachments this downloads a complete `.roclet.zip` bundle. Check the
+  download before retrying. If you edit again, save the new revision first.
 - Expand **App header** above the notebook cells to edit package declarations
   and imports as ordinary Roc source. Header edits auto-run, autosave, and undo
   like cell edits. The card starts collapsed and remembers whether you left it expanded.

@@ -305,7 +305,8 @@ choose = |s| {
 
 files_test : Str -> Fuzz.Outcome
 files_test = |suffix| {
-	pending = choose(start({}))
+	initial = start({})
+	pending = choose(initial)
 	if !Dom.has_attr(Dom.node(pending.dom, element(pending.dom, "open-notebook")), "disabled") {
 		crash "picker still active"
 	}
@@ -339,6 +340,17 @@ files_test = |suffix| {
 		next = request(retry.fx, "open-file")
 		success = apply(run(answer(retry.page, next, "{\"Opened\":\"web/edit.html?notebook=x\"}")), retry.dom)
 		navigation(success.fx, "web/edit.html?notebook=x", False)
+		# A cached page gets a pageshow subscription event, not a fresh mount.
+		back = refresh(success, request(initial.fx, "refresh"))
+		if Dom.has_attr(Dom.node(back.dom, element(back.dom, "open-notebook")), "disabled") or Dom.text_of(back.dom, element(back.dom, "open-status")) != "" {
+			crash "picker still busy after Back"
+		}
+		reopened = choose(back)
+		again = request(reopened.fx, "open-file")
+		if again == next {
+			crash "reused completed file request"
+		}
+		navigation(apply(run(answer(reopened.page, again, "{\"Opened\":\"web/edit.html?notebook=y\"}")), reopened.dom).fx, "web/edit.html?notebook=y", False)
 	}
 	Fuzz.keep
 }

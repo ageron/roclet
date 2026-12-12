@@ -327,3 +327,78 @@ test('the curated Gist example loads the pinned API response without auto-runnin
     assert.equal(layoutUrl('https://roclet.test/web/edit.html?gist=abc123&gistFile=notes.roc', {left:'A',right:'B'}), '/web/edit.html?notebook=A&right=B');
   } finally { bench.dispose(); }
 });
+
+async function closingPair(t) {
+  const a = newDraft('Alpha'), b = newDraft('Beta');
+  a.autoRun = b.autoRun = false;
+  const {bench,store} = fakeWorkbench(new Map([[a.id,a],[b.id,b]]));
+  t.after(() => bench.dispose());
+  const left = await bench.open('left',{id:a.id});
+  const right = await bench.open('right',{id:b.id});
+  return {bench,store,left,right};
+}
+
+for (const slot of ['left','right']) {
+  test(`promotion preserves a late ${slot} edit during the final storage read`,async t => {
+    const {bench,store,left,right} = await closingPair(t);
+    const reading = Promise.withResolvers(), release = Promise.withResolvers();
+    const get = store.get.bind(store);
+    store.get = async id => {
+      const record = await get(id);
+      reading.resolve();
+      await release.promise;
+      return record;
+    };
+    const closing = bench.close('left');
+    await reading.promise;
+    const notebook = bench.panel(slot).notebook;
+    store.conflicts.add(notebook.state.id);
+    notebook.editCell(0, 'keep me');
+    release.resolve();
+    assert.equal(await closing, false);
+    assert.equal(bench.right, right);
+    assert.equal(bench.left, left);
+    assert(!right.disposed);
+    assert.equal(notebook.state.cells[0].source, 'keep me');
+    assert.equal(await notebook.keep(), false);
+  });
+}
+
+test('promotion never disposes the right panel if reading it fails',async t => {
+  const {bench,store,right} = await closingPair(t);
+  store.get = async () => {throw new Error('read interrupted');};
+  await assert.rejects(bench.close('left'), /read interrupted/);
+  assert.equal(bench.right, right);
+  assert(!right.disposed);
+});
+
+test('an old discard button cannot authorize losing a later edit',async t => {
+  const {bench,store,right} = await closingPair(t);
+  store.conflicts.add(right.notebook.state.id);
+  assert.equal(await bench.close('right'), false);
+  const discard = right.notices.at(-1).actions[1][1];
+  right.notebook.editCell(0, 'changed after the warning');
+  assert.equal(await discard(), false);
+  assert.equal(bench.right, right);
+  assert.equal(right.notebook.state.cells[0].source,'changed after the warning');
+});
+
+test('a failed newer edit while closing cancels the close even after an older save succeeds',async t => {
+  const {bench,right} = await closingPair(t);
+  const saving = Promise.withResolvers(), release = Promise.withResolvers();
+  const {notebook} = right;
+  const revision = notebook.state.revision;
+  right.store.save = async record => {
+    if (record.revision !== revision) throw new Error('quota');
+    saving.resolve();
+    await release.promise;
+  };
+  const closing = bench.close('right');
+  await saving.promise;
+  notebook.editCell(0, 'unsaved');
+  release.resolve();
+  assert.equal(await closing,false);
+  assert.equal(bench.right,right);
+  assert.equal(notebook.state.cells[0].source,'unsaved');
+  assert.equal(await notebook.keep(),false);
+});

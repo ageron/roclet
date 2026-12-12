@@ -166,14 +166,32 @@ async function openSideDialog() {
   if (active().notebook.state) group('This notebook', [choice('Independent copy of this notebook', () => ({ record: independentCopy(active().notebook.state) }))]);
   $('side-dialog').showModal();
 }
-// Downloads the panel's current revision; a draft that then fails to save
-// (another tab changed it) may still be closed or switched away from.
+// A source file protects only the revision it was exported from.
 async function downloadCopy(target) {
-  const notebook = target.notebook, result = await notebook.inspect('export');
+  const {notebook} = target;
+  const guard = notebook.captureGuard(), result = await notebook.inspect('export');
+  if (!notebook.isCurrent(guard)) throw new Error('The notebook changed during export. Download again to keep the latest changes.');
   if (!canExport(notebook.state.format, result.status)) throw new Error('Fix the errors before downloading runnable Roc, or switch to Markdown to save unfinished source.');
   download(new Blob([result.source], {type:'text/plain;charset=utf-8'}), downloadName(notebook.state.title) + extensionFor(notebook.state.format));
   notebook.markDownloaded();
-  target.notice(notebook.state.attachments?.length?'Notebook source downloaded. Use Export & share → Roclet bundle to include your attachments.':'Download requested for a separate copy. The original file is not updated.');
+  target.notice(notebook.needsBundle
+    ? 'Only the notebook source was downloaded. Use Export & share → Roclet bundle to keep project files and attachments.'
+    : 'Download requested for a separate copy. The original file is not updated.');
+}
+// The recovery action must include everything needed to reopen this draft.
+async function downloadRecovery(target) {
+  const {notebook} = target;
+  if (!notebook.needsBundle) return downloadCopy(target);
+  const guard = notebook.captureGuard();
+  const capture = await captureExport(notebook, compilerManifest);
+  const bundle = await exportBundle(capture);
+  download(bundle, downloadName(capture.document.title) + '.roclet.zip');
+  if (notebook.isCurrent(guard)) {
+    notebook.markDownloaded({complete:true});
+    target.notice('Roclet bundle requested with project files and attachments. Check your download before closing.');
+  } else {
+    target.notice('The notebook changed while preparing the bundle. Download again to keep the latest changes.');
+  }
 }
 async function saveFile(target,as=false) {
   if(!serverProject && !window.showSaveFilePicker)return downloadCopy(target);
@@ -323,12 +341,12 @@ function bind() {
     }
     const target=active();closeMenus();$('share-dialog').showModal();$('share-results').checked=!!target.notebook.result?.evaluation?.values?.length;$('share-debug').checked=false;$('share-type').dispatchEvent(new Event('change'));
     $('export-share').onclick=()=>target.perform(async()=>{
-      const exported={id:target.notebook.state.id,revision:target.notebook.state.revision};
+      const exported = target.notebook.captureGuard();
       const button=$('export-share');button.disabled=true;$('share-status').textContent='Preparing export…';
       try {const type=$('share-type').value,capture=await captureExport(target.notebook,compilerManifest,{results:$('share-results').checked,debug:$('share-debug').checked});
         const blob=type==='report'?await exportReport(capture,{source:$('share-source').checked}):type==='site'?await exportSite(capture,{source:$('share-source').checked}):await exportBundle(capture);
         download(blob,`${downloadName(capture.document.title)}${type==='report'?'.html':type==='site'?'.site.zip':'.roclet.zip'}`);
-        if(type!=='report' && target.notebook.state.id===exported.id && target.notebook.state.revision===exported.revision)target.notebook.markDownloaded({complete:true});
+        if(type!=='report' && target.notebook.isCurrent(exported))target.notebook.markDownloaded({complete:true});
         $('share-status').textContent=`Download requested · ${capture.snapshots.length} result snapshots, ${capture.events.length} debug messages. ${type==='site'?'Extract and serve over HTTPS or localhost.':''}`;
       }finally {button.disabled=false;}
     });
@@ -396,7 +414,7 @@ try {
     const panel = new NotebookPanel({ root:panelRoot, prefix, bytes:binary, highlighter, store, preferences, onActivate, onChange,
       loadPackage:details=>prompts.request({...details,requester:panel.title}) });
     panel.part('close-panel').onclick = () => closePanel(bench.slotOf(panel));
-    panel.download = () => downloadCopy(panel);
+    panel.download = () => downloadRecovery(panel);
     return panel;
   };
   bench = new Workbench({ createPanel, store:drafts, narrow:matchMedia('(max-width: 899px)'), onChange:(_,reason)=>reflectHeader(reason), onLayout });

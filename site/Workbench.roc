@@ -3,7 +3,8 @@
 Workbench := [].{
 	Open : [Load, Activate, Refuse]
 	Layout : [Single, Tabs, Columns]
-	Close : [Remove, Promote, SaveRight, SaveLeft]
+	Protection : [Pending, Safe, Failed, Stale]
+	Close : [Remove, Promote, ReadRight, Wait, WarnRight, WarnLeft, Cancel]
 
 	open : Bool, Bool, Bool -> Open
 	open = |named, same, other| {
@@ -15,12 +16,24 @@ Workbench := [].{
 	layout : U32, Bool -> Layout
 	layout = |count, narrow| if (count < 2) Single else if (narrow) Tabs else Columns
 
-	close : Bool, Bool, Bool -> Close
-	close = |promote, right_safe, left_safe| {
-		if (!right_safe) return SaveRight
+	# A close of the left panel replaces both documents. Both receipts must
+	# still be current after reading the promoted draft from browser storage.
+	close : Bool, Protection, Protection, Bool -> Close
+	close = |promote, right, left, loaded| {
+		if (right == Stale or (promote and left == Stale)) return Cancel
+		if (right == Pending or (promote and left == Pending)) return Wait
+		if (right == Failed) return WarnRight
 		if (!promote) return Remove
-		if (!left_safe) return SaveLeft
-		Promote
+		if (left == Failed) return WarnLeft
+		if (loaded) Promote else ReadRight
+	}
+
+	protection : U32 -> Protection
+	protection = |word| match word {
+		0 => Pending
+		1 => Safe
+		2 => Failed
+		_ => Stale
 	}
 
 	Status : [Idle, Running, Attention, Unsaved]
@@ -58,11 +71,14 @@ Workbench := [].{
 			Tabs => 1
 			Columns => 2
 		}
-		2 => match close(a != 0, b != 0, c != 0) {
+		2 => match close(a != 0, protection(b), protection(c), a == 2) {
 			Remove => 0
 			Promote => 1
-			SaveRight => 2
-			SaveLeft => 3
+			WarnRight => 2
+			WarnLeft => 3
+			ReadRight => 4
+			Wait => 5
+			Cancel => 6
 		}
 		3 => match status(a != 0, b != 0, c != 0) {
 			Idle => 0
