@@ -327,10 +327,15 @@ node tools/browser-check.mjs --page 'web/edit-ui-conformance.html?compact' --tim
 ### Homepage and editor checks
 
 After preparing the compiler, run `zig build test-site` with Python 3 available.
-It uses the pinned Roc compiler and roc-star 0.9.0. The runner stages the pure
-modules from the resolved roc-signals release so the native test host drives
-the same `Home.program` and `Studio.program` as the browser. The engine URL in `tests/home/main.roc`
-must match the platform's engine when updating Signals.
+The runner first uses the pinned compiler to run `roc test --opt=dev` on
+the four page entry points and `site/notebook.roc`. Put a small `expect`
+with a `##` description next to the rule it checks. Use the roc-star suites
+in `tests/home` for event sequences, generated inputs and scaling checks.
+
+The runner stages the pure modules from the resolved roc-signals release
+so roc-star 0.9.0 drives the same `Home.program` and `Studio.program` as
+the browser. When updating Signals, match the engine URL in
+`tests/home/main.roc` to the platform's engine.
 
 The editor tests dispatch menu events through Signals, including repeated
 commands, disabled controls and format changes. The playground tests cover
@@ -352,20 +357,22 @@ destination and supplies grapheme boundaries. `Editor.columns` resolves
 each group in one forward pass, accounting for tab stops. A single keypress
 reuses Roc's decision for cursors with the same selection and boundary state.
 
-Each notebook has its own `Draft.Model`. The host passes its encoded state
-back to `Draft.step` with each event. Roc advances revisions, chooses undo
+Each notebook has its own draft state. The host passes its encoded state
+back to `Draft.dispatch` with each event. The state and the functions that
+advance it are private to `site/Draft.roc`. Roc advances revisions, chooses undo
 and redo operations, schedules automatic checks and decides which worker
 replies to publish. One clock state distinguishes idle, armed, waiting for
-a foreground operation and deferred during startup. A save receipt identifies the loaded notebook generation,
-content revision and save attempt. The workbench checks both panels' receipts
-again after reading the draft that will replace the left panel.
+a foreground operation and deferred during startup. A save receipt identifies
+the loaded notebook generation, content revision and save attempt. The
+workbench checks both panels' receipts again after reading the draft that
+will replace the left panel.
 
 `Panel` computes card visibility, selection, cell edits and how to present
 current, provisional and stale outputs. It validates cell kinds and translates
-edit requests into a split, merge or change of kind. The browser retains document and undo
-payloads, attachment blobs, live views, workers, timers and storage handles.
-It applies the returned changes to those objects and copies results before
-the next call reuses the module's scratch memory.
+edit requests into a split, merge or change of kind. The browser retains
+document and undo payloads, attachment blobs, live views, workers, timers
+and storage handles. It applies the returned changes to those objects and
+copies results before the next call reuses the module's scratch memory.
 
 Run `zig build fuzz-site` for 1,000 mutation attempts per property. The runner
 keeps corpora and reports under `.toolchain/home-oracles/`.

@@ -10,23 +10,39 @@ import Inputs
 import Source
 import Snippets
 
+editor : U32, U32, U32, U32, U32, U32, Str -> U32
 editor = Editor.decide
 
+session : U32, U32, U32, U32 -> U32
 session = Session.decide
 
 # One transfer for all ranges in an editor transaction or cards on a panel.
+cells : List(U32) -> List(U32)
 cells = |args| match args {
 	[100, .. as request] => Panel.dispatch(request)
 	[101, .. as request] => Editor.columns(request)
 	_ => Cells.dispatch(args)
 }
 
+workbench : U32, U32, U32, U32 -> U32
 workbench = Workbench.decide
 
-accept = Inputs.accept
+accept : F64, F64, F64, F64, F64 -> U32
+accept = |low, high, step, initial, value| match Inputs.accept({
+	low,
+	high,
+	step,
+	initial,
+	value,
+}) {
+	Accepted => 1
+	Rejected => 0
+}
 
+positions : List(U8) -> List(U32)
 positions = Source.positions
 
+text : U32, Str -> Str
 text = |op, value| {
 	if (op >= 60 and op <= 86) return Panel.transform(op, value)
 	if (op >= 50 and op <= 59) return Snippets.transform(op, value)

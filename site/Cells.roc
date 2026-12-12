@@ -10,8 +10,13 @@ Cells := [].{
 	Selection : { anchor : U32, focus : U32 }
 	Gesture : [Reconcile(U32), Select(U32), Up(U32), Down(U32), All]
 
-	select : Selection, U32, Gesture, Bool -> Selection
-	select = |before, count, gesture, extend| {
+	select : Selection,
+	{
+		count : U32,
+		gesture : Gesture,
+		extend : Bool,
+	} -> Selection
+	select = |before, { count, gesture, extend }| {
 		if (count == 0) return { anchor: 0, focus: 0 }
 		match gesture {
 			All => { anchor: 1, focus: count }
@@ -57,8 +62,13 @@ Cells := [].{
 
 	## Return a permutation of physical cell positions. Shift the neighbouring
 	## editable cell across the block, keeping generated sections fixed.
-	reorder : List(U32), U32, U32, Bool -> List(U32)
-	reorder = |kinds, start, width, down| {
+	reorder : List(U32),
+	{
+		start : U32,
+		width : U32,
+		down : Bool,
+	} -> List(U32)
+	reorder = |kinds, { start, width, down }| {
 		var $slots = List.with_capacity(kinds.len())
 		var $index = 0.U32
 		for kind in kinds {
@@ -91,8 +101,8 @@ Cells := [].{
 
 	## For a single selected cell, merge with the next editable cell.
 	## Kinds 1/2 are code/Markdown; 3/4 indicate nonempty attributes.
-	merge : List(U32), U32, U32 -> [Skip, Mixed, Attributes, Merge(U32, List(U32))]
-	merge = |kinds, start, width| {
+	merge : List(U32), { start : U32, width : U32 } -> [Skip, Mixed, Attributes, Merge(U32, List(U32))]
+	merge = |kinds, { start, width }| {
 		if (width == 0) return Skip
 		var $slot = 0.U32
 		var $indices = []
@@ -126,8 +136,12 @@ Cells := [].{
 
 	## JSON parsing and byte counts are supplied by the browser. Decide whether
 	## to accept text, require the versioned payload or reject without parsing.
-	paste : U32, Bool, Bool -> [Empty, Plain, Decode, TooLarge, Unsupported]
-	paste = |bytes, versioned, structured| {
+	paste : {
+		bytes : U32,
+		versioned : Bool,
+		structured : Bool,
+	} -> [Empty, Plain, Decode, TooLarge, Unsupported]
+	paste = |{ bytes, versioned, structured }| {
 		if (bytes > Cells.max_bytes) return TooLarge
 		if (versioned) return Decode
 		if (structured) return Unsupported
@@ -160,7 +174,12 @@ Cells := [].{
 		same_save : Bool,
 	}
 
-	begin : Run -> { soft : Bool, force_all : Bool, reuse_interaction : Bool, reuse_save : Bool }
+	begin : Run -> {
+		soft : Bool,
+		force_all : Bool,
+		reuse_interaction : Bool,
+		reuse_save : Bool,
+	}
 	begin = |request| {
 		soft: request.automatic and request.previous_automatic,
 		force_all: !request.automatic and !request.selected,
@@ -170,7 +189,15 @@ Cells := [].{
 
 	## Only result counts cross the boundary. Diagnostics and output payloads
 	## stay with the browser's display layer.
-	Summary : { status : [Success, Partial, Diagnostic, Failure], check : Bool, values : U32, errors : U32, tests : U32, failed : U32, ms : U32 }
+	Summary : {
+		status : [Success, Partial, Diagnostic, Failure],
+		check : Bool,
+		values : U32,
+		errors : U32,
+		tests : U32,
+		failed : U32,
+		ms : U32,
+	}
 	summary : Summary -> Str
 	summary = |result| {
 		if (result.check) return if (result.status == Success) "Ready · run to evaluate" else "Needs attention"
@@ -208,11 +235,27 @@ Cells := [].{
 				_ => All
 			}
 			if (op == 1 and (value == 0 or value > count)) return []
-			Cells.range(Cells.select({ anchor, focus }, count, gesture, extend == 1))
+			Cells.range(
+				Cells.select(
+					{ anchor, focus },
+					{
+						count,
+						gesture,
+						extend: extend == 1,
+					},
+				),
+			)
 		}
 		[5, position, .. as kinds] => [Cells.insertion(kinds, position)]
-		[6, start, width, down, .. as kinds] => Cells.reorder(kinds, start, width, down == 1)
-		[7, start, width, .. as kinds] => match Cells.merge(kinds, start, width) {
+		[6, start, width, down, .. as kinds] => Cells.reorder(
+			kinds,
+			{
+				start,
+				width,
+				down: down == 1,
+			},
+		)
+		[7, start, width, .. as kinds] => match Cells.merge(kinds, { start, width }) {
 			Skip => []
 			Mixed => [1]
 			Attributes => [2]
@@ -223,7 +266,11 @@ Cells := [].{
 				if (collapsed.all(|v| v == 1)) 0 else 1
 			} else override,
 		]
-		[9, bytes, versioned, structured] => match Cells.paste(bytes, versioned == 1, structured == 1) {
+		[9, bytes, versioned, structured] => match Cells.paste({
+			bytes,
+			versioned: versioned == 1,
+			structured: structured == 1,
+		}) {
 			Empty => [0]
 			Plain => [1]
 			Decode => [2]
@@ -234,7 +281,13 @@ Cells := [].{
 		[11, count, bytes] => [if (count <= Cells.max_cells and bytes <= Cells.max_bytes) 1 else 0]
 		[12, .. as sizes] => [Cells.drop_history(sizes)]
 		[16, automatic, previous, selected, interaction, saved_revision] => {
-			plan = Cells.begin({ automatic: automatic == 1, previous_automatic: previous == 1, selected: selected == 1, same_interaction: interaction == 1, same_save: saved_revision == 1 })
+			plan = Cells.begin({
+				automatic: automatic == 1,
+				previous_automatic: previous == 1,
+				selected: selected == 1,
+				same_interaction: interaction == 1,
+				same_save: saved_revision == 1,
+			})
 			[Cells.flag(plan.soft), Cells.flag(plan.force_all), Cells.flag(plan.reuse_interaction), Cells.flag(plan.reuse_save)]
 		}
 		[19, state, check, values, errors, tests, failed, ms] => {
@@ -244,7 +297,15 @@ Cells := [].{
 				3 => Diagnostic
 				_ => Failure
 			}
-			Cells.summary({ status, check: check == 1, values, errors, tests, failed, ms }).to_utf8().map(|byte| byte.to_u32())
+			Cells.summary({
+				status,
+				check: check == 1,
+				values,
+				errors,
+				tests,
+				failed,
+				ms,
+			}).to_utf8().map(|byte| byte.to_u32())
 		}
 		[20] => [Attachments.max_files, Attachments.max_bytes, Attachments.bundle_bytes, Attachments.history_bytes]
 		[21, sources, .. as parts] => match Attachments.paths(sources, parts) {
@@ -257,8 +318,17 @@ Cells := [].{
 			Malformed => [1]
 			Oversized => [2]
 		}
-		[23, limit, current, .. as costs] => [Attachments.drop_history(limit, current, costs)]
+		[23, limit, current, .. as costs] => [
+			Attachments.drop_history({
+				limit,
+				current,
+				costs,
+			}),
+		]
 		[24, .. as words] => Draft.dispatch(words)
 		_ => crash "invalid cell command"
 	}
 }
+
+## Insertion at the end keeps generated code after the editable cells.
+expect Cells.insertion([0, 1, 2, 0], 2) == 3

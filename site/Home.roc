@@ -5,9 +5,20 @@ import pf.Web
 import Landing
 
 Home := [].{
-	Recent : { id : Str, title : Str, href : Str, edited : Str, date_time : Str }
+	Recent : {
+		id : Str,
+		title : Str,
+		href : Str,
+		edited : Str,
+		date_time : Str,
+	}
 	ProjectEntry : { path : Str, href : Str }
-	Project : [NoProject, OpenProjectFile(Str), ProjectFiles({ root : Str, entries : List(ProjectEntry) }), ProjectFailed(Str)]
+	Project : [
+		NoProject,
+		OpenProjectFile(Str),
+		ProjectFiles({ root : Str, entries : List(ProjectEntry) }),
+		ProjectFailed(Str),
+	]
 	Navigation : { href : Str, replace : Bool }
 	OpenResult : [Opened(Str), OpenFailed(Str)]
 
@@ -79,11 +90,21 @@ Home := [].{
 
 	removed : Model, Str, Try({}, Port.Error) -> Model
 	removed = |model, id, result| match result {
-		Err(_) => { ..model, removing: False, recent_status: "Could not remove this notebook from recent history. Please try again." }
+		Err(_) => {
+			..model,
+			removing: False,
+			recent_status: "Could not remove this notebook from recent history. Please try again.",
+		}
 		Ok(_) => {
 			index = Home.visible(model).find_first_index(|recent| recent.id == id) ?? 0
 			recents = model.recents.drop_if(|recent| recent.id == id)
-			updated = { ..model, recents, recent_status: Home.recent_status(recents), removing: False, refresh: model.refresh + 1 }
+			updated = {
+				..model,
+				recents,
+				recent_status: Home.recent_status(recents),
+				removing: False,
+				refresh: model.refresh + 1,
+			}
 			remaining = Home.visible(updated)
 			# Only one removal button ever needs a focus reference. Registering
 			# every row makes batch disposal and reference changes quadratic.
@@ -97,7 +118,12 @@ Home := [].{
 	file_selected = |model, received| {
 		if (model.opening) return model
 		match received.files.first() {
-			Ok(file) => { ..model, open: model.open.post(file), opening: True, open_status: "Opening notebook…" }
+			Ok(file) => {
+				..model,
+				open: model.open.post(file),
+				opening: True,
+				open_status: "Opening notebook…",
+			}
 			Err(_) => model
 		}
 	}
@@ -105,9 +131,18 @@ Home := [].{
 	file_opened : Model, Engine.File, Try(OpenResult, Port.Error) -> Model
 	file_opened = |model, _, result| match result {
 		# Back can restore this exact instance, without calling initial again.
-		Ok(Opened(href)) => { ..model, opening: False, open_status: "", navigate: model.navigate.post({ href, replace: False }) }
+		Ok(Opened(href)) => {
+			..model,
+			opening: False,
+			open_status: "",
+			navigate: model.navigate.post({ href, replace: False }),
+		}
 		Ok(OpenFailed(message)) => { ..model, opening: False, open_status: message }
-		Err(_) => { ..model, opening: False, open_status: "Could not open this notebook." }
+		Err(_) => {
+			..model,
+			opening: False,
+			open_status: "Could not open this notebook.",
+		}
 	}
 
 	effects : State -> List(Engine.Elem(Ctx))
@@ -120,8 +155,16 @@ Home := [].{
 				|_| [Home.ports.list.ask({})],
 				state.on_result(
 					|current, _, result| match result {
-						Ok(recents) => { ..current, recents, recent_status: Home.recent_status(recents) }
-						Err(_) => { ..current, recents: [], recent_status: "Recent notebooks are unavailable because this browser could not open its storage. You can still try a demo." }
+						Ok(recents) => {
+							..current,
+							recents,
+							recent_status: Home.recent_status(recents),
+						}
+						Err(_) => {
+							..current,
+							recents: [],
+							recent_status: "Recent notebooks are unavailable because this browser could not open its storage. You can still try a demo.",
+						}
 					},
 				),
 			),
@@ -143,8 +186,12 @@ Home := [].{
 		]
 	}
 
-	status : Str, Str, Engine.Signal(Ctx, Str) -> Engine.Elem(Ctx)
-	status = |id, class, message| Html.p_s(
+	status : {
+		id : Str,
+		class : Str,
+		message : Engine.Signal(Ctx, Str),
+	} -> Engine.Elem(Ctx)
+	status = |{ id, class, message }| Html.p_s(
 		message,
 		[
 			Engine.attr("id", id),
@@ -196,7 +243,11 @@ Home := [].{
 								),
 							],
 						),
-						Home.status("open-status", "quiet", model.map(|current| current.open_status)),
+						Home.status({
+							id: "open-status",
+							class: "quiet",
+							message: model.map(|current| current.open_status),
+						}),
 						Html.p("Runs in your browser, with no installation or account required.", "quiet"),
 					],
 				),
@@ -219,7 +270,11 @@ Home := [].{
 			[Engine.attr("aria-labelledby", "recent-heading")],
 			[
 				Landing.recent_heading({}).to_elem(),
-				Home.status("recent-status", "empty", model.map(|current| current.recent_status)),
+				Home.status({
+					id: "recent-status",
+					class: "empty",
+					message: model.map(|current| current.recent_status),
+				}),
 				Engine.element(
 					"ul",
 					[Engine.attr("id", "recents"), Engine.class("recent-list")],
@@ -342,16 +397,16 @@ Home := [].{
 								),
 							],
 						),
-						Home.status(
-							"project-empty",
-							"",
-							project.map(
+						Home.status({
+							id: "project-empty",
+							class: "",
+							message: project.map(
 								|value| match value {
 									ProjectFiles(files) if files.entries.is_empty() => "No notebooks here yet. Create one above and use Save to choose its filename."
 									_ => ""
 								},
 							),
-						),
+						}),
 					],
 				)
 			},
@@ -384,3 +439,6 @@ Home := [].{
 	program = Engine.program_startup({}, Engine.entries({ fallback: Some("/") }, [{ path: "/", route: Home }]), |_| Engine.state(Home.initial, Home.view))
 		.with_ports(Home.registrations)
 }
+
+## An empty recent list directs visitors to create or open a notebook.
+expect Home.recent_status([]) == Home.empty_recents

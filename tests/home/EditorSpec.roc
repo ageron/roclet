@@ -162,10 +162,10 @@ text_test = |{ blocks, sample, text }| {
 	if Editor.decide(5, base * 10 + offset.to_u32_wrap() + 1, 1, 0, 0, 0, mixed) != base * 5 + expected {
 		crash "compiler byte column"
 	}
-	if Editor.column(mixed, base * 5 + 5, False) != base * 5 + 3 {
+	if Editor.column(mixed, { one_based: base * 5 + 5, unit: Utf16Units }) != base * 5 + 3 {
 		crash "split a surrogate pair"
 	}
-	if Editor.column(mixed, U32.highest, True) != (base + 1) * 5 {
+	if Editor.column(mixed, { one_based: U32.highest, unit: Utf8Bytes }) != (base + 1) * 5 {
 		crash "out of range"
 	}
 	indent = " \t".repeat(n)
@@ -173,7 +173,7 @@ text_test = |{ blocks, sample, text }| {
 	if spaces != base * 2 or Editor.indent(indent) != 0 {
 		crash "indentation"
 	}
-	if Editor.decide(4, spaces + 1, spaces, 0, 0, 0, "") != spaces or Editor.home(spaces, spaces) != 0 or Editor.home(0, spaces) != spaces {
+	if Editor.decide(4, spaces + 1, spaces, 0, 0, 0, "") != spaces or Editor.home({ position: spaces, spaces }) != 0 or Editor.home({ position: 0, spaces }) != spaces {
 		crash "smart Home"
 	}
 	if Editor.decide(6, 0, 0, 0, 0, 0, "${text}🙂123_ab9Z") != 5 or Editor.prefix("${text}.12345") != 0 {
@@ -319,6 +319,6 @@ EditorSpec := [].{
 		Bench.workload({ name: "editor-Columns", cases: sizes, setup: column_workload, run: Editor.columns, max_growth: Linear }),
 		Bench.workload({ name: "editor-Home", cases: sizes, setup: |n| " ".repeat(n).concat("x"), run: Editor.indent, max_growth: Linear }),
 		Bench.workload({ name: "editor-Prefix", cases: sizes, setup: |n| "a".repeat(n).concat("!"), run: Editor.prefix, max_growth: Linear }),
-		Bench.workload({ name: "editor-ByteColumn", cases: sizes, setup: |n| "🙂".repeat(n), run: |line| Editor.column(line, U32.highest, True), max_growth: Linear }),
+		Bench.workload({ name: "editor-ByteColumn", cases: sizes, setup: |n| "🙂".repeat(n), run: |line| Editor.column(line, { one_based: U32.highest, unit: Utf8Bytes }), max_growth: Linear }),
 	]
 }

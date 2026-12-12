@@ -1,24 +1,38 @@
 # Snippets only depend on notebook code, input keys and the selected
 # template. Preview DOM, package fetching and CodeMirror stay in the host.
 Snippets := [].{
-	Entry : { id : Str, category : Str, content : Str }
-	Search : { category : Str, words : List(Str), selected : Str, entries : List(Entry) }
+	Template : {
+		id : Str,
+		category : Str,
+		content : Str,
+	}
+	Search : {
+		category : Str,
+		words : List(Str),
+		selected : Str,
+		entries : List(Template),
+	}
 	Matches : { ids : List(Str), selected : Str }
 
 	search : Search -> Matches
 	search = |query| {
 		var $ids = []
-		for item in query.entries {
-			if (query.category == "all" or item.category == query.category) and query.words.all(|word| item.content.contains(word)) {
-				$ids = $ids.append(item.id)
+		for template in query.entries {
+			if (query.category == "all" or template.category == query.category) and query.words.all(|word| template.content.contains(word)) {
+				$ids = $ids.append(template.id)
 			}
 		}
 		{ ids: $ids, selected: if ($ids.contains(query.selected)) query.selected else ($ids.first() ?? "") }
 	}
 
 	# One-based button positions. Zero is the search field or an unhandled key.
-	navigate : Str, U32, U32 -> U32
-	navigate = |key, position, count| {
+	Navigation : {
+		key : Str,
+		position : U32,
+		count : U32,
+	}
+	navigate : Navigation -> U32
+	navigate = |{ key, position, count }| {
 		if (count == 0) return 0
 		match key {
 			"ArrowDown" => position.min(count - 1) + 1
@@ -29,9 +43,25 @@ Snippets := [].{
 		}
 	}
 
-	Dependency : { label : Str, alias : Str, repository : Str, url : Str, modules : List(Str) }
-	Request : { preamble : Str, code : Str, keys : List(Str), parts : List(Str), deps : List(Dependency) }
-	Recipe : { preamble : Str, source : Str, added : List(Str) }
+	Dependency : {
+		label : Str,
+		alias : Str,
+		repository : Str,
+		url : Str,
+		modules : List(Str),
+	}
+	Request : {
+		preamble : Str,
+		code : Str,
+		keys : List(Str),
+		parts : List(Str),
+		deps : List(Dependency),
+	}
+	Recipe : {
+		preamble : Str,
+		source : Str,
+		added : List(Str),
+	}
 
 	# Generate the first free name for each distinct template field. The
 	# template is curated and fixed, while the notebook may contain many
@@ -48,14 +78,16 @@ Snippets := [].{
 		crash "name space exhausted"
 	}
 
-	prepare : Request -> Try(Recipe, Str)
+	Failure : [InvalidHeader, Unavailable(Str), NameTaken(Str)]
+
+	prepare : Request -> Try(Recipe, Failure)
 	prepare = |request| {
 		initial = if (request.preamble == "") "app [main!] {}" else request.preamble
 		header = tokens(initial)
 		var $preamble = if (header.any(|t| t.value == "app")) initial else "app [main!] {}\n${initial}"
 		# Stream notebook tokens into the name set. Only header edits need
 		# an indexed list of token positions.
-		var $used = scan(request.code, Set.empty(), reserve)
+		var $used = scan(request.code, { initial: Set.empty(), visit: reserve })
 		for key in request.keys {
 			$used = $used.insert(key)
 		}
@@ -66,13 +98,20 @@ Snippets := [].{
 		var $added = []
 		var $names = Dict.empty()
 		for dep in request.deps {
-			record = package_record($preamble, dep.repository)?
+			record = package_record({ preamble: $preamble, repository: dep.repository })?
 			var $alias = record.alias
 			if $alias == "" and dep.modules.any(|name| !aliases.contains(name)) {
-				if (dep.url == "") return Err("${dep.label} is unavailable in this distribution.")
+				if (dep.url == "") return Err(Unavailable(dep.label))
 				$alias = unique($used, dep.alias)
 				$used = $used.insert($alias)
-				$preamble = insert_package($preamble, record, $alias, dep.url)
+				$preamble = insert_package(
+					$preamble,
+					{
+						record,
+						alias: $alias,
+						url: dep.url,
+					},
+				)
 				$added = $added.append(dep.label)
 			}
 			for name in dep.modules {
@@ -81,7 +120,7 @@ Snippets := [].{
 						$names = $names.insert(name, existing.local)
 					}
 					_ => {
-						if ($used.contains(name)) return Err("The name ${name} is already used. Rename it before inserting this snippet.")
+						if ($used.contains(name)) return Err(NameTaken(name))
 						$used = $used.insert(name)
 						$names = $names.insert(name, name)
 						$preamble = "${$preamble.trim_end()}\nimport ${$alias}.${name}\n"
@@ -103,7 +142,11 @@ Snippets := [].{
 				$out = $out.append($names.get(part) ?? crash "missing snippet field")
 			}
 		}
-		Ok({ preamble: $preamble, source: Str.join_with($out, ""), added: $added })
+		Ok({
+			preamble: $preamble,
+			source: Str.join_with($out, ""),
+			added: $added,
+		})
 	}
 
 	transform : U32, Str -> Str
@@ -114,51 +157,63 @@ Snippets := [].{
 			Json.to_str(search(query))
 		}
 		51 => {
-			picker : { key : Str, position : U32, count : U32 }
+			picker : Navigation
 			picker = Json.parse(value) ?? crash "invalid navigation request"
-			navigate(picker.key, picker.position, picker.count).to_str()
+			navigate(picker).to_str()
 		}
 		52 => {
 			input : Request
 			input = Json.parse(value) ?? return Json.to_str({ error: "Could not read snippet inputs." })
 			match prepare(input) {
 				Ok(recipe) => Json.to_str(recipe)
-				Err(message) => Json.to_str({ error: message })
+				Err(failure) => {
+					message = match failure {
+						InvalidHeader => "Add a valid app header before inserting this snippet."
+						Unavailable(label) => "${label} is unavailable in this distribution."
+						NameTaken(name) => "The name ${name} is already used. Rename it before inserting this snippet."
+					}
+					Json.to_str({ error: message })
+				}
 			}
 		}
 		_ => crash "unknown snippet query"
 	}
 }
 
-Token : { value : Str, start : U64, end : U64 }
+Token : {
+	value : Str,
+	start : U64,
+	end : U64,
+}
 
-slice : List(U8), U64, U64 -> Str
-slice = |bytes, start, end| Str.from_utf8_lossy(bytes.sublist({ start, len: end - start }))
+slice : List(U8), { start : U64, end : U64 } -> Str
+slice = |bytes, { start, end }| Str.from_utf8(bytes.sublist({ start, len: end - start })) ?? crash "Snippets.slice: token split a UTF-8 scalar"
 
 unquote : Str -> Str
 unquote = |value| {
 	bytes = value.to_utf8()
-	if (bytes.len() < 2) return ""
-	slice(bytes, 1, bytes.len() - 1)
+	if (bytes.len() < 2 or !value.ends_with("\"")) return ""
+	slice(bytes, { start: 1, end: bytes.len() - 1 })
 }
 
-letter : U8 -> Bool
-letter = |b| (b >= 'A' and b <= 'Z') or (b >= 'a' and b <= 'z') or b == '_'
+is_identifier_start : U8 -> Bool
+is_identifier_start = |b| (b >= 'A' and b <= 'Z') or (b >= 'a' and b <= 'z') or b == '_'
 
 reserve : Set(Str), Token -> Set(Str)
 reserve = |used, token| {
 	if (token.value.starts_with("\"")) return used.insert(unquote(token.value))
-	if (!letter(token.value.to_utf8().first() ?? 0) or token.value.ends_with("!")) return used
+	first = token.value.to_utf8().first() ?? return used
+	if (!is_identifier_start(first) or token.value.ends_with("!")) return used
 	used.insert(token.value)
 }
 
 tokens : Str -> List(Token)
-tokens = |value| scan(value, [], |out, token| out.append(token))
+tokens = |value| scan(value, { initial: [], visit: |out, token| out.append(token) })
 
 # Only the app record, aliases, existing identifiers and quoted widget keys
 # matter. Escaped quotes, comments and braces in strings are never delimiters.
-scan : Str, a, (a, Token -> a) -> a
-scan = |value, initial, visit| {
+scan : Str, { initial : a, visit : (a, Token -> a) } -> a
+scan = |value, { initial, visit }| {
 	bytes = value.to_utf8()
 	var $out = initial
 	var $at = 0.U64
@@ -167,34 +222,34 @@ scan = |value, initial, visit| {
 		first = bytes.get($at) ?? crash "missing byte"
 		$at = $at + 1
 		if first == '#' {
-			while $at < bytes.len() and (bytes.get($at) ?? 0) != 10 {
+			while $at < bytes.len() and (bytes.get($at) ?? crash "Snippets.scan: offset outside source") != '\n' {
 				$at = $at + 1
 			}
 		} else if first > 32 {
-			if first == 34 {
+			if first == '"' {
 				var $quoted = True
 				while $quoted and $at < bytes.len() {
-					b = bytes.get($at) ?? 0
+					b = bytes.get($at) ?? crash "Snippets.scan: offset outside source"
 					$at = $at + 1
-					if b == 92 and $at < bytes.len() {
+					if b == '\\' and $at < bytes.len() {
 						$at = $at + 1
 					}
-					if b == 34 {
+					if b == '"' {
 						$quoted = False
 					}
 				}
-			} else if letter(first) {
+			} else if is_identifier_start(first) {
 				var $more = True
 				while $more and $at < bytes.len() {
-					b = bytes.get($at) ?? 0
-					$more = letter(b) or (b >= '0' and b <= '9') or b == '!'
+					b = bytes.get($at) ?? crash "Snippets.scan: offset outside source"
+					$more = is_identifier_start(b) or (b >= '0' and b <= '9') or b == '!'
 					if $more {
 						$at = $at + 1
 					}
 				}
 			}
 			if first < 128 {
-				$out = visit($out, { start, end: $at, value: slice(bytes, start, $at) })
+				$out = visit($out, { start, end: $at, value: slice(bytes, { start, end: $at }) })
 			}
 		}
 	}
@@ -223,10 +278,14 @@ read_imports = |preamble| {
 	$aliases
 }
 
-Record : { start : U64, end : U64, alias : Str }
+PackageRecord : {
+	start : U64,
+	end : U64,
+	alias : Str,
+}
 
-package_record : Str, Str -> Try(Record, Str)
-package_record = |preamble, repository| {
+package_record : { preamble : Str, repository : Str } -> Try(PackageRecord, [InvalidHeader])
+package_record = |{ preamble, repository }| {
 	var $app = False
 	var $depth = 0.U64
 	var $start = 0.U64
@@ -246,24 +305,65 @@ package_record = |preamble, repository| {
 			if ($depth == 0) return Ok({ start: $start, end: t.start, alias: $alias })
 		} else if $depth == 1 and t.value == ":" and i > 0 and $alias == "" {
 			before = items.get(i - 1) ?? crash "missing package key"
-			after = items.get(i + 1) ?? return Err("Add a valid app header before inserting this snippet.")
+			after = items.get(i + 1) ?? return Err(InvalidHeader)
 			if after.value.starts_with("\"") and after.value.contains("github.com/${repository}/") {
 				$alias = before.value
 			}
 		}
 	}
-	Err("Add a valid app header before inserting this snippet.")
+	Err(InvalidHeader)
 }
 
-insert_package : Str, Record, Str, Str -> Str
-insert_package = |preamble, record, alias, url| {
+insert_package : Str,
+{
+	record : PackageRecord,
+	alias : Str,
+	url : Str,
+} -> Str
+insert_package = |preamble, { record, alias, url }| {
 	bytes = preamble.to_utf8()
-	lead = slice(bytes, 0, record.start)
-	body = slice(bytes, record.start, record.end)
-	tail = slice(bytes, record.end, bytes.len())
+	lead = slice(bytes, { start: 0, end: record.start })
+	body = slice(bytes, { start: record.start, end: record.end })
+	tail = slice(bytes, { start: record.end, end: bytes.len() })
 	existing = if (body.trim() == "") "" else match body.split_first("\n") {
 		Ok(line) if line.before.trim() == "" => "${line.after.trim_end()}\n"
 		_ => "    ${body.trim()}\n"
 	}
 	"${lead}\n    ${alias}: \"${url}\",\n${existing}${tail}"
+}
+
+## A broken app header keeps its own failure even if the package is unavailable.
+expect package_record({ preamble: "app [main!] {", repository: "owner/repo" }) == Err(InvalidHeader)
+
+## An unavailable dependency produces an error object with the package name.
+expect {
+	request : Snippets.Request
+	request = {
+		preamble: "",
+		code: "",
+		keys: [],
+		parts: [],
+		deps: [
+			{
+				label: "Display",
+				alias: "display",
+				repository: "owner/repo",
+				url: "",
+				modules: ["Display"],
+			},
+		],
+	}
+	Snippets.transform(52, Json.to_str(request)) == Json.to_str({ error: "Display is unavailable in this distribution." })
+}
+
+## An unfinished string with a multibyte scalar does not reserve a partial key.
+expect {
+	recipe = Snippets.prepare({
+		preamble: "",
+		code: "\"cat猫",
+		keys: [],
+		parts: ["", "cat"],
+		deps: [],
+	})?
+	recipe.source == "cat"
 }

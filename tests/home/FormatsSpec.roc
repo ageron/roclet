@@ -64,23 +64,23 @@ views = |source| {
 		crash "Markdown edits must keep context and invalidate the Roc view"
 	}
 	invalid = { ..reply, status: "diagnostic", has_source: False, diagnostics: [{ title: "invalid", message: source }] }
-	failed = Formats.completed(updated, Convert, invalid)
+	failed = Formats.completed(updated, { action: Convert, reply: invalid })
 	if failed.view != updated.view or !failed.output.ends_with("invalid: ${source}") {
 		crash "a failed conversion replaced the editable view"
 	}
 	reopened = Formats.reinterpret(converted, "roc")
-	if reopened.view.context != Plain or reopened.alternate != None {
+	if reopened.view.context != Plain or reopened.alternate != NoAlternate {
 		crash "reinterpreting text resurrected an older view"
 	}
 	preview = Formats.perform(updated, Preview)
-	if request(preview).target != "roc" or Formats.completed(preview, Preview, reply).generated != reply.source {
+	if request(preview).target != "roc" or Formats.completed(preview, { action: Preview, reply }).generated != reply.source {
 		crash "preview should emit runnable Roc"
 	}
 	save = Formats.perform(updated, Save)
-	if request(save).target != "markdown" or Formats.completed(save, Save, reply).download.last() != Posted({ filename: "notebook.md", source: reply.source }) {
+	if request(save).target != "markdown" or Formats.completed(save, { action: Save, reply }).download.last() != Posted({ filename: "notebook.md", source: reply.source }) {
 		crash "save should export the current format"
 	}
-	if Formats.completed(save, Save, invalid).download.last() != Unposted {
+	if Formats.completed(save, { action: Save, reply: invalid }).download.last() != Unposted {
 		crash "missing source must not trigger a download"
 	}
 	Fuzz.keep

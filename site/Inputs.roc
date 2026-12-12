@@ -1,13 +1,19 @@
 ## User controls and generated InputValues source.
 Inputs := [].{
-	finite : F64 -> Bool
-	finite = |n| !n.is_nan() and !n.is_infinite()
+	is_finite : F64 -> Bool
+	is_finite = |n| !n.is_nan() and !n.is_infinite()
 
-	accept : F64, F64, F64, F64, F64 -> U32
-	accept = |low, high, step, initial, value| {
-		if (!(finite(low) and finite(high) and finite(step) and finite(initial) and finite(value))) return 0
-		if (low >= high or step <= 0 or initial < low or initial > high or value < low or value > high) return 0
-		1
+	accept : {
+		low : F64,
+		high : F64,
+		step : F64,
+		initial : F64,
+		value : F64,
+	} -> [Accepted, Rejected]
+	accept = |{ low, high, step, initial, value }| {
+		if (!(is_finite(low) and is_finite(high) and is_finite(step) and is_finite(initial) and is_finite(value))) return Rejected
+		if (low >= high or step <= 0 or initial < low or initial > high or value < low or value > high) return Rejected
+		Accepted
 	}
 
 	## Each line contains one validated ASCII key and its finite decimal
@@ -18,7 +24,7 @@ Inputs := [].{
 		param = if (lines.is_empty()) "_key" else "key"
 		# Reserve the header, the key/value bytes and the syntax for each
 		# conditional, including its closing brace. No geometric reallocations.
-		var $body = Str.with_capacity(96 + entries.to_utf8().len() + 32 * lines.len())
+		var $body = Str.with_capacity(96 + entries.count_utf8_bytes() + 32 * lines.len())
 		$body = $body.concat("InputValues := [].{\n    get : Str, F64 -> F64\n    get = |${param}, default| ")
 		for line in lines {
 			pair = line.split_first("=") ?? crash "invalid InputValues entry"
@@ -27,3 +33,6 @@ Inputs := [].{
 		$body.concat("default").concat(" }".repeat(lines.len())).concat("\n}\n")
 	}
 }
+
+## With no controls the generated module returns the caller's default.
+expect Inputs.source("") == "InputValues := [].{\n    get : Str, F64 -> F64\n    get = |_key, default| default\n}\n"

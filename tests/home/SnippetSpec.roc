@@ -47,15 +47,31 @@ picker_test : U64 -> Fuzz.Outcome
 picker_test = |seed| {
 	count = (seed % 1024).to_u32_wrap()
 	position = ((seed // 1024) % (count.to_u64() + 1)).to_u32_wrap()
-	down = Snippets.navigate("ArrowDown", position, count)
-	up = Snippets.navigate("ArrowUp", position, count)
+	down = Snippets.navigate({
+		key: "ArrowDown",
+		position,
+		count,
+	})
+	up = Snippets.navigate({
+		key: "ArrowUp",
+		position,
+		count,
+	})
 	if down != (position + 1).min(count) or up > count {
 		crash "keyboard escaped list"
 	}
 	if position > 1 and up != position - 1 {
 		crash "arrow skipped an item"
 	}
-	if Snippets.navigate("End", position, count) != count or Snippets.navigate("Enter", position, count) != 0 {
+	if Snippets.navigate({
+		key: "End",
+		position,
+		count,
+	}) != count or Snippets.navigate({
+		key: "Enter",
+		position,
+		count,
+	}) != 0 {
 		crash "picker key mapping"
 	}
 	entries = [

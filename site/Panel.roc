@@ -6,8 +6,8 @@ Panel := [].{
 	## The browser owns the editor and display handles for a cell. A paint
 	## passes only facts about those handles. Return one word per row so DOM
 	## updates never need to call back into Roc for individual cells.
-	bit : U32, U32 -> Bool
-	bit = |bits, mask| bits.bitwise_and(mask) != 0
+	has_bit : { bits : U32, mask : U32 } -> Bool
+	has_bit = |{ bits, mask }| bits.bitwise_and(mask) != 0
 
 	flag : Bool, U32 -> U32
 	flag = |value, mask| if (value) mask else 0
@@ -21,9 +21,14 @@ Panel := [].{
 		_ => crash "unknown panel mode"
 	}
 
-	Selection : { mode : Mode, first : U32, past : U32, focus : U32 }
-	member : Selection, U32 -> Bool
-	member = |selected, row| selected.mode != Inactive and row >= selected.first and row < selected.past
+	Selection : {
+		mode : Mode,
+		first : U32,
+		past : U32,
+		focus : U32,
+	}
+	is_member : Selection, U32 -> Bool
+	is_member = |selected, row| selected.mode != Inactive and row >= selected.first and row < selected.past
 
 	## Editable positions are zero-based. Focus follows Cells.select and is
 	## one-based so a missing key can be represented by zero. A group command
@@ -34,7 +39,7 @@ Panel := [].{
 		width = selected.past - selected.first
 		var $all_collapsed = True
 		for i in selected.first.to_u64().until(selected.past.to_u64()) {
-			if !bit(cells.get(i) ?? 0, 2) {
+			if !has_bit({ bits: cells.get(i) ?? crash "Panel.cards: selection outside cells", mask: 2 }) {
 				$all_collapsed = False
 				break
 			}
@@ -43,11 +48,11 @@ Panel := [].{
 		$rows = $rows.append(width).append(flag($all_collapsed, 1))
 		var $position = 0.U32
 		for cell in cells {
-			markdown = bit(cell, 1)
-			active = member(selected, $position)
+			markdown = has_bit({ bits: cell, mask: 1 })
+			active = is_member(selected, $position)
 			focused = $position + 1 == selected.focus
 			editing = active and selected.mode == Editing
-			collapsed = bit(cell, 2) and !editing
+			collapsed = has_bit({ bits: cell, mask: 2 }) and !editing
 			group = active and width > 1
 			first = if (group) selected.first else $position
 			past = if (group) selected.past else $position + 1
@@ -68,8 +73,12 @@ Panel := [].{
 	## a provisional result. A slider must never jump back to a previous input
 	## just because an older automatic evaluation finished during a drag.
 	Observation : [Clear, Retain, Current, Preview]
-	observation : Bool, Bool, Bool -> Observation
-	observation = |present, cleared, preview| {
+	observation : {
+		present : Bool,
+		cleared : Bool,
+		preview : Bool,
+	} -> Observation
+	observation = |{ present, cleared, preview }| {
 		if (present) return if (preview) Preview else Current
 		if (cleared) Clear else Retain
 	}
@@ -103,26 +112,38 @@ Panel := [].{
 				+ flag(transcript, 4) + flag(run.source, 8) + flag(run.source and run.status == Ok, 16),
 		)
 		for cell in cells {
-			if !bit(cell, 1) {
+			if !has_bit({ bits: cell, mask: 1 }) {
 				# Markdown has no executable observations. Render parser events
 				# first, falling back to literal source until they are ready.
-				$rows = $rows.append(if (bit(cell, 2048)) 4096 else flag(bit(cell, 1024), 2048))
+				$rows = $rows.append(if (has_bit({ bits: cell, mask: 2048 })) 4096 else flag(has_bit({ bits: cell, mask: 1024 }), 2048))
 			} else {
-				removed = evaluated and !bit(cell, 2)
-				value = readable and bit(cell, 4)
-				interactive = bit(cell, 8)
-				error = bit(cell, 64)
-				display = if (value and interactive and run.preview) Retain else observation(value, removed, run.preview)
-				tests = observation(bit(cell, 16), evaluated, run.preview)
-				debug = observation(transcript and bit(cell, 32), value or removed, run.preview)
-				empty = display == Clear or (display == Retain and !bit(cell, 128))
-				no_debug = debug == Clear or (debug == Retain and !bit(cell, 256))
-				import_debug = no_debug and (run.preview or !run.evaluation) and bit(cell, 8192)
+				removed = evaluated and !has_bit({ bits: cell, mask: 2 })
+				value = readable and has_bit({ bits: cell, mask: 4 })
+				interactive = has_bit({ bits: cell, mask: 8 })
+				error = has_bit({ bits: cell, mask: 64 })
+				display = if (value and interactive and run.preview) Retain else observation({
+					present: value,
+					cleared: removed,
+					preview: run.preview,
+				})
+				tests = observation({
+					present: has_bit({ bits: cell, mask: 16 }),
+					cleared: evaluated,
+					preview: run.preview,
+				})
+				debug = observation({
+					present: transcript and has_bit({ bits: cell, mask: 32 }),
+					cleared: value or removed,
+					preview: run.preview,
+				})
+				empty = display == Clear or (display == Retain and !has_bit({ bits: cell, mask: 128 }))
+				no_debug = debug == Clear or (debug == Retain and !has_bit({ bits: cell, mask: 256 }))
+				import_debug = no_debug and (run.preview or !run.evaluation) and has_bit({ bits: cell, mask: 8192 })
 				$rows = $rows.append(
 					code(display) + 4 * code(tests) + 16 * code(debug)
 						+ flag(empty and diagnostics and run.status == Diagnostic, 64)
-						+ flag(diagnostics and error, 128) + flag(empty and bit(cell, 512), 256)
-						+ flag(import_debug, 512) + flag(empty and bit(cell, 4096), 1024)
+						+ flag(diagnostics and error, 128) + flag(empty and has_bit({ bits: cell, mask: 512 }), 256)
+						+ flag(import_debug, 512) + flag(empty and has_bit({ bits: cell, mask: 4096 }), 1024)
 						+ flag(error, 8192),
 				)
 			}
@@ -132,8 +153,12 @@ Panel := [].{
 
 	## Return a permutation of surviving physical cells and the one-based
 	## editable position to focus after deletion. Generated rows survive.
-	remove : U32, U32, List(U32) -> List(U32)
-	remove = |first, width, cells| {
+	remove : {
+		first : U32,
+		width : U32,
+		cells : List(U32),
+	} -> List(U32)
+	remove = |{ first, width, cells }| {
 		var $order = List.with_capacity(cells.len() + 1).append(0)
 		var $position = 0.U32
 		var $index = 0.U32
@@ -152,8 +177,15 @@ Panel := [].{
 
 	## Each run resolves its focus change first. Insertions invalidate the
 	## rendered Markdown, which must then be parsed again.
-	run_cell : U32, U32, Bool, Bool, Bool, Bool -> List(U32)
-	run_cell = |position, count, markdown, advance, insert, rendered| {
+	run_cell : {
+		position : U32,
+		count : U32,
+		markdown : Bool,
+		advance : Bool,
+		insert : Bool,
+		rendered : Bool,
+	} -> List(U32)
+	run_cell = |{ position, count, markdown, advance, insert, rendered }| {
 		if (position == 0 or position > count) return []
 		add = insert or (advance and position == count)
 		focus = if (add) 0 else if (advance) position + 1 else if (markdown) position else 0
@@ -165,7 +197,15 @@ Panel := [].{
 	## never need to be serialized to render the notebook.
 	dispatch : List(U32) -> List(U32)
 	dispatch = |args| match args {
-		[0, state, first, past, focus, .. as rows] => cards({ mode: mode(state), first, past, focus }, rows)
+		[0, state, first, past, focus, .. as rows] => cards(
+			{
+				mode: mode(state),
+				first,
+				past,
+				focus,
+			},
+			rows,
+		)
 		[1, preview, deferred, status_code, graph, evaluation, checked, values, source, .. as rows] => results(
 			{
 				preview: preview == 1,
@@ -184,12 +224,33 @@ Panel := [].{
 			},
 			rows,
 		)
-		[2, first, width, .. as rows] => remove(first, width, rows)
-		[3, position, count, markdown, advance, insert, rendered] => run_cell(position, count, markdown == 1, advance == 1, insert == 1, rendered == 1)
+		[2, first, width, .. as rows] => remove({
+			first,
+			width,
+			cells: rows,
+		})
+		[3, position, count, markdown, advance, insert, rendered] => run_cell({
+			position,
+			count,
+			markdown: markdown == 1,
+			advance: advance == 1,
+			insert: insert == 1,
+			rendered: rendered == 1,
+		})
 		[4, state, first, past, position] => {
 			if (position == 0) return [0, 0]
 			index = position - 1
-			if (member({ mode: mode(state), first, past, focus: 0 }, index)) [first, past] else [index, position]
+			if (
+				is_member(
+					{
+						mode: mode(state),
+						first,
+						past,
+						focus: 0,
+					},
+					index,
+				)
+			) [first, past] else [index, position]
 		}
 		[5, state, loading, notebook, inside, native, paste, selected, text] => {
 			if (mode(state) != Selected or loading == 1 or notebook == 0 or inside == 0 or native == 1) return [0]
@@ -209,9 +270,27 @@ Panel := [].{
 	## Structural edits carry only the affected sources and final parser
 	## spans. A single request handles the entire merge. Preserve definitions,
 	## syntax errors and the final cell's expression verbatim.
-	Part : { source : Str, errors : Bool, last : Str, start : U64, end : U64 }
-	EditRequest : { event : Str, target : Str, at : U64, kind : Str, collapsed : Bool, parts : List(Part) }
-	Patch : { kind : Str, collapsed : Bool, source : Str, tail : List(Str) }
+	Part : {
+		source : Str,
+		errors : Bool,
+		last : Str,
+		start : U64,
+		end : U64,
+	}
+	EditRequest : {
+		event : Str,
+		target : Str,
+		at : U64,
+		kind : Str,
+		collapsed : Bool,
+		parts : List(Part),
+	}
+	Patch : {
+		kind : Str,
+		collapsed : Bool,
+		source : Str,
+		tail : List(Str),
+	}
 
 	comment : Part -> Str
 	comment = |part| {
@@ -222,12 +301,13 @@ Panel := [].{
 		value = Str.from_utf8(bytes.sublist({ start: part.start, len: part.end - part.start })) ?? return part.source
 		after = Str.from_utf8(bytes.drop_first(part.end)) ?? return part.source
 		lines = value.split_on("\n").map(|line| "# ${line}")
-		before.concat(Str.join_with(lines, "\n")).concat(after)
+		commented = Str.join_with(lines, "\n")
+		"${before}${commented}${after}"
 	}
 
 	## CodeMirror cursor offsets count UTF-16 units. If an offset happens
 	## to fall inside a surrogate pair, split before the scalar.
-	split : Str, U64 -> (Str, Str)
+	split : Str, U64 -> { head : Str, tail : Str }
 	split = |source, at| {
 		bytes = source.to_utf8()
 		var $units = 0.U64
@@ -237,21 +317,22 @@ Panel := [].{
 				if $units > at {
 					before = Str.from_utf8(bytes.take_first(index)) ?? crash "invalid split"
 					after = Str.from_utf8(bytes.drop_first(index)) ?? crash "invalid split"
-					return (before, after)
+					return { head: before, tail: after }
 				}
 			}
 		}
-		(source, "")
+		{ head: source, tail: "" }
 	}
 
 	Kind : [Code, Markdown]
+	EditError : [EmptySelection, GeneratedCell, UnsupportedEdit]
 	Change : [Retype(Kind), Split(U64), Merge]
 
-	kind_of : Str -> Try(Kind, Str)
+	kind_of : Str -> Try(Kind, [UnsupportedEdit])
 	kind_of = |name| match name {
 		"code" => Ok(Code)
 		"markdown" => Ok(Markdown)
-		_ => Err("Unsupported cell edit.")
+		_ => Err(UnsupportedEdit)
 	}
 
 	kind_name : Kind -> Str
@@ -262,23 +343,28 @@ Panel := [].{
 
 	# Decode names only at the JSON boundary. Each edit then carries just
 	# the arguments it needs, and there is always a first editable cell.
-	edit : EditRequest -> Try(Patch, Str)
+	edit : EditRequest -> Try(Patch, EditError)
 	edit = |request| {
-		first = request.parts.first() ?? return Err("Choose a cell to edit.")
-		kind = kind_of(request.kind) ?? return Err("Generated cells cannot be edited.")
+		first = request.parts.first() ?? return Err(EmptySelection)
+		kind = kind_of(request.kind) ?? return Err(GeneratedCell)
 		change : Change
 		change = match request.event {
 			"kind" => Retype(kind_of(request.target)?)
 			"split" => Split(request.at)
 			"merge" => Merge
-			_ => return Err("Unsupported cell edit.")
+			_ => return Err(UnsupportedEdit)
 		}
 		base : Patch
-		base = { kind: kind_name(kind), collapsed: request.collapsed, source: first.source, tail: [] }
+		base = {
+			kind: kind_name(kind),
+			collapsed: request.collapsed,
+			source: first.source,
+			tail: [],
+		}
 		match change {
 			Retype(target) => Ok({ ..base, kind: kind_name(target), collapsed: False })
 			Split(at) => {
-				(head, tail) = split(first.source, at)
+				{ head, tail } = split(first.source, at)
 				Ok({ ..base, source: head, tail: [tail] })
 			}
 			Merge => {
@@ -292,18 +378,27 @@ Panel := [].{
 		}
 	}
 
-	Status : { text : Str, error : Bool, updating : Bool }
+	Status : {
+		text : Str,
+		error : Bool,
+		updating : Bool,
+	}
 
-	status : Str, Bool, Bool -> Status
-	status = |raw, deferred, auto| {
+	status : Str, { deferred : Bool, auto : Bool } -> Status
+	status = |raw, { deferred, auto }| {
 		pending = deferred and (raw.starts_with("Needs attention") or raw.starts_with("Run failed · no current results"))
 		text = if (pending) "Editing · results pending" else raw
 		updating = raw.starts_with("Saving before evaluation") or raw.starts_with("Running") or (auto and raw.starts_with("Changed"))
 		{ text, updating, error: Workbench.transform(3, text) != "" }
 	}
 
-	selection : Bool, Bool, Bool, Str -> Str
-	selection = |active, notebook, editing, count| {
+	selection : {
+		active : Bool,
+		notebook : Bool,
+		editing : Bool,
+		count : Str,
+	} -> Str
+	selection = |{ active, notebook, editing, count }| {
 		if (!active or !notebook) return ""
 		if (editing) return "Editing · Esc to select cell"
 		match count {
@@ -315,8 +410,8 @@ Panel := [].{
 
 	## A slider event marks old observations immediately but coalesces the
 	## expensive repaint. Text edits must clear previous diagnostics now.
-	refresh : Str, Bool, Bool -> Str
-	refresh = |reason, has_result, automatic| match reason {
+	refresh : Str, { has_result : Bool, automatic : Bool } -> Str
+	refresh = |reason, { has_result, automatic }| match reason {
 		"input" => "invalidate"
 		"preview" | "result" | "edit" | "diagnostics" => "render"
 		"status" if !has_result => if (automatic) "defer" else "render"
@@ -330,7 +425,7 @@ Panel := [].{
 		first = op.bitwise_and(1) != 0
 		second = op.bitwise_and(2) != 0
 		if op < 64 {
-			s = status(value, first, second)
+			s = status(value, { deferred: first, auto: second })
 			error = if (s.error) "1" else "0"
 			updating = if (s.updating) "1" else "0"
 			return "${error}${updating}${s.text}"
@@ -346,7 +441,7 @@ Panel := [].{
 				action = if (first) "cut" else "copied"
 				"${value} ${unit} ${action}"
 			}
-			68 | 69 | 70 | 71 => refresh(value, first, second)
+			68 | 69 | 70 | 71 => refresh(value, { has_result: first, automatic: second })
 			80 | 81 => {
 				title = if (first) "From an earlier run. Updating…" else "From an earlier run. Awaiting an update."
 				state = if (first) "updating" else "awaiting update"
@@ -363,10 +458,47 @@ Panel := [].{
 				request = Json.parse(value) ?? return Json.to_str({ error: "Could not read the selected cells." })
 				match edit(request) {
 					Ok(patch) => Json.to_str(patch)
-					Err(message) => Json.to_str({ error: message })
+					Err(failure) => {
+						message = match failure {
+							EmptySelection => "Choose a cell to edit."
+							GeneratedCell => "Generated cells cannot be edited."
+							UnsupportedEdit => "Unsupported cell edit."
+						}
+						Json.to_str({ error: message })
+					}
 				}
 			}
-			_ => selection(first, second, op.bitwise_and(4) != 0, value)
+			_ => selection({
+				active: first,
+				notebook: second,
+				editing: op.bitwise_and(4) != 0,
+				count: value,
+			})
 		}
 	}
 }
+
+## Generated cell edits report an error object the browser can read.
+expect {
+	request : Panel.EditRequest
+	request = {
+		event: "split",
+		target: "",
+		at: 0,
+		kind: "generated",
+		collapsed: False,
+		parts: [
+			{
+				source: "",
+				last: "",
+				start: 0,
+				end: 0,
+				errors: False,
+			},
+		],
+	}
+	Panel.transform(86, Json.to_str(request)) == Json.to_str({ error: "Generated cells cannot be edited." })
+}
+
+## Splitting inside a UTF-16 surrogate pair keeps the whole scalar on the right.
+expect Panel.split("a🙂b", 2) == { head: "a", tail: "🙂b" }

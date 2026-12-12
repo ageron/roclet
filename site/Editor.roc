@@ -4,7 +4,13 @@ Editor := [].{
 	Motion : [Line, Page, Edge]
 	Route : [Cross, Collapse, Within(Motion)]
 
-	route : Motion, { extend : Bool, ranges : U32, empty : Bool, boundary : Bool } -> Route
+	route : Motion,
+	{
+		extend : Bool,
+		ranges : U32,
+		empty : Bool,
+		boundary : Bool,
+	} -> Route
 	route = |motion, selection| {
 		if !selection.extend {
 			if (!selection.empty) return Collapse
@@ -15,8 +21,8 @@ Editor := [].{
 
 	# Page and edge selections include the boundary line, while Shift+Arrow
 	# keeps its horizontal goal even when it reaches the same line.
-	include_boundary : Motion, Bool, Bool -> Bool
-	include_boundary = |motion, extend, boundary| motion != Line and extend and boundary
+	is_boundary_included : Motion, { extend : Bool, boundary : Bool } -> Bool
+	is_boundary_included = |motion, { extend, boundary }| motion != Line and extend and boundary
 
 	## Offscreen CodeMirror line. Resolve every cursor in one forward pass.
 	## The host supplies ascending visual goals, then UTF-16 cluster ends
@@ -32,7 +38,7 @@ Editor := [].{
 			for word in data.take_first(count.to_u64()) {
 				goal = word.to_u64()
 				while $column < goal and $next < data.len() {
-					cluster = data.get($next) ?? crash "missing cluster"
+					cluster = data.get($next) ?? crash "Editor.columns: missing cluster"
 					$next = $next + 1
 					$offset = cluster // 2
 					$column = $column + (if (cluster % 2 == 0) 1 else tab.to_u64() - $column % tab.to_u64())
@@ -41,26 +47,26 @@ Editor := [].{
 			}
 			$result
 		}
-		_ => []
+		_ => crash "Editor.columns: invalid tab width or goal count"
 	}
 
 	indent : Str -> U32
 	indent = |text| {
 		var $spaces = 0.U32
 		for byte in text.to_utf8() {
-			if (byte != 9 and byte != 32) return $spaces
+			if (byte != '\t' and byte != ' ') return $spaces
 			$spaces = $spaces + 1
 		}
 		0
 	}
 
-	home : U32, U32 -> U32
-	home = |position, spaces| if (position == 0 or position > spaces) spaces else 0
+	home : { position : U32, spaces : U32 } -> U32
+	home = |{ position, spaces }| if (position == 0 or position > spaces) spaces else 0
 
 	# Compiler locations are one-based byte columns. CodeMirror positions
 	# count UTF-16 code units. Snap partial byte offsets to the scalar start.
-	column : Str, U32, Bool -> U32
-	column = |text, one_based, bytes| {
+	column : Str, { one_based : U32, unit : [Utf8Bytes, Utf16Units] } -> U32
+	column = |text, { one_based, unit }| {
 		if (one_based <= 1) return 0
 		limit = one_based - 1
 		var $units = 0.U32
@@ -70,7 +76,7 @@ Editor := [].{
 				width = if (byte < 128) 1 else if (byte < 224) 2 else if (byte < 240) 3 else 4
 				next = $units + (if (width == 4) 2 else 1)
 				$offset = $offset + width
-				if ((if (bytes) $offset else next) > limit) return $units
+				if ((if (unit == Utf8Bytes) $offset else next) > limit) return $units
 				$units = next
 			}
 		}
@@ -83,8 +89,8 @@ Editor := [].{
 	prefix = |before| {
 		var $size = 0.U32
 		for byte in before.to_utf8() {
-			letter = (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122) or byte == 95
-			digit = byte >= 48 and byte <= 57
+			letter = (byte >= 'A' and byte <= 'Z') or (byte >= 'a' and byte <= 'z') or byte == '_'
+			digit = byte >= '0' and byte <= '9'
 			$size = if (letter or (digit and $size > 0)) $size + 1 else 0
 		}
 		$size
@@ -92,7 +98,13 @@ Editor := [].{
 
 	Key : [Request, Previous, Next, Accept, Dismiss, Refresh]
 	Menu : [Pass, Offer, Close, Insert, Select(U32)]
-	completion : Key, { count : U32, index : U32, code : Bool, ranges : U32 } -> Menu
+	completion : Key,
+	{
+		count : U32,
+		index : U32,
+		code : Bool,
+		ranges : U32,
+	} -> Menu
 	completion = |key, menu| {
 		open = menu.count > 0 and menu.index < menu.count
 		if key == Request or (open and key == Refresh) {
@@ -111,8 +123,13 @@ Editor := [].{
 
 	# A later document, a newer selection or IME composition makes a
 	# deferred cursor correction obsolete, even if the view still has focus.
-	can_correct : { focused : Bool, same_doc : Bool, same_selection : Bool, composing : Bool } -> Bool
-	can_correct = |view| view.focused and view.same_doc and view.same_selection and !view.composing
+	is_correction_current : {
+		focused : Bool,
+		same_doc : Bool,
+		same_selection : Bool,
+		composing : Bool,
+	} -> Bool
+	is_correction_current = |view| view.focused and view.same_doc and view.same_selection and !view.composing
 
 	# Capture-phase commands take precedence over CodeMirror only when the
 	# panel owns that shortcut. Inputs, buttons and open menus retain native
@@ -242,8 +259,8 @@ Editor := [].{
 		Help => 25
 	}
 
-	flag : U32, U32 -> Bool
-	flag = |word, mask| word.bitwise_and(mask) != 0
+	has_bit : { word : U32, mask : U32 } -> Bool
+	has_bit = |{ word, mask }| word.bitwise_and(mask) != 0
 
 	# Synchronous browser ABI. Geometry stays in CodeMirror, so a navigation
 	# call requires only scalar arguments. Only text queries send one line.
@@ -256,10 +273,10 @@ Editor := [].{
 			Collapse => 3
 			Cross => 4
 		}
-		2 => if (include_boundary(motion_of(a), b != 0, c != 0)) 1 else 0
+		2 => if (is_boundary_included(motion_of(a), { extend: b != 0, boundary: c != 0 })) 1 else 0
 		3 => indent(text)
-		4 => home(a, b)
-		5 => column(text, a, b != 0)
+		4 => home({ position: a, spaces: b })
+		5 => column(text, { one_based: a, unit: if (b != 0) Utf8Bytes else Utf16Units })
 		6 => prefix(text)
 		7 => match completion(key_of(a), { count: b, index: c, code: d != 0, ranges: e }) {
 			Pass => 0
@@ -268,33 +285,40 @@ Editor := [].{
 			Insert => 3
 			Select(index) => 4 + index
 		}
-		8 => if (can_correct({ focused: a != 0, same_doc: b != 0, same_selection: c != 0, composing: d != 0 })) 1 else 0
+		8 => if (
+			is_correction_current({
+				focused: a != 0,
+				same_doc: b != 0,
+				same_selection: c != 0,
+				composing: d != 0,
+			})
+		) 1 else 0
 		9 => shortcut_code(
 			shortcut(
 				text,
 				{
-					modified: flag(a, 1),
-					shift: flag(a, 2),
-					alt: flag(a, 4),
-					composing: flag(a, 8),
+					modified: has_bit({ word: a, mask: 1 }),
+					shift: has_bit({ word: a, mask: 2 }),
+					alt: has_bit({ word: a, mask: 4 }),
+					composing: has_bit({ word: a, mask: 8 }),
 					editor: match b {
 						1 => Cell
 						2 => Source
 						3 => Header
 						_ => None
 					},
-					notebook: flag(c, 1),
-					card: flag(c, 2),
-					native: flag(c, 4),
-					text: flag(c, 8),
-					summary: flag(c, 16),
-					find_bar: flag(c, 32),
-					search: flag(c, 64),
-					cells: flag(d, 1),
-					has_cells: flag(d, 2),
-					first: flag(d, 4),
-					find_open: flag(d, 8),
-					completion_open: flag(d, 16),
+					notebook: has_bit({ word: c, mask: 1 }),
+					card: has_bit({ word: c, mask: 2 }),
+					native: has_bit({ word: c, mask: 4 }),
+					text: has_bit({ word: c, mask: 8 }),
+					summary: has_bit({ word: c, mask: 16 }),
+					find_bar: has_bit({ word: c, mask: 32 }),
+					search: has_bit({ word: c, mask: 64 }),
+					cells: has_bit({ word: d, mask: 1 }),
+					has_cells: has_bit({ word: d, mask: 2 }),
+					first: has_bit({ word: d, mask: 4 }),
+					find_open: has_bit({ word: d, mask: 8 }),
+					completion_open: has_bit({ word: d, mask: 16 }),
 				},
 			),
 		)
@@ -318,3 +342,9 @@ Editor := [].{
 		_ => Refresh
 	}
 }
+
+## A byte position inside a scalar snaps to its first UTF-16 unit.
+expect Editor.column("a🙂b", { one_based: 4, unit: Utf8Bytes }) == 1
+
+## Shift and Page Down include the complete boundary line.
+expect Editor.is_boundary_included(Page, { extend: True, boundary: True })

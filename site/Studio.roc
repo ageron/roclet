@@ -7,8 +7,17 @@ import Dialogs
 ## The two editor slots keep their DOM identity across activation and resize.
 ## Only tab summaries cross this boundary. Editor buffers stay in CodeMirror.
 Studio := [].{
-	Tab : { title : Str, status : Str, label : Str }
-	Layout : { mode : Str, active : Str, left : Tab, right : Tab }
+	Tab : {
+		title : Str,
+		status : Str,
+		label : Str,
+	}
+	Layout : {
+		mode : Str,
+		active : Str,
+		left : Tab,
+		right : Tab,
+	}
 	Ports : { layout : Port.Subscription({}, Layout), activate : Port.Command(Str) }
 	ports : Ports
 	ports = {
@@ -25,28 +34,43 @@ Studio := [].{
 
 	initial : Model
 	initial = {
-		layout: { mode: "single", active: "left", left: Studio.empty_tab, right: Studio.empty_tab },
+		layout: {
+			mode: "single",
+			active: "left",
+			left: Studio.empty_tab,
+			right: Studio.empty_tab,
+		},
 		activate: Engine.outbox({}),
 	}
 
-	select : Model, Str -> Model
-	select = |model, slot| if model.layout.mode != "tabs" {
-		model
+	Slot : [Left, Right]
+
+	slot_name : Slot -> Str
+	slot_name = |slot| match slot {
+		Left => "left"
+		Right => "right"
+	}
+
+	select : Model, Slot -> Model
+	select = |model, slot| if model.layout.mode == "tabs" {
+		{ ..model, activate: model.activate.post(slot_name(slot)) }
 	} else {
-		{ ..model, activate: model.activate.post(slot) }
+		model
 	}
 
-	destination : Str, Str -> Str
+	destination : Slot, Str -> Slot
 	destination = |slot, key| match key {
-		"Home" => "left"
-		"End" => "right"
-		_ => if (slot == "left") "right" else "left"
+		"Home" => Left
+		"End" => Right
+		"ArrowLeft" | "ArrowRight" => if (slot == Left) Right else Left
+		_ => slot
 	}
 
-	tab : State, Str -> Engine.Elem(Ctx)
-	tab = |state, slot| {
+	tab : State, Slot -> Engine.Elem(Ctx)
+	tab = |state, side| {
+		slot = slot_name(side)
 		model = state.signal()
-		summary = model.map(|m| if (slot == "left") m.layout.left else m.layout.right)
+		summary = model.map(|m| if (side == Left) m.layout.left else m.layout.right)
 		selected = model.map(|m| m.layout.active == slot)
 		name = summary.map(|t| if (t.label.is_empty()) t.title else "${t.title}, ${t.label}")
 		keys = Engine.Keymap.prevent(["Home", "End", "ArrowLeft", "ArrowRight"].map(Engine.Chord.plain))
@@ -61,8 +85,8 @@ Studio := [].{
 				Engine.attr_s("tabindex", selected.map(|active| if (active) "0" else "-1")),
 				Engine.attr_s("aria-label", name),
 				Engine.attr_s("title", name),
-				Engine.on_click(state.update(|m| Studio.select(m, slot))),
-				Engine.on_key({ keymap: Engine.const(keys) }, state.set_value(|m, key| Studio.select(m, Studio.destination(slot, key.key)))),
+				Engine.on_click(state.update(|m| Studio.select(m, side))),
+				Engine.on_key({ keymap: Engine.const(keys) }, state.set_value(|m, key| Studio.select(m, Studio.destination(side, key.key)))),
 			],
 			[
 				Engine.element("span", [Engine.class("tab-dot"), Engine.attr("aria-hidden", "true"), Engine.attr_s("data-state", summary.map(|t| t.status))], []),
@@ -87,7 +111,7 @@ Studio := [].{
 						Engine.attr("aria-label", "Open notebooks"),
 						Html.hidden_s(mode.map(|layout| if (layout == "tabs") Shown else Hidden)),
 					],
-					[Studio.tab(state, "left"), Studio.tab(state, "right")],
+					[Studio.tab(state, Left), Studio.tab(state, Right)],
 				),
 				Engine.element(
 					"main",
@@ -126,3 +150,9 @@ Studio := [].{
 		),
 	).with_ports(Toolbar.registrations.concat(Port.registrations(Studio.ports)))
 }
+
+## Both horizontal arrows move to the other tab in a two-panel layout.
+expect Studio.destination(Right, "ArrowRight") == Left
+
+## An unrelated key keeps the current tab.
+expect Studio.destination(Left, "Enter") == Left

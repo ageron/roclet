@@ -14,9 +14,9 @@ interaction = |message| {
 	retype = { ..request, event: "kind", collapsed: True, target: "markdown" }
 	changed = Panel.edit(retype) ?? crash "refused a valid change of kind"
 	if (changed.kind != "markdown" or changed.collapsed or changed.source != part.source) crash "invalid retype"
-	if (Panel.edit({ ..retype, target: "generated" }) != Err("Unsupported cell edit.")) crash "accepted invalid target"
-	if (Panel.edit({ ..request, kind: "generated" }) != Err("Generated cells cannot be edited.")) crash "changed generated cell"
-	if (Panel.edit({ ..request, event: "unknown" }) != Err("Unsupported cell edit.")) crash "accepted invalid action"
+	if (Panel.edit({ ..retype, target: "generated" }) != Err(UnsupportedEdit)) crash "accepted invalid target"
+	if (Panel.edit({ ..request, kind: "generated" }) != Err(GeneratedCell)) crash "changed generated cell"
+	if (Panel.edit({ ..request, event: "unknown" }) != Err(UnsupportedEdit)) crash "accepted invalid action"
 	merged : Panel.Patch
 	merged = Json.parse(Panel.transform(86, Json.to_str(request))) ?? crash "merge response"
 	if (merged.source != "# 例\n# 🙂\n${message}") crash "changed final expression"
@@ -99,12 +99,12 @@ cards = |{ sample, origin, destination, mode: raw_mode }| {
 		if row >= first and row < past and kind < 2 {
 			$collapsed = False
 		}
-		if (Panel.bit(bits, 1) != selected or Panel.bit(bits, 2) != (row == head) or Panel.bit(bits, 4) != (row == head and selected)) crash "focus or selection"
-		if (Panel.bit(bits, 8) != (selected and !editing) or Panel.bit(bits, 16) != editing or Panel.bit(bits, 4096) != markdown) crash "command or edit"
+		if (Panel.has_bit({ bits, mask: 1 }) != selected or Panel.has_bit({ bits, mask: 2 }) != (row == head) or Panel.has_bit({ bits, mask: 4 }) != (row == head and selected)) crash "focus or selection"
+		if (Panel.has_bit({ bits, mask: 8 }) != (selected and !editing) or Panel.has_bit({ bits, mask: 16 }) != editing or Panel.has_bit({ bits, mask: 4096 }) != markdown) crash "command or edit"
 		expected = if (hidden) 32 else if (editing or !markdown) 64 else 128
 		if (bits.bitwise_and(224) != expected) crash "exactly one of expand button, editor or preview"
-		if (Panel.bit(bits, 256) != group or Panel.bit(bits, 512) != (if (group) first == 0 else row == 0) or Panel.bit(bits, 1024) != (if (group) past == count else row + 1 == count)) crash "move boundary"
-		if (Panel.bit(bits, 2048) != (!group and row + 1 == count)) crash "merge boundary"
+		if (Panel.has_bit({ bits, mask: 256 }) != group or Panel.has_bit({ bits, mask: 512 }) != (if (group) first == 0 else row == 0) or Panel.has_bit({ bits, mask: 1024 }) != (if (group) past == count else row + 1 == count)) crash "move boundary"
+		if (Panel.has_bit({ bits, mask: 2048 }) != (!group and row + 1 == count)) crash "merge boundary"
 		target = Panel.dispatch([4, mode, first, past, row + 1])
 		if (target != (if (selected) [first, past] else [row, row + 1])) crash "wrong menu target"
 	}
@@ -159,9 +159,9 @@ results = |events| {
 			_ => 33
 		}
 		if (row.bitwise_and(63) != expected) crash "stale or missing observation"
-		if (Panel.bit(row, 256) == $value or Panel.bit(row, 1024) == $value) crash "unverified output obscures value"
-		if (Panel.bit(row, 512) != (!$debug and (kind == 1 or kind == 3))) crash "imported debug visibility"
-		if (Panel.bit(row, 64) != (!$value and kind == 3) or Panel.bit(row, 128) != (kind == 3 or kind == 5)) crash "diagnostic visibility"
+		if (Panel.has_bit({ bits: row, mask: 256 }) == $value or Panel.has_bit({ bits: row, mask: 1024 }) == $value) crash "unverified output obscures value"
+		if (Panel.has_bit({ bits: row, mask: 512 }) != (!$debug and (kind == 1 or kind == 3))) crash "imported debug visibility"
+		if (Panel.has_bit({ bits: row, mask: 64 }) != (!$value and kind == 3) or Panel.has_bit({ bits: row, mask: 128 }) != (kind == 3 or kind == 5)) crash "diagnostic visibility"
 		if ((plan.get(0) ?? 0) != (if (kind == 1) 0 else if (kind == 2) 4 else if (kind == 5) 5 else 7)) crash "global diagnostics"
 	}
 	source = events.len().to_u32_wrap() % 2

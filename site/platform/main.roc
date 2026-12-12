@@ -27,16 +27,23 @@ platform ""
 		},
 	}
 
-on_editor = |op, a, b, c, d, e, bytes| editor(op, a, b, c, d, e, Str.from_utf8(bytes) ?? "")
+on_editor : U32, U32, U32, U32, U32, U32, List(U8) -> U32
+on_editor = |op, a, b, c, d, e, bytes| editor(op, a, b, c, d, e, Str.from_utf8(bytes) ?? crash "editor host: expected UTF-8 from TextEncoder")
 
+on_session : U32, U32, U32, U32 -> U32
 on_session = session
 
+on_cells : List(U32) -> List(U32)
 on_cells = cells
 
+on_workbench : U32, U32, U32, U32 -> U32
 on_workbench = workbench
 
+on_accept : F64, F64, F64, F64, F64 -> U32
 on_accept = accept
 
+on_positions : List(U8) -> List(U32)
 on_positions = positions
 
-on_text = |op, bytes| text(op, Str.from_utf8(bytes) ?? "").to_utf8()
+on_text : U32, List(U8) -> List(U8)
+on_text = |op, bytes| text(op, Str.from_utf8(bytes) ?? crash "editor host: expected UTF-8 from TextEncoder").to_utf8()

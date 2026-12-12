@@ -1,54 +1,21 @@
 ## File, widget, and Gist rules shared by the editor and imported drafts.
-Files := [].{
-	project_path : Str -> Bool
-	project_path = |path| {
+Files :: [].{
+	is_project_path : Str -> Bool
+	is_project_path = |path| {
 		if (path == "Main.roc" or path == "main.roc" or path.is_empty()) return False
 		for b in path.to_utf8() {
-			if (b < 32 or b == 127 or b == 92 or b == 58) return False
+			if (b < 32 or b == 127 or b == '\\' or b == ':') return False
 		}
 		path.split_on("/").all(|part| part != "" and part != "." and part != "..")
 	}
 
-	letter = |b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z')
-	digit = |b| b >= '0' and b <= '9'
-
-	widget_key : Str -> Bool
-	widget_key = |key| {
+	is_widget_key : Str -> Bool
+	is_widget_key = |key| {
 		bytes = key.to_utf8()
-		if (bytes.is_empty() or bytes.len() > 64) return False
-		if (!letter(bytes.first() ?? 0)) return False
-		bytes.all(|b| letter(b) or digit(b) or b == '-' or b == '_')
-	}
-
-	hex : Str -> Bool
-	hex = |value| value.to_utf8().all(|b| digit(b) or (b >= 'a' and b <= 'f') or (b >= 'A' and b <= 'F'))
-
-	## The host verifies the URL's scheme, authority and credentials. Only
-	## the normalized GitHub pathname enters this parser. Keep revision pins,
-	## and strip all page-specific information when sharing a floating ID.
-	gist : Str -> Str
-	gist = |value| {
-		parts = value.split_on("/")
-		(owner, id, revision) = match parts {
-			[key] => ("", key, "")
-			["", key] => ("", key, "")
-			["", user, key] => (user, key, "")
-			["", user, key, pin] => (user, key, pin)
-			_ => return ""
-		}
-		if (id.to_utf8().len() < 5 or id.to_utf8().len() > 40 or !hex(id)) return ""
-		if (revision.is_empty()) return id
-		if (owner.is_empty() or revision.to_utf8().len() != 40 or !hex(revision)) return ""
-		"https://gist.github.com/${owner}/${id}/${revision}"
-	}
-
-	kind : Str -> Str
-	kind = |name| {
-		lower = name.with_ascii_lowercased()
-		if (lower.ends_with(".roc")) return "roc"
-		if (lower.ends_with(".md")) return "markdown"
-		if (lower.ends_with(".zip")) return "bundle"
-		"other"
+		if (bytes.len() > 64) return False
+		first = bytes.first() ?? return False
+		if (!is_letter(first)) return False
+		bytes.all(|b| is_letter(b) or is_digit(b) or b == '-' or b == '_')
 	}
 
 	## Return the index of the preferred notebook. An explicit filename always
@@ -60,17 +27,17 @@ Files := [].{
 		"Main.roc" => 3
 		"main.roc" => 4
 		_ => match kind(name) {
-			"roc" | "markdown" => 5
-			_ => 0
+			Roc | Markdown => 5
+			Bundle | Other => 0
 		}
 	}
 
 	download_name : Str -> Str
 	download_name = |title| {
 		if (title.is_empty()) return "notebook"
-		var $out = List.with_capacity(title.to_utf8().len())
+		var $out = List.with_capacity(title.count_utf8_bytes())
 		for b in title.to_utf8() {
-			if letter(b) or digit(b) or b == '.' or b == '_' or b == ' ' or b == '-' {
+			if is_letter(b) or is_digit(b) or b == '.' or b == '_' or b == ' ' or b == '-' {
 				$out = $out.append(b)
 			} else if b >= 240 {
 				$out = $out.append('_').append('_')
@@ -91,10 +58,18 @@ Files := [].{
 
 	transform : U32, Str -> Str
 	transform = |op, value| match op {
-		10 => if (project_path(value)) "ok" else "invalid"
-		11 => if (widget_key(value)) "ok" else "invalid"
-		12 => gist(value)
-		13 => kind(value)
+		10 => if (is_project_path(value)) "ok" else "invalid"
+		11 => if (is_widget_key(value)) "ok" else "invalid"
+		12 => match Gist.from_path(value) {
+			Ok(reference) => reference.to_str()
+			Err(_) => ""
+		}
+		13 => match kind(value) {
+			Roc => "roc"
+			Markdown => "markdown"
+			Bundle => "bundle"
+			Other => "other"
+		}
 		14 => priority(value).to_str()
 		15 => if (value.starts_with("https:")) "the pinned revision" else "the latest version on GitHub"
 		17 => download_name(value)
@@ -103,3 +78,90 @@ Files := [].{
 		_ => crash "unknown file operation"
 	}
 }
+
+is_letter : U8 -> Bool
+is_letter = |b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z')
+
+is_digit : U8 -> Bool
+is_digit = |b| b >= '0' and b <= '9'
+
+is_hex : Str -> Bool
+is_hex = |value| value.to_utf8().all(|b| is_digit(b) or (b >= 'a' and b <= 'f') or (b >= 'A' and b <= 'F'))
+
+Kind : [Roc, Markdown, Bundle, Other]
+
+kind : Str -> Kind
+kind = |name| {
+	lower = name.with_ascii_lowercased()
+	if (lower.ends_with(".roc")) return Roc
+	if (lower.ends_with(".md")) return Markdown
+	if (lower.ends_with(".zip")) return Bundle
+	Other
+}
+
+## The browser checks the URL authority. Only a validated reference can
+## produce a share link. A floating reference needs no GitHub username.
+Gist :: [
+	Latest(Str),
+	Pinned(
+		{
+			owner : Str,
+			id : Str,
+			revision : Str,
+		},
+	),
+].{
+	is_eq : _
+
+	from_path : Str -> Try(Gist, [InvalidPath, InvalidId, InvalidRevision])
+	from_path = |path| {
+		reference = match path.split_on("/") {
+			[id] | ["", id] | ["", _, id] | ["", _, id, ""] => Latest(id)
+			["", owner, id, revision] => {
+				if (owner.is_empty()) return Err(InvalidPath)
+				if (revision.count_utf8_bytes() != 40 or !is_hex(revision)) return Err(InvalidRevision)
+				Pinned({
+					owner,
+					id,
+					revision,
+				})
+			}
+			_ => return Err(InvalidPath)
+		}
+		id = match reference {
+			Latest(key) => key
+			Pinned(pin) => pin.id
+		}
+		length = id.count_utf8_bytes()
+		if (length < 5 or length > 40 or !is_hex(id)) return Err(InvalidId)
+		Ok(Gist.(reference))
+	}
+
+	to_str : Gist -> Str
+	to_str = |Gist.(reference)| match reference {
+		Latest(id) => id
+		Pinned({ owner, id, revision }) => "https://gist.github.com/${owner}/${id}/${revision}"
+	}
+}
+
+## A floating Gist discards the owner when building a share link.
+expect {
+	reference = Gist.from_path("/owner/abcde")?
+	reference.to_str() == "abcde"
+}
+
+## A pinned Gist keeps both its owner and the exact revision.
+expect {
+	pin = "a".repeat(40)
+	reference = Gist.from_path("/owner/abcde/${pin}")?
+	reference.to_str() == "https://gist.github.com/owner/abcde/${pin}"
+}
+
+## A bad pin is rejected instead of silently following the latest version.
+expect Gist.from_path("/owner/abcde/short") == Err(InvalidRevision)
+
+## Non-hexadecimal ids cannot become share links.
+expect Gist.from_path("xyz12") == Err(InvalidId)
+
+## An extra path segment is not a Gist reference.
+expect Gist.from_path("/owner/abcde/revision/extra") == Err(InvalidPath)

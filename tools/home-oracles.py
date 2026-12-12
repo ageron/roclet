@@ -102,6 +102,11 @@ def verify_growth(report, workloads):
 
 
 def run(roc, runs):
+    if not runs:
+        # Exercise local expect blocks in their real application modules
+        # before staging the same sources for the native roc-star host.
+        for app in ("notebook", "main", "studio-main", "playground", "guide"):
+            compile_roc(roc, site, "test", "--opt=dev", f"{app}.roc")
     exe = build(roc, runs > 0)
     inventory = subprocess.check_output([exe, "--list-targets"], text=True).splitlines()
     properties = [line for line in inventory if "\t" not in line]

@@ -6,8 +6,12 @@ Workbench := [].{
 	Protection : [Pending, Safe, Failed, Stale]
 	Close : [Remove, Promote, ReadRight, Wait, WarnRight, WarnLeft, Cancel]
 
-	open : Bool, Bool, Bool -> Open
-	open = |named, same, other| {
+	open : {
+		named : Bool,
+		same : Bool,
+		other : Bool,
+	} -> Open
+	open = |{ named, same, other }| {
 		if (named and same) return Activate
 		if (named and other) return Refuse
 		Load
@@ -18,14 +22,20 @@ Workbench := [].{
 
 	# A close of the left panel replaces both documents. Both receipts must
 	# still be current after reading the promoted draft from browser storage.
-	close : Bool, Protection, Protection, Bool -> Close
-	close = |promote, right, left, loaded| {
+	Destination : [CloseRight, LoadRight, RightLoaded]
+	close : {
+		destination : Destination,
+		right : Protection,
+		left : Protection,
+	} -> Close
+	close = |{ destination, right, left }| {
+		promote = destination != CloseRight
 		if (right == Stale or (promote and left == Stale)) return Cancel
 		if (right == Pending or (promote and left == Pending)) return Wait
 		if (right == Failed) return WarnRight
 		if (!promote) return Remove
 		if (left == Failed) return WarnLeft
-		if (loaded) Promote else ReadRight
+		if (destination == RightLoaded) Promote else ReadRight
 	}
 
 	protection : U32 -> Protection
@@ -38,8 +48,12 @@ Workbench := [].{
 
 	Status : [Idle, Running, Attention, Unsaved]
 
-	status : Bool, Bool, Bool -> Status
-	status = |unsaved, busy, failed| {
+	status : {
+		unsaved : Bool,
+		busy : Bool,
+		failed : Bool,
+	} -> Status
+	status = |{ unsaved, busy, failed }| {
 		if (unsaved) return Unsaved
 		if (busy) return Running
 		if (failed) return Attention
@@ -48,20 +62,28 @@ Workbench := [].{
 
 	Disk : [Ignore, Reload, Conflict]
 
-	disk : Bool, Bool, Bool -> Disk
-	disk = |same_draft, changed, clean| {
+	disk : {
+		same_draft : Bool,
+		changed : Bool,
+		clean : Bool,
+	} -> Disk
+	disk = |{ same_draft, changed, clean }| {
 		if (!same_draft or !changed) return Ignore
 		if (clean) Reload else Conflict
 	}
 
 	## A failed parse may still be saved as Markdown. Runnable Roc exports
 	## require a successful parse for disk, single files and portable bundles.
-	can_export : Bool, Bool -> Bool
-	can_export = |roc, parsed| !roc or parsed
+	is_exportable : { roc : Bool, parsed : Bool } -> Bool
+	is_exportable = |{ roc, parsed }| !roc or parsed
 
 	decide : U32, U32, U32, U32 -> U32
 	decide = |op, a, b, c| match op {
-		0 => match open(a != 0, b != 0, c != 0) {
+		0 => match open({
+			named: a != 0,
+			same: b != 0,
+			other: c != 0,
+		}) {
 			Load => 0
 			Activate => 1
 			Refuse => 2
@@ -71,7 +93,16 @@ Workbench := [].{
 			Tabs => 1
 			Columns => 2
 		}
-		2 => match close(a != 0, protection(b), protection(c), a == 2) {
+		2 => match close({
+			destination: match a {
+				0 => CloseRight
+				1 => LoadRight
+				2 => RightLoaded
+				_ => crash "Workbench.decide: unknown close destination"
+			},
+			right: protection(b),
+			left: protection(c),
+		}) {
 			Remove => 0
 			Promote => 1
 			WarnRight => 2
@@ -80,18 +111,26 @@ Workbench := [].{
 			Wait => 5
 			Cancel => 6
 		}
-		3 => match status(a != 0, b != 0, c != 0) {
+		3 => match status({
+			unsaved: a != 0,
+			busy: b != 0,
+			failed: c != 0,
+		}) {
 			Idle => 0
 			Running => 1
 			Attention => 2
 			Unsaved => 3
 		}
-		4 => match disk(a != 0, b != 0, c != 0) {
+		4 => match disk({
+			same_draft: a != 0,
+			changed: b != 0,
+			clean: c != 0,
+		}) {
 			Ignore => 0
 			Reload => 1
 			Conflict => 2
 		}
-		5 => if (can_export(a != 0, b != 0)) 1 else 0
+		5 => if (is_exportable({ roc: a != 0, parsed: b != 0 })) 1 else 0
 		6 => if (a == 0 and b != 0 and c != 0) 1 else 0
 		_ => crash "unknown workbench command"
 	}
@@ -109,3 +148,17 @@ Workbench := [].{
 		_ => crash "unknown workbench text"
 	}
 }
+
+## Closing the right panel is independent of the left panel's save receipt.
+expect Workbench.close({
+	destination: CloseRight,
+	right: Safe,
+	left: Failed,
+}) == Remove
+
+## Promotion requires a fresh receipt even after loading the other notebook.
+expect Workbench.close({
+	destination: RightLoaded,
+	right: Safe,
+	left: Stale,
+}) == Cancel

@@ -71,8 +71,12 @@ Attachments := [].{
 
 	## Costs are the bytes newly retained by each revision, newest first.
 	## The current draft is always kept, even when over the history budget.
-	drop_history : U32, U32, List(U32) -> U32
-	drop_history = |limit, current, costs| {
+	drop_history : {
+		limit : U32,
+		current : U32,
+		costs : List(U32),
+	} -> U32
+	drop_history = |{ limit, current, costs }| {
 		var $bytes = current.to_u64()
 		for i in (0.U64).until(costs.len()) {
 			size = costs.get(i) ?? crash "missing undo cost"

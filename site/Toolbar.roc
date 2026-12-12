@@ -69,8 +69,8 @@ Toolbar := [].{
 	pressed : Bool -> Str
 	pressed = |active| if (active) "true" else "false"
 
-	click : State, Str, Str -> Attribute
-	click = |state, id, value| Engine.on_click(
+	click : State, Action -> Attribute
+	click = |state, { id, value }| Engine.on_click(
 		state.update(
 			|current| {
 				if (id == "format" and (current.snapshot.changing_format or current.snapshot.format == value)) return current
@@ -82,32 +82,53 @@ Toolbar := [].{
 		),
 	)
 
-	button : State, Str, Str, Str, List(Attribute) -> Control
-	button = |state, id, label, keys, attrs| {
-		content = if (keys.is_empty()) [Engine.text(label)] else [Engine.text("${label} "), Engine.element("kbd", [], [Engine.text(keys)])]
-		Engine.element("button", [Engine.attr("id", id), Toolbar.click(state, id, "")].concat(attrs), content)
+	Button := {
+		id : Str,
+		label : Str,
+		keys : Str ?? "",
+		attrs : List(Attribute) ?? [],
 	}
 
-	choice : State, Str, Str, Str -> Control
-	choice = |state, group, value, label| {
+	button : State, Button -> Control
+	button = |state, { id, label, keys, attrs }| {
+		content = if (keys.is_empty()) [Engine.text(label)] else [Engine.text("${label} "), Engine.element("kbd", [], [Engine.text(keys)])]
+		Engine.element("button", [Engine.attr("id", id), Toolbar.click(state, { id, value: "" })].concat(attrs), content)
+	}
+
+	choice : State,
+	{
+		group : [Format, Theme, InsertCategory],
+		value : Str,
+		label : Str,
+	} -> Control
+	choice = |state, { group, value, label }| {
 		snapshot = state.signal().map(|current| current.snapshot)
 		attrs = match group {
-			"format" => [
+			Format => [
 				Engine.attr("data-format", value),
 				Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.format == value))),
 				Html.disabled(snapshot.map(|s| s.changing_format)),
 			]
-			"theme" => [
+			Theme => [
 				Engine.attr("data-theme", value),
 				Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.theme == value))),
 			]
-			_ => [Engine.attr("data-insert-category", value)]
+			InsertCategory => [Engine.attr("data-insert-category", value)]
 		}
-		Engine.element("button", attrs.append(Toolbar.click(state, group, value)), [Engine.text(label)])
+		id = match group {
+			Format => "format"
+			Theme => "theme"
+			InsertCategory => "insert-category"
+		}
+		Engine.element("button", attrs.append(Toolbar.click(state, { id, value })), [Engine.text(label)])
 	}
 
-	choice_group : Str, Str, List(Control) -> Control
-	choice_group = |id, label, options| Html.div(
+	choice_group : {
+		id : Str,
+		label : Str,
+		options : List(Control),
+	} -> Control
+	choice_group = |{ id, label, options }| Html.div(
 		"menu-group",
 		[
 			Engine.element("span", [Engine.class("menu-label"), Engine.attr("id", "${id}-label")], [Engine.text(label)]),
@@ -118,8 +139,13 @@ Toolbar := [].{
 	divider : {} -> Control
 	divider = |_| Engine.element("div", [Engine.class("menu-divider"), Engine.attr("role", "separator")], [])
 
-	menu : State, Str, Str, List(Control) -> Control
-	menu = |state, id, label, controls| {
+	menu : State,
+	{
+		id : Str,
+		label : Str,
+		controls : List(Control),
+	} -> Control
+	menu = |state, { id, label, controls }| {
 		model = state.signal()
 		target = Html.p_s(
 			model.map(|current| if (current.snapshot.two) "For: ${current.snapshot.title}" else ""),
@@ -140,81 +166,181 @@ Toolbar := [].{
 		snapshot = state.signal().map(|current| current.snapshot)
 		Toolbar.menu(
 			state,
-			"document",
-			"File",
-			[
-				Toolbar.button(state, "new", "New notebook", "", []),
-				Toolbar.button(state, "open-local", "Open file…", "", [Html.hidden_s(snapshot.map(|s| if (s.can_open) Shown else Hidden))]),
-				Engine.element(
-					"label",
-					[Engine.class("file-label")],
-					[
-						Engine.text("Import a copy…"),
-						Engine.element(
-							"input",
-							[
-								Engine.attr("id", "open"),
-								Engine.attr("type", "file"),
-								Engine.attr("accept", ".roc,.md,.roclet.zip,.zip,text/plain,text/markdown,application/zip"),
-								Engine.attr("aria-label", "Open Roclet notebook"),
-							],
-							[],
-						),
-					],
-				),
-				Toolbar.button(state, "recent", "Open recent…", "", []),
-				Toolbar.button(state, "open-gist", "Open GitHub Gist…", "", []),
-				Toolbar.button(state, "rich-example", "Rich Outputs and Widgets example", "", []),
-				Toolbar.divider({}),
-				Toolbar.button(state, "save", "Save", "⌘ / Ctrl S", []),
-				Toolbar.button(state, "save-as", "Save as…", "⇧ ⌘ / Ctrl S", [Html.hidden_s(snapshot.map(|s| if (s.can_save_as) Shown else Hidden))]),
-				Toolbar.button(state, "recovery-copy", "Save a recovery copy", "", [Html.hidden_s(snapshot.map(|s| if (s.save_status.starts_with("Not saved")) Shown else Hidden))]),
-				Toolbar.button(state, "download", "Download a copy", "", []),
-				Toolbar.button(state, "share", "Export & share…", "", []),
-				Toolbar.choice_group(
-					"format",
-					"File format",
-					[
-						Toolbar.choice(state, "format", "roc", "Roc"),
-						Toolbar.choice(state, "format", "markdown", "Markdown"),
-					],
-				),
-				Toolbar.divider({}),
-				Toolbar.button(state, "attachments", "Attachments…", "", []),
-				Toolbar.button(state, "project-files", "Project files…", "", []),
-				Toolbar.button(state, "offline", "Offline & storage…", "", []),
-				Engine.element("p", [], [Engine.text("Drafts are saved in this browser. Save writes to your chosen file. Downloads are separate copies.")]),
-			],
+			{
+				id: "document",
+				label: "File",
+				controls: [
+					Toolbar.button(state, { id: "new", label: "New notebook" }),
+					Toolbar.button(
+						state,
+						{
+							id: "open-local",
+							label: "Open file…",
+							attrs: [Html.hidden_s(snapshot.map(|s| if (s.can_open) Shown else Hidden))],
+						},
+					),
+					Engine.element(
+						"label",
+						[Engine.class("file-label")],
+						[
+							Engine.text("Import a copy…"),
+							Engine.element(
+								"input",
+								[
+									Engine.attr("id", "open"),
+									Engine.attr("type", "file"),
+									Engine.attr("accept", ".roc,.md,.roclet.zip,.zip,text/plain,text/markdown,application/zip"),
+									Engine.attr("aria-label", "Open Roclet notebook"),
+								],
+								[],
+							),
+						],
+					),
+					Toolbar.button(state, { id: "recent", label: "Open recent…" }),
+					Toolbar.button(state, { id: "open-gist", label: "Open GitHub Gist…" }),
+					Toolbar.button(state, { id: "rich-example", label: "Rich Outputs and Widgets example" }),
+					Toolbar.divider({}),
+					Toolbar.button(
+						state,
+						{
+							id: "save",
+							label: "Save",
+							keys: "⌘ / Ctrl S",
+						},
+					),
+					Toolbar.button(
+						state,
+						{
+							id: "save-as",
+							label: "Save as…",
+							keys: "⇧ ⌘ / Ctrl S",
+							attrs: [Html.hidden_s(snapshot.map(|s| if (s.can_save_as) Shown else Hidden))],
+						},
+					),
+					Toolbar.button(
+						state,
+						{
+							id: "recovery-copy",
+							label: "Save a recovery copy",
+							attrs: [Html.hidden_s(snapshot.map(|s| if (s.save_status.starts_with("Not saved")) Shown else Hidden))],
+						},
+					),
+					Toolbar.button(state, { id: "download", label: "Download a copy" }),
+					Toolbar.button(state, { id: "share", label: "Export & share…" }),
+					Toolbar.choice_group({
+						id: "format",
+						label: "File format",
+						options: [
+							Toolbar.choice(
+								state,
+								{
+									group: Format,
+									value: "roc",
+									label: "Roc",
+								},
+							),
+							Toolbar.choice(
+								state,
+								{
+									group: Format,
+									value: "markdown",
+									label: "Markdown",
+								},
+							),
+						],
+					}),
+					Toolbar.divider({}),
+					Toolbar.button(state, { id: "attachments", label: "Attachments…" }),
+					Toolbar.button(state, { id: "project-files", label: "Project files…" }),
+					Toolbar.button(state, { id: "offline", label: "Offline & storage…" }),
+					Engine.element("p", [], [Engine.text("Drafts are saved in this browser. Save writes to your chosen file. Downloads are separate copies.")]),
+				],
+			},
 		)
 	}
 
 	edit_menu : State -> Control
 	edit_menu = |state| Toolbar.menu(
 		state,
-		"edit",
-		"Edit",
-		[
-			Toolbar.button(state, "undo", "Undo", "⌘ / Ctrl Z", [Html.disabled(state.signal().map(|current| !current.snapshot.can_undo))]),
-			Toolbar.button(state, "redo", "Redo", "⇧ ⌘ / Ctrl Z", [Html.disabled(state.signal().map(|current| !current.snapshot.can_redo))]),
-			Toolbar.divider({}),
-			Toolbar.button(state, "find", "Find & replace", "⌘ / Ctrl F", []),
-		],
+		{
+			id: "edit",
+			label: "Edit",
+			controls: [
+				Toolbar.button(
+					state,
+					{
+						id: "undo",
+						label: "Undo",
+						keys: "⌘ / Ctrl Z",
+						attrs: [Html.disabled(state.signal().map(|current| !current.snapshot.can_undo))],
+					},
+				),
+				Toolbar.button(
+					state,
+					{
+						id: "redo",
+						label: "Redo",
+						keys: "⇧ ⌘ / Ctrl Z",
+						attrs: [Html.disabled(state.signal().map(|current| !current.snapshot.can_redo))],
+					},
+				),
+				Toolbar.divider({}),
+				Toolbar.button(
+					state,
+					{
+						id: "find",
+						label: "Find & replace",
+						keys: "⌘ / Ctrl F",
+					},
+				),
+			],
+		},
 	)
 
 	insert_menu : State -> Control
 	insert_menu = |state| Toolbar.menu(
 		state,
-		"insert",
-		"Insert",
-		[
-			Toolbar.button(state, "insert-code", "Code cell", "", []),
-			Toolbar.button(state, "insert-markdown", "Markdown cell", "", []),
-			Toolbar.divider({}),
-			Toolbar.choice(state, "insert-category", "widgets", "Widget…"),
-			Toolbar.choice(state, "insert-category", "charts", "Chart…"),
-			Toolbar.choice(state, "insert-category", "outputs", "Rich output…"),
-			Toolbar.choice(state, "insert-category", "code", "Code snippet…"),
-		],
+		{
+			id: "insert",
+			label: "Insert",
+			controls: [
+				Toolbar.button(state, { id: "insert-code", label: "Code cell" }),
+				Toolbar.button(state, { id: "insert-markdown", label: "Markdown cell" }),
+				Toolbar.divider({}),
+				Toolbar.choice(
+					state,
+					{
+						group: InsertCategory,
+						value: "widgets",
+						label: "Widget…",
+					},
+				),
+				Toolbar.choice(
+					state,
+					{
+						group: InsertCategory,
+						value: "charts",
+						label: "Chart…",
+					},
+				),
+				Toolbar.choice(
+					state,
+					{
+						group: InsertCategory,
+						value: "outputs",
+						label: "Rich output…",
+					},
+				),
+				Toolbar.choice(
+					state,
+					{
+						group: InsertCategory,
+						value: "code",
+						label: "Code snippet…",
+					},
+				),
+			],
+		},
 	)
 
 	view_menu : State -> Control
@@ -222,27 +348,85 @@ Toolbar := [].{
 		snapshot = state.signal().map(|current| current.snapshot)
 		Toolbar.menu(
 			state,
-			"view",
-			"View",
-			[
-				Toolbar.button(state, "notebook-view", "Notebook view", "", [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.mode == "notebook")))]),
-				Toolbar.button(state, "source-view", "Source view", "", [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.mode == "source")))]),
-				Toolbar.button(state, "preview", "View runnable Roc", "", []),
-				Toolbar.divider({}),
-				Toolbar.button(state, "open-side", "Open side by side…", "", [Html.disabled(snapshot.map(|s| s.two))]),
-				Toolbar.button(state, "close-side", "Close side panel", "", [Html.hidden_s(snapshot.map(|s| if (s.two) Shown else Hidden))]),
-				Toolbar.button(state, "engine-details", "Show engine details", "", [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.engine_details)))]),
-				Toolbar.divider({}),
-				Toolbar.choice_group(
-					"theme",
-					"Theme",
-					[
-						Toolbar.choice(state, "theme", "system", "System"),
-						Toolbar.choice(state, "theme", "light", "Light"),
-						Toolbar.choice(state, "theme", "dark", "Dark"),
-					],
-				),
-			],
+			{
+				id: "view",
+				label: "View",
+				controls: [
+					Toolbar.button(
+						state,
+						{
+							id: "notebook-view",
+							label: "Notebook view",
+							attrs: [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.mode == "notebook")))],
+						},
+					),
+					Toolbar.button(
+						state,
+						{
+							id: "source-view",
+							label: "Source view",
+							attrs: [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.mode == "source")))],
+						},
+					),
+					Toolbar.button(state, { id: "preview", label: "View runnable Roc" }),
+					Toolbar.divider({}),
+					Toolbar.button(
+						state,
+						{
+							id: "open-side",
+							label: "Open side by side…",
+							attrs: [Html.disabled(snapshot.map(|s| s.two))],
+						},
+					),
+					Toolbar.button(
+						state,
+						{
+							id: "close-side",
+							label: "Close side panel",
+							attrs: [Html.hidden_s(snapshot.map(|s| if (s.two) Shown else Hidden))],
+						},
+					),
+					Toolbar.button(
+						state,
+						{
+							id: "engine-details",
+							label: "Show engine details",
+							attrs: [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.engine_details)))],
+						},
+					),
+					Toolbar.divider({}),
+					Toolbar.choice_group({
+						id: "theme",
+						label: "Theme",
+						options: [
+							Toolbar.choice(
+								state,
+								{
+									group: Theme,
+									value: "system",
+									label: "System",
+								},
+							),
+							Toolbar.choice(
+								state,
+								{
+									group: Theme,
+									value: "light",
+									label: "Light",
+								},
+							),
+							Toolbar.choice(
+								state,
+								{
+									group: Theme,
+									value: "dark",
+									label: "Dark",
+								},
+							),
+						],
+					}),
+				],
+			},
 		)
 	}
 
@@ -270,12 +454,21 @@ Toolbar := [].{
 						Toolbar.view_menu(state),
 						Toolbar.menu(
 							state,
-							"help",
-							"Help",
-							[
-								Toolbar.button(state, "shortcuts", "Keyboard shortcuts", "?", []),
-								playground.to_elem(),
-							],
+							{
+								id: "help",
+								label: "Help",
+								controls: [
+									Toolbar.button(
+										state,
+										{
+											id: "shortcuts",
+											label: "Keyboard shortcuts",
+											keys: "?",
+										},
+									),
+									playground.to_elem(),
+								],
+							},
 						),
 					],
 				),

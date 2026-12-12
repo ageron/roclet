@@ -8,9 +8,19 @@ import pf.Port
 Formats := [].{
 	Format : [Roc, Markdown]
 	Context : [Plain, Saved({ preamble : Str, metadata : Str })]
-	View : { source : Str, format : Format, context : Context }
+	View : {
+		source : Str,
+		format : Format,
+		context : Context,
+	}
 	Action : [Prepare, Inspect, Check, Run, Convert, Preview, Save]
-	Request : { action : Str, source : Str, format : Str, target : Str, context : Context }
+	Request : {
+		action : Str,
+		source : Str,
+		format : Str,
+		target : Str,
+		context : Context,
+	}
 	Job : [Idle, Opening(Engine.File), Working(Action, Request)]
 	Response : {
 		status : Str,
@@ -26,7 +36,11 @@ Formats := [].{
 		failure : Str,
 		details : Str,
 	}
-	Reply : [Done(Response), Opened({ name : Str, source : Str }), Failed(Str)]
+	Reply : [
+		Done(Response),
+		Opened({ name : Str, source : Str }),
+		Failed(Str),
+	]
 	Download : { filename : Str, source : Str }
 	Ports : {
 		request : Port.Call(Request, Reply),
@@ -42,7 +56,7 @@ Formats := [].{
 
 	Model : {
 		view : View,
-		alternate : [None, Exact(View)],
+		alternate : [NoAlternate, Exact(View)],
 		job : Job,
 		download : Engine.Outbox(Download),
 		status : Str,
@@ -75,8 +89,17 @@ Formats := [].{
 	initial : Model
 	initial = {
 		view: { source: example, format: Roc, context: Plain },
-		alternate: None,
-		job: Working(Prepare, { action: "parse", source: "", format: "roc", target: "roc", context: Plain }),
+		alternate: NoAlternate,
+		job: Working(
+			Prepare,
+			{
+				action: "parse",
+				source: "",
+				format: "roc",
+				target: "roc",
+				context: Plain,
+			},
+		),
 		download: Engine.outbox({}),
 		status: "Preparing the document engine…",
 		output: "",
@@ -88,19 +111,34 @@ Formats := [].{
 	name = |format| if (format == Roc) "roc" else "markdown"
 
 	clear : Model, Str -> Model
-	clear = |model, status| { ..model, status, job: Idle, output: "", generated: "", details: "" }
+	clear = |model, status| {
+		..model,
+		status,
+		job: Idle,
+		output: "",
+		generated: "",
+		details: "",
+	}
 
 	edit : Model, Str -> Model
 	edit = |model, source| {
 		view = { ..model.view, source }
-		{ ..clear(model, "Source changed. Previous results cleared."), view, alternate: None }
+		{
+			..clear(model, "Source changed. Previous results cleared."),
+			view,
+			alternate: NoAlternate,
+		}
 	}
 
 	reinterpret : Model, Str -> Model
 	reinterpret = |model, value| {
 		format = if (value == "markdown") Markdown else Roc
 		view = { ..model.view, format, context: Plain }
-		{ ..clear(model, "Source interpretation changed."), view, alternate: None }
+		{
+			..clear(model, "Source interpretation changed."),
+			view,
+			alternate: NoAlternate,
+		}
 	}
 
 	selected : Model, Engine.Received -> Model
@@ -113,22 +151,56 @@ Formats := [].{
 	perform = |model, action| {
 		view = model.view
 		format = name(view.format)
-		(operation, target, status) = match action {
+		{ operation, target, status } = match action {
 			Convert => {
 				match model.alternate {
-					Exact(previous) => return { ..clear(model, "Format switched · original text restored."), view: previous, alternate: Exact(view) }
-					None => {}
+					Exact(previous) => return {
+						..clear(model, "Format switched · original text restored."),
+						view: previous,
+						alternate: Exact(view),
+					}
+					NoAlternate => {}
 				}
-				("view", if (view.format == Roc) "markdown" else "roc", "Converting…")
+				{
+					operation: "view",
+					target: if (view.format == Roc) "markdown" else "roc",
+					status: "Converting…",
+				}
 			}
-			Check => ("check", format, "Checking…")
-			Run => ("run", format, "Running…")
-			Inspect | Prepare => ("parse", format, "Inspecting…")
-			Preview => ("export", "roc", "Preparing runnable Roc…")
-			Save => ("export", format, "Saving…")
+			Check => {
+				operation: "check",
+				target: format,
+				status: "Checking…",
+			}
+			Run => {
+				operation: "run",
+				target: format,
+				status: "Running…",
+			}
+			Inspect | Prepare => {
+				operation: "parse",
+				target: format,
+				status: "Inspecting…",
+			}
+			Preview => {
+				operation: "export",
+				target: "roc",
+				status: "Preparing runnable Roc…",
+			}
+			Save => {
+				operation: "export",
+				target: format,
+				status: "Saving…",
+			}
 		}
 		context = if (view.format == Markdown) view.context else Plain
-		request = { action: operation, format, target, context, source: view.source }
+		request = {
+			action: operation,
+			format,
+			target,
+			context,
+			source: view.source,
+		}
 		{ ..clear(model, status), job: Working(action, request) }
 	}
 
@@ -139,8 +211,8 @@ Formats := [].{
 		Str.join_with(if (reply.failure.is_empty()) lines else lines.append(reply.failure), "\n")
 	}
 
-	completed : Model, Action, Response -> Model
-	completed = |model, action, reply| {
+	completed : Model, { action : Action, reply : Response } -> Model
+	completed = |model, { action, reply }| {
 		if action == Prepare {
 			if (reply.status == "ok") return clear(model, "Ready. All operations run locally.")
 			return clear(model, if (reply.failure.is_empty()) "Document engine could not start." else reply.failure)
@@ -148,12 +220,22 @@ Formats := [].{
 		count = reply.cells.drop_if(|kind| kind == "generated").len()
 		cells = if (reply.has_model) " · ${count.to_str()} cells" else ""
 		status = "${reply.status}${cells} · ${reply.elapsed.to_str()} ms"
-		done = { ..model, job: Idle, status, output: response_text(reply), details: reply.details }
+		done = {
+			..model,
+			job: Idle,
+			status,
+			output: response_text(reply),
+			details: reply.details,
+		}
 		match action {
 			Convert if reply.status == "ok" and reply.has_model and reply.has_source => {
 				format = if (model.view.format == Roc) Markdown else Roc
 				context = Saved({ preamble: reply.preamble, metadata: reply.metadata })
-				{ ..done, view: { format, source: reply.source, context }, alternate: Exact(model.view) }
+				{
+					..done,
+					view: { format, source: reply.source, context },
+					alternate: Exact(model.view),
+				}
 			}
 			Preview => { ..done, generated: reply.source }
 			Save if reply.has_model and reply.has_source => {
@@ -166,11 +248,15 @@ Formats := [].{
 
 	answered : Model, Job, Try(Reply, Port.Error) -> Model
 	answered = |model, job, answer| match (job, answer) {
-		(Working(action, _), Ok(Done(reply))) => completed(model, action, reply)
+		(Working(action, _), Ok(Done(reply))) => completed(model, { action, reply })
 		(Opening(_), Ok(Opened(file))) => {
 			format = if (file.name.with_ascii_lowercased().ends_with(".roc")) Roc else Markdown
 			view = { source: file.source, format, context: Plain }
-			{ ..clear(model, "Opened ${file.name}. Saved outputs have not been verified."), view, alternate: None }
+			{
+				..clear(model, "Opened ${file.name}. Saved outputs have not been verified."),
+				view,
+				alternate: NoAlternate,
+			}
 		}
 		(_, Ok(Failed(message))) => clear(model, message)
 		_ => clear(model, "The document operation failed. Please try again.")
@@ -286,4 +372,10 @@ Formats := [].{
 
 	program : Engine.Program({})
 	program = Engine.program(|| Engine.state(initial, render)).with_ports(Port.registrations(ports))
+}
+
+## A source edit invalidates the exact representation saved by a conversion.
+expect {
+	model = { ..Formats.initial, alternate: Exact(Formats.initial.view) }
+	Formats.edit(model, "changed").alternate == NoAlternate
 }

@@ -84,13 +84,21 @@ Install := [].{
 	footer = |_|
 		\\<footer><a href="../">← Back to Roclet</a><span>Built with <a href="https://www.roc-lang.org/">Roc</a>.</span></footer>
 
-	Model : { writing : Bool, message : Str, copy : Engine.Outbox({}) }
+	Model : {
+		clipboard : [Ready, Writing],
+		message : Str,
+		copy : Engine.Outbox({}),
+	}
 
 	initial : Model
-	initial = { writing: False, message: "", copy: Engine.outbox({}) }
+	initial = { clipboard: Ready, message: "", copy: Engine.outbox({}) }
 
-	command : Str, Str, Str -> Engine.Elem(Engine.Root)
-	command = |id, label, text| Engine.state(
+	command : {
+		id : Str,
+		label : Str,
+		text : Str,
+	} -> Engine.Elem(Engine.Root)
+	command = |{ id, label, text }| Engine.state(
 		Install.initial,
 		|state| {
 			model = state.signal()
@@ -106,8 +114,17 @@ Install := [].{
 								[
 									Engine.attr("type", "button"),
 									Engine.attr("id", id),
-									Html.disabled(model.map(|s| s.writing)),
-									Engine.on_click(state.update(|s| { ..s, writing: True, message: "", copy: s.copy.post({}) })),
+									Html.disabled(model.map(|s| s.clipboard == Writing)),
+									Engine.on_click(
+										state.update(
+											|s| {
+												..s,
+												clipboard: Writing,
+												message: "",
+												copy: s.copy.post({}),
+											},
+										),
+									),
 								],
 								[Engine.text(label)],
 							),
@@ -123,7 +140,7 @@ Install := [].{
 									Ok(_) => "Copied."
 									Err(_) => "Select and copy the command above manually."
 								}
-								{ ..s, writing: False, message }
+								{ ..s, clipboard: Ready, message }
 							},
 						),
 					),
@@ -142,11 +159,23 @@ Install := [].{
 				[],
 				[
 					Install.intro({}).to_elem(),
-					Install.command("copy-unix", "Copy macOS or Linux commands", Install.unix),
+					Install.command({
+						id: "copy-unix",
+						label: "Copy macOS or Linux commands",
+						text: Install.unix,
+					}),
 					Install.windows_heading({}).to_elem(),
-					Install.command("copy-windows", "Copy PowerShell commands", Install.windows),
+					Install.command({
+						id: "copy-windows",
+						label: "Copy PowerShell commands",
+						text: Install.windows,
+					}),
 					Install.start({}).to_elem(),
-					Install.command("copy-serve", "Copy start command", "roclet serve"),
+					Install.command({
+						id: "copy-serve",
+						label: "Copy start command",
+						text: "roclet serve",
+					}),
 					Install.manual({}).to_elem(),
 					Install.https({}).to_elem(),
 				],
@@ -158,3 +187,6 @@ Install := [].{
 	program : Engine.Program({})
 	program = Engine.program_startup({}, Engine.entries({ fallback: Some("/") }, [{ path: "/", route: Guide }]), |_| Install.view({}))
 }
+
+## The copy button starts ready for the first request.
+expect Install.initial.clipboard == Ready

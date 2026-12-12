@@ -19,7 +19,11 @@ step = |s, action| match action {
 	CloseLeft | CloseRight => {
 		if (s.right == 0) return s
 		receipt = if (s.dirty) Failed else Safe
-		match Workbench.close(action == CloseLeft, receipt, receipt, True) {
+		match Workbench.close({
+			destination: if (action == CloseLeft) RightLoaded else CloseRight,
+			right: receipt,
+			left: receipt,
+		}) {
 			Remove => { ..s, right: 0 }
 			Promote => { ..s, left: s.right, right: 0 }
 			WarnRight | WarnLeft | Wait | ReadRight | Cancel => s
@@ -28,7 +32,11 @@ step = |s, action| match action {
 	OpenLeft | OpenRight | Other => {
 		id = if (action == OpenLeft) 1.U32 else if (action == OpenRight) 2 else 3
 		if (s.dirty) return s
-		match Workbench.open(True, s.right == id, s.left == id) {
+		match Workbench.open({
+			named: True,
+			same: s.right == id,
+			other: s.left == id,
+		}) {
 			Load => { ..s, right: id }
 			Activate | Refuse => s
 		}
@@ -108,12 +116,12 @@ closing = |trace| {
 files : Str -> Fuzz.Outcome
 files = |value| {
 	if (value.to_utf8().len() > 32768) return Fuzz.reject
-	if (Files.project_path("folder/../${value}")) crash "traversal allowed"
-	if (Files.project_path("${value}/")) crash "empty component allowed"
-	if (Files.widget_key("${value}\"")) crash "unescaped quote in widget key"
-	if (Files.gist("/owner/abcde/${value}?token=secret") != "") crash "Gist accepted query data"
+	if (Files.is_project_path("folder/../${value}")) crash "traversal allowed"
+	if (Files.is_project_path("${value}/")) crash "empty component allowed"
+	if (Files.is_widget_key("${value}\"")) crash "unescaped quote in widget key"
+	if (Files.transform(12, "/owner/abcde/${value}?token=secret") != "") crash "Gist accepted query data"
 	pin = (if (value.is_empty()) "b" else "A").repeat(40)
-	if (Files.gist("/user/abcde/${pin}") != "https://gist.github.com/user/abcde/${pin}") crash "lost revision"
+	if (Files.transform(12, "/user/abcde/${pin}") != "https://gist.github.com/user/abcde/${pin}") crash "lost revision"
 	if (Files.priority("notebook.md") >= Files.priority("example-${value}.md")) crash "wrong precedence"
 	Fuzz.keep
 }
@@ -123,7 +131,13 @@ widgets = |events| {
 	var $value = 10.U8
 	for event in events {
 		before = $value
-		if Inputs.accept(1, 42, 1, 10, event.to_f64()) == 1 {
+		if Inputs.accept({
+			low: 1,
+			high: 42,
+			step: 1,
+			initial: 10,
+			value: event.to_f64(),
+		}) == Accepted {
 			$value = event
 		}
 		if ((event == 0 or event > 42) and $value != before) crash "out-of-bounds update"
@@ -138,8 +152,8 @@ positions = |suffix| {
 	units = Source.positions("A📝猫".concat(suffix).to_utf8())
 	if (units.take_first(9) != [0, 1, 1, 1, 1, 3, 3, 3, 4]) crash "byte offset inside a scalar"
 	if (units.len() != suffix.to_utf8().len() + 9) crash "missing terminal position"
-	if (Source.name("A${suffix}", False)) crash "upper-case rename accepted"
-	if (Source.name("name${suffix}!", False)) crash "effectful rename accepted"
+	if (Source.is_name("A${suffix}", False)) crash "upper-case rename accepted"
+	if (Source.is_name("name${suffix}!", False)) crash "effectful rename accepted"
 	Fuzz.keep
 }
 
@@ -174,6 +188,6 @@ WorkbenchSpec := [].{
 		Fuzz.target_with({ name: "source-positions", generator: Fuzz.str, examples: [Fuzz.example({ name: "surrogates", revision: "1", make: || "🌍猫" })], test: positions, show: Str.inspect }),
 		Bench.workload({ name: "source-Positions", cases: sizes, setup: |n| "🙂猫 xyz".repeat(n).to_utf8(), run: Source.positions, max_growth: Linear }),
 		Bench.workload({ name: "workbench-Inputs", cases: sizes, setup: |n| "key=1.0\n".repeat(n).concat("last=2.0"), run: Inputs.source, max_growth: Linear }),
-		Bench.workload({ name: "workbench-Paths", cases: sizes, setup: |n| "dir/".repeat(n).concat("file.roc"), run: Files.project_path, max_growth: Linear }),
+		Bench.workload({ name: "workbench-Paths", cases: sizes, setup: |n| "dir/".repeat(n).concat("file.roc"), run: Files.is_project_path, max_growth: Linear }),
 	]
 }
