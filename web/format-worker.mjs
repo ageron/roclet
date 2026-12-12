@@ -2,6 +2,7 @@ import {createWasmTransport} from '../compiler-adapter/wasm.mjs';
 import {BuildCache, compilerNamespace} from './build-cache.mjs';
 import {checkPatch, matchesBundle} from './compiler-wire.mjs';
 import {mountChanges} from './workspace.mjs';
+import {sha256} from './offline-cache.mjs';
 import {BrowserPackages} from './packages.mjs';
 
 let transport, cache, packages, previous, active, failed = false;
@@ -43,9 +44,7 @@ async function applyWorkspace(patch) {
   for (const file of patch?.put ?? []) {
     if (file.blob) {
       file.bytes = new Uint8Array(await file.blob.arrayBuffer());
-      const digest = await crypto.subtle.digest('SHA-256',file.bytes);
-      const hex = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2,'0')).join('');
-      if (file.sha256 !== hex) throw new Error('Attachment hash mismatch');
+      if (file.sha256 !== await sha256(file.bytes)) throw new Error('Attachment hash mismatch');
       fileBytes += file.bytes.length;
     } else fileBytes += new TextEncoder().encode(file.source).length;
   }

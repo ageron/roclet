@@ -104,3 +104,20 @@ test('an idle crash releases the completed snapshot and the next request starts 
   await second;
   doc.stop();
 });
+
+test('a different blob cannot claim a mounted digest and silently read the prior bytes',async()=>{
+  const {sha256}=await import('../web/offline-cache.mjs');
+  const doc=session(), blob=new Blob(['bytes']), hash=await sha256(await blob.arrayBuffer());
+  const read=file=>doc.request({files:[{path:'/workspace/input.bin',blob:file,sha256:hash}]});
+  const initial=read(blob);
+  doc.worker.answer({result:{}});
+  await initial;
+  const same=read(blob);
+  assert.equal(doc.worker.last.workspace.put.length,0);
+  doc.worker.answer({result:{}});
+  await same;
+  const worker=doc.worker, prepared=worker.last;
+  await assert.rejects(read(new Blob(['wrong'])),/Attachment hash mismatch/);
+  assert.equal(worker.last,prepared);
+  assert(worker.dead);
+});

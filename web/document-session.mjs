@@ -2,11 +2,12 @@ import {compilerSlot, disposition} from './compiler-service.mjs';
 import {protocol} from './compiler-wire.mjs';
 import {session} from './roc.mjs';
 import {fileChanges} from './workspace.mjs';
+import {sha256} from './offline-cache.mjs';
 const compiledModules=new WeakMap();
 function prepareCompiler(bytes) {
   let prepared=compiledModules.get(bytes);
   if(!prepared) {
-    prepared=Promise.all([WebAssembly.compile(bytes),crypto.subtle.digest('SHA-256',bytes)]).then(([module,hash])=>({module,compilerDigest:[...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,'0')).join('')}));
+    prepared=Promise.all([WebAssembly.compile(bytes),sha256(bytes)]).then(([module,compilerDigest])=>({module,compilerDigest}));
     compiledModules.set(bytes,prepared);
   }
   return prepared;
@@ -76,6 +77,7 @@ export class DocumentSession {
   #parent = 0;
   #build;
   #binding;
+  #verified = new WeakMap();
   constructor(bytes, WorkerType = Worker, slot = compilerSlot()) {
     this.bytes = bytes;
     this.WorkerType = WorkerType;
@@ -126,6 +128,11 @@ export class DocumentSession {
   request(request, options = {}) {
     // Snapshot before either queueing or asynchronously compiling the worker.
     const snapshot = structuredClone(request);
+    // Preserve immutable Blob identities. Cloning all the surrounding
+    // metadata must not turn every edit into a new attachment handle.
+    snapshot.files?.forEach((file,i)=>{
+      if (file.blob instanceof Blob) file.blob = request.files[i].blob;
+    });
     return new Promise((resolve, reject) => {
       if (this.#job >= 0xffffffff) throw new Error('Compiler session exhausted. Reopen the notebook.');
       const job = {request:snapshot, options:{...options}, resolve, reject, id:++this.#job, received:performance.now()};
@@ -229,8 +236,17 @@ export class DocumentSession {
       };
       worker.onerror = error => { if (worker === this.worker) fail(new Error(error.message)); };
       worker.onmessageerror = () => { if (worker === this.worker) fail(new Error('Unreadable compiler response')); };
+      // The worker checks every put. If a *different* Blob claims the
+      // digest of a resident file, verify it here before omitting the put.
+      const unchecked = files?.filter(file => file.blob instanceof Blob &&
+        this.files?.get(file.path) === 'blob:'+file.sha256 && this.#verified.get(file.blob) !== file.sha256);
       if (fresh && globalThis.Worker && worker instanceof globalThis.Worker) {
         prepareCompiler(this.bytes).then(send).catch(fail);
+      } else if (unchecked?.length) {
+        Promise.all(unchecked.map(async file => {
+          if (await sha256(await file.blob.arrayBuffer()) !== file.sha256)
+            throw new Error('Attachment hash mismatch');
+        })).then(()=>send({})).catch(fail);
       } else send({bytes:fresh ? this.bytes : undefined});
     } catch (error) { fail(error); }
   }
@@ -303,6 +319,9 @@ export class DocumentSession {
           if (worker === this.worker && !this.pending) this.slot.close(this);
         };
         this.files = owner.files;
+        for (const file of owner.request.files ?? []) {
+          if (file.blob instanceof Blob) this.#verified.set(file.blob,file.sha256);
+        }
         this.#revision = owner.ticket.target;
         this.#parent = owner.id;
         this.memoryBytes = data.transportMetrics?.memoryBytes ?? 0;
