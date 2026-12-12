@@ -15,14 +15,15 @@ async function release(source) {
 
 // Interrupt writes to Cache Storage itself, including the completion marker
 // and atomic publication. All other operations still use the real browser.
-function interruptAt(write) {
+function interruptAt(write,after=false) {
   return {
     has:name=>caches.has(name),delete:name=>caches.delete(name),
     async open(name) {
       const cache=await caches.open(name);
       return {match:url=>cache.match(url), put:async(url,body)=>{
-        if(--write===0) throw new DOMException('No space','QuotaExceededError');
+        if(--write===0 && !after) throw new DOMException('No space','QuotaExceededError');
         await cache.put(url,body);
+        if(write===0 && after) throw Error('Lost catalog receipt');
       }};
     },
   };
@@ -73,8 +74,11 @@ export async function offlineRecovery(report) {
     }
     report('concurrent installs reuse a verified version, every interrupted same-version repair boots the previous cache');
 
-    await prepareRelease(candidate,base,{fetcher});
-    await activateRelease(candidate,base);
+    await prepareRelease(candidate,base,{fetcher,storage:interruptAt(candidate.assets.length+2,true)});
+    const version=candidate.version;
+    assert.equal((await bootRelease(base,{version,canSwitch:async()=>false})).name,legacy);
+    assert.equal((await bootRelease(base,{version,canSwitch})).release.version,version);
+    report('a dropped catalog receipt preserves the stage and an explicit retry waits for the old clients');
     const cache=await caches.open((await readCatalog(base)).active.name);
     await cache.delete(compiler);
     const requested=[];

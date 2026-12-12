@@ -25,7 +25,7 @@ export function installOffline(release) {
       if(event.request.mode==='navigate' && url.href===editor) {
         const canSwitch=async()=>(await self.clients.matchAll({type:'window'})).every(client=>client.id===event.replacesClientId);
         try {
-          const entry=await bootRelease(base,{rollback,canSwitch});
+          const entry=await bootRelease(base,{version:release.version,rollback,canSwitch});
           active=Promise.resolve(select(entry));
           if(rollback) {
             const destination=new URL(event.request.url);
@@ -59,9 +59,10 @@ export function installOffline(release) {
     event.waitUntil((async()=>{
       try {
         const repair=type==='REPAIR_OFFLINE';
-        const status=repair?await prepareRelease(release,base):await verifyRelease(release,base);
+        const status=repair?await prepareRelease(release,base):await verifyRelease((await current()).release,base);
         if(repair) active=null;
-        reply.postMessage({ok:true,...status});
+        const state=await readCatalog(base);
+        reply.postMessage({ok:true,...status,waiting:state.ready.some(item=>item.release.version===release.version)});
       } catch(error) {reply.postMessage({ok:false,error:error.message});}
     })());
   });
