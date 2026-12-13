@@ -461,6 +461,7 @@ CellsSpec := [].{
 	## same operation stores a handle to an immutable record and editor tree.
 	Version : {
 		text : Str,
+		units : U32,
 		selection : List(U32),
 		width : U32,
 		module_source : Str,
@@ -469,48 +470,75 @@ CellsSpec := [].{
 	replay : List(U8) -> Fuzz.Outcome
 	replay = |events| {
 		if (events.len() > 96) return Fuzz.reject
-		var $live = { text: "A\r\n🙂B", selection: [4.U32, 2], width: 5.U32, module_source: "width = 5" }
+		var $live = { text: "A\r\n🙂B", units: 5.U32, selection: [4.U32, 2], width: 5.U32, module_source: "width = 5" }
 		empty : Document.History(Version)
 		empty = { past: [], future: [] }
 		var $journal = empty
 		# An independent linear tape truncates at the cursor on a new edit.
 		var $tape = [$live]
 		var $cursor = 0.U64
-		var $writes = 0.U64
+		var $turn = initial_draft
+		var $sequence = 0.U32
+		var $writes = 0.U32
 		for event in events {
 			choice = event % 5
 			before = $live
-			if choice < 3 {
-				next = match choice {
-					0 => { ..before, width: event.to_u32() }
-					1 => { ..before, text: before.text.concat("é"), selection: [0, 1] }
-					_ => { ..before, module_source: "width = ${event.to_str()}" }
+			same_input = choice == 0 and event.to_u32() == before.width
+			back = choice == 3
+			possible = if (back) $cursor != 0 else $cursor + 1 < $tape.len()
+			if choice < 3 and !same_input {
+				# Rendered offsets count CRLF once and the emoji twice.
+				n = before.units
+				incoming = { ..before, width: event.to_u32(), text: before.text.concat("é"), units: n + 1, selection: [n + 1, n], module_source: "width = ${event.to_str()}" }
+				(op, batch, expected) = match choice {
+					0 => (4.U32, [], { ..before, width: incoming.width })
+					1 => (1, [n, n + 1, 1, 0, n, n, 1, 1, n + 1, n], { ..before, text: incoming.text, units: n + 1, selection: incoming.selection })
+					_ => (9, [], { ..before, module_source: incoming.module_source })
+				}
+				$sequence = $sequence + 1
+				receipt = write($turn, $sequence, op, batch)
+				if (receipt.take_first(2) != [1, $sequence]) crash "write was not acknowledged"
+				$turn = receipt.drop_first(4).take_first(24)
+				if ($turn.first() != Ok(1)) crash "lost checkpoint"
+				$live = match receipt.drop_first(28) {
+					[1, 0, 2, 3] => { ..before, text: incoming.text, units: incoming.units, selection: incoming.selection }
+					[8] => { ..before, width: incoming.width }
+					[11] => { ..before, module_source: incoming.module_source }
+					_ => crash "unknown field in receipt"
 				}
 				(updated, _) = Document.move($journal, Remember(before))
 				$journal = updated
-				$live = next
-				$tape = $tape.take_first($cursor + 1).append(next)
+				$tape = $tape.take_first($cursor + 1).append(expected)
 				$cursor = $cursor + 1
-				$writes = $writes + 1
-			} else {
-				back = choice == 3
-				(updated, restore) = Document.move($journal, if (back) Back(before) else Forward(before))
-				$journal = updated
-				possible = if (back) $cursor != 0 else $cursor + 1 < $tape.len()
-				match restore {
-					Stay => if possible { crash "lost history entry" }
-					Restore(version) => {
-						if (!possible) crash "unexpected history movement"
-						$live = version
-						$cursor = if (back) $cursor - 1 else $cursor + 1
-						$writes = $writes + 1
-					}
+			} else if choice >= 3 and !possible {
+				$turn = send($turn, [2, Cells.flag(!back), 0, 0, 0, 0])
+				if ($turn.first() != Ok(0)) crash "crossed history boundary"
+			} else if choice >= 3 {
+				$turn = send($turn, [2, Cells.flag(!back), 0, 0, 0, 0])
+				movement = match $turn.first() {
+					Ok(3) => Back(before)
+					Ok(4) => Forward(before)
+					_ => crash "lost history effect"
 				}
+				(updated, restore) = Document.move($journal, movement)
+				$journal = updated
+				$live = match restore {
+					Stay => crash "lost history entry"
+					Restore(version) => version
+				}
+				$cursor = if (back) $cursor - 1 else $cursor + 1
 			}
-			if ($tape.get($cursor) != Ok($live)) crash "wrong text, selection, input or project restored"
-			if ($journal.past.len() != $cursor or $journal.future.len() + 1 + $cursor != $tape.len()) crash "wrong command availability"
+			if !same_input and (choice < 3 or possible) {
+				$writes = $writes + 1
+				if ($turn.get(3) != Ok($writes + 1) or $turn.get(12) != Ok(0)) crash "wrong revision or dirty state"
+				if ($tape.get($cursor) != Ok($live)) crash "wrong text, selection, input or project restored"
+				if ($journal.past.len() != $cursor or $journal.future.len() + 1 + $cursor != $tape.len()) crash "wrong command availability"
+				if ($turn.get(11) != Ok($cursor.to_u32_wrap()) or $turn.get(20) != Ok($journal.future.len().to_u32_wrap())) crash "history counters diverged"
+				saving = send($turn, [5])
+				$turn = send(saving, [6].concat(stamp(saving)).append(1))
+				if ($turn.first() != Ok(5) or $turn.get(12) != Ok(1)) crash "delivery was not durably acknowledged"
+			}
 		}
-		if ($writes > events.len()) crash "duplicated effect"
 		Fuzz.keep
 	}
 
