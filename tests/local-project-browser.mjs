@@ -12,7 +12,11 @@
   let win,n,files;
   const load=async(url)=>{
     frame.src=url;await new Promise(r=>frame.onload=r);
-    await until(()=>frame.contentDocument.documentElement.dataset.startup==='ready','editor startup: '+frame.contentDocument.body.innerText);
+    await until(()=>{
+      const doc=frame.contentDocument;
+      if(doc.documentElement.dataset.startup==='error') throw Error('Editor startup failed: '+doc.body.innerText);
+      return doc.documentElement.dataset.startup==='ready';
+    },'editor startup');
     win=frame.contentWindow;
     n=(await win.eval("import('./edit.mjs')")).workbench().left.notebook;
     files=(await win.eval("import('./local-files.mjs')")).localFiles;

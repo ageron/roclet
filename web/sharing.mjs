@@ -18,10 +18,11 @@ export async function captureExport(notebook,compiler,{results=false,debug=false
   const state=structuredClone(notebook.state);
   let current=structuredClone(notebook.result);
   const parsed=await notebook.inspect('export');
-  if(JSON.stringify(state.files)!==JSON.stringify(notebook.state.files))current=null;
+  const files=parsed.inspectedFiles ?? notebook.state.files;
+  if(JSON.stringify(state.files)!==JSON.stringify(files))current=null;
   if(!canExport(state.format, parsed.status)) throw new Error('Fix the errors before exporting runnable Roc, or switch to Markdown to save unfinished source.');
   const document={schema:1,title:state.title,format:state.format,preamble:state.preamble??'',metadata:state.metadata??'',source:state.sourceCurrent?state.source:'',sourceCurrent:!!state.sourceCurrent,mode:state.mode,
-    inputValues:inputValues(state.inputValues),files:projectFiles(notebook.state.files),attachments:attachments(state.attachments,notebook.state.files),
+    inputValues:inputValues(state.inputValues),files:projectFiles(files),attachments:attachments(state.attachments,files),
     cells:(state.sourceCurrent?(parsed.draft?.cells??parsed.model.cells):state.cells).map(({kind,source,attributes,outputs})=>({kind,source,attributes:attributes??'',outputs:outputs??[]}))};
   const outputCells = new Map(current?.model?.cells?.map((cell, i) => [cell.output, i]));
   const snapshots=results && ['ok','partial'].includes(current?.status) ? (current.evaluation?.values??[]).map(v=>({cell:outputCells.get(v.root) ?? -1,root:v.root,text:v.text,...(v.display?{display:normalizeDisplay(v.display)}:{})})) : [];

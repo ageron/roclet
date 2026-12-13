@@ -70,10 +70,12 @@ export function validDraft(record) {
     && ['roc', 'markdown'].includes(record.format) && typeof record.source === 'string'
     && Array.isArray(record.cells) && record.cells.every(c => typeof c.key === 'string' && typeof c.source === 'string' && ['code','markdown','generated'].includes(c.kind));
 }
+function workspaceFiles(files, blobs) {
+  return [...projectFiles(files),...attachments(blobs,files)].map(file=>({...file,path:`/workspace/${file.path}`}));
+}
 export function requestFor(state, action, target = state.format) {
   const request = { operation: 'document', action, format: state.format, target, source: state.sourceCurrent ? state.source : '', render: true };
-  request.files = projectFiles(state.files).map(file => ({...file, path:`/workspace/${file.path}`}));
-  request.files.push(...attachments(state.attachments, state.files).map(file => ({...file, path:`/workspace/${file.path}`})));
+  request.files = workspaceFiles(state.files,state.attachments);
   if (state.sourceCurrent) request.context = { preamble: state.preamble, metadata: state.metadata };
   else request.draft = { preamble: state.preamble, metadata: state.metadata, cells: state.cells.map(({ kind, source, attributes, outputs }) => ({ kind, source, attributes, outputs })) };
   if(['evaluate','analyze','check'].includes(action)) request.modules=[inputModule(state.inputValues)];
@@ -520,21 +522,34 @@ export class Notebook {
     this.result = result;
     if (result.graph) this.lastChecked = result;
   }
-  async request(request,{queue=false,onDispatch,onPackageWaiting,localFile=this.state?.serverFile}={}) {
+  async request(request,{queue=false,onDispatch,onPackageWaiting,localFile=this.state?.serverFile,evaluating=false}={}) {
     const runId=this.runId;
     const state=this.state;
+    let inspectedFiles;
     if(serverProject && localFile?.project===serverProject.config.root) {
       const files=await serverProject.files({serverFile:localFile});
       if(this.state?.id!==state.id || this.runId!==runId)throw new DOMException('Notebook changed','AbortError');
       const checked=projectFiles(files),changed=JSON.stringify(state.files)!==JSON.stringify(checked);
-      if(changed){
+      if(changed && evaluating){
         this.setProjectFiles(checked);
         throw Object.assign(new DOMException('Project changed','AbortError'),{projectRevision:this.state.revision});
+      }
+      // Inspecting an export (including Save as) or parsing a recovery
+      // draft must not edit the live notebook or cancel its own operation.
+      // Capture the directory once, including the exact files for bundling.
+      if (!evaluating) {
+        inspectedFiles=checked;
+        request.files=workspaceFiles(checked,state.attachments);
+        if(changed && localFile.path===state.serverFile?.path) {
+          this.result=this.lastChecked=null;
+          this.#epoch++;
+          this.emit('result');
+        }
       }
     }
     if (request.reactivity) this.#step(DISPATCHED);
     try {
-      return await this.session.request(request,{queue,onDispatch,timeout:this.timeout,notebook:state?.id,generation:this.#projection?.guard.generation,revision:state?.revision,loadPackage:this.loadPackage && (details=>{
+      const answer=await this.session.request(request,{queue,onDispatch,timeout:this.timeout,notebook:state?.id,generation:this.#projection?.guard.generation,revision:state?.revision,loadPackage:this.loadPackage && (details=>{
         if (runId!==this.runId) throw new DOMException('Superseded package request','AbortError');
         return this.loadPackage(details);
       }),onPackageProgress:details=>{
@@ -545,6 +560,7 @@ export class Notebook {
         if(runId!==this.runId) return;
         this.status=waiting?(details?.kind==='download'?'Preparing package…':'Waiting for package bundle…'):'Running…';this.emit();
       }});
+      return inspectedFiles ? {...answer,inspectedFiles} : answer;
     } catch(error) {
       if(runId===this.runId && error.compilerLost && error.name!=='AbortError') this.stop(error.name==='TimeoutError'?`Stopped after ${this.timeout/1000} seconds · automatic execution paused`:'Compiler stopped · automatic execution paused. Run again to rebuild.');
       if(runId===this.runId && error.name==='AbortError') {this.status='Package loading cancelled · run to retry';this.emit();}
@@ -581,7 +597,7 @@ export class Notebook {
       if (runId !== this.runId) return null;
       this.status = 'Running…'; this.emit();
       armTimeout();
-      const result = await this.request(request,{queue:automatic,localFile:capturedProject ? null : this.state.serverFile,onDispatch:()=>{interaction.dispatchedAt=performance.now();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
+      const result = await this.request(request,{queue:automatic,evaluating:true,localFile:capturedProject ? null : this.state.serverFile,onDispatch:()=>{interaction.dispatchedAt=performance.now();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
       const {effect: disposition} = this.#step(RECEIVED, runId, epoch, generation, revision, +automatic);
       if (disposition !== PUBLISH) {
         if (disposition === PREVIEW) {
