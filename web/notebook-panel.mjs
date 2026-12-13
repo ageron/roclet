@@ -1,15 +1,16 @@
 import { localFiles } from './local-files.mjs';
 import { Notebook, makeCell } from './edit-model.mjs';
 import { CellEditor, editorFor } from './cell-editor.mjs';
-import { cells as decisions, editor as editorDecision, panelText } from './roc.mjs';
+import { editor as editorDecision, panelText } from './roc.mjs';
 import { symbolAt, completionOptions, isVisibleDiagnostic } from './compiler-tools.mjs';
 import { renderMarkdown } from './markdown-view.mjs';
 import { settleMathStyles } from './math-view.mjs';
 import { renderDisplay } from './display-view.mjs';
+import { notebookSearch } from './notebook-search.mjs';
 import { prepareSnippet } from './snippets.mjs';
 import { engineDetails, engineStats } from './workbench.mjs';
 import {
-  testLocations, resultPlan, cardPlan, removePlan, runPlan, ownsClipboard, blurPlan, replaceMatches,
+  testLocations, resultPlan, cardPlan, removePlan, runPlan, ownsClipboard, blurPlan,
   CellSelection, insertionIndex, reorderCells, mergePlan, collapseValue, editCells,
   cellMime, encodeCells, decodeCells, checkInsertion,
 } from './edit-cells.mjs';
@@ -300,64 +301,6 @@ export class NotebookPanel {
       const edit = editCells(notebook.state.cells, indices, 'merge', {parsed, attributes});
       commitCells(edit);
       focusCell(edit.focus);
-    }
-    // Each panel owns its search controls, matches and cancellable worker.
-    let searchWorker, searchTimer, searchGeneration=0, searchMatches=[], searchIndex=-1, searchSnapshot='', searchRefresh, replacement;
-    const searchSources=()=>notebook.state.mode==='source'?[{key:null,source:notebook.state.source}]:editable().map(({key,source})=>({key,source}));
-    const searchIdentity=()=>JSON.stringify([notebook.state.id,notebook.captureGuard().generation,notebook.state.mode,notebook.state.revision]);
-    function findNotebook() {
-      closeMenus();part('find-bar').hidden=false;part('find-query').focus();part('find-query').select();updateFind();
-    }
-    function closeFind() {
-      part('find-bar').hidden=true;searchWorker?.terminate();clearTimeout(searchTimer);clearTimeout(searchRefresh);searchGeneration++;
-      if(notebook.state.mode==='source')sourceEditor.focus();else editCell(selection.focus);
-    }
-    function searchStatus(message) {
-      part('find-results').textContent=message??(searchMatches.length?`${searchIndex+1} of ${searchMatches.length}`:'No matches');
-      for(const id of ['find-prev','find-next','replace-next','replace-all'])part(id).disabled=!searchMatches.length;
-    }
-    function revealMatch() {
-      const match=searchMatches[searchIndex];if(!match)return;
-      const focused=document.activeElement;
-      let editor=sourceEditor;
-      if(match.key){selection.edit(match.key);renderSelection();editor=cards.get(match.key)?.editor;}
-      editor?.selectMatch(match.from,match.to);editor?.dom.scrollIntoView({block:'nearest'});
-      if(part('find-bar').contains(focused))focused.focus({preventScroll:true});
-      searchStatus();
-    }
-    function updateFind(preferred=null) {
-      if(part('find-bar').hidden)return;
-      searchWorker?.terminate();clearTimeout(searchTimer);const generation=++searchGeneration;
-      searchMatches=[];searchIndex=-1;searchSnapshot=searchIdentity();searchStatus(part('find-query').value?'Searching…':'Enter text to find');
-      if(!part('find-query').value)return;
-      const worker=searchWorker=new Worker(new URL('./notebook-search-worker.mjs',import.meta.url),{type:'module'});
-      const fail=message=>{if(generation!==searchGeneration)return;searchGeneration++;worker.terminate();clearTimeout(searchTimer);searchStatus(message);};
-      searchTimer=setTimeout(()=>fail('Search took too long. Try a simpler expression.'),1500);
-      worker.onerror=()=>fail('Search could not start. Please reload and try again.');
-      worker.onmessage=({data})=>{
-        if(generation!==searchGeneration)return;clearTimeout(searchTimer);worker.terminate();
-        if(searchSnapshot!==searchIdentity()){updateFind();return;}
-        if(data.error){searchStatus(data.error);return;}
-        searchMatches=data.matches;searchIndex=searchMatches.length?0:-1;
-        if(preferred){const positions=new Map(searchSources().map((c,i)=>[c.key,i])), cell=positions.get(preferred.key) ?? -1;const at=searchMatches.findIndex(m=>positions.get(m.key)>cell||(m.key===preferred.key&&m.from>=preferred.from));if(at>=0)searchIndex=at;}
-        searchStatus();if(part('find-bar').contains(document.activeElement))revealMatch();
-      };
-      replacement=part('replace-query').value;
-      worker.postMessage({sources:searchSources(),query:part('find-query').value,caseSensitive:part('find-case').checked,regex:part('find-regex').checked,replacement});
-    }
-    function stepFind(delta) {
-      if(searchSnapshot!==searchIdentity()){updateFind();return;}
-      if(!searchMatches.length)return;searchIndex=decisions(111,1,searchMatches.length,searchIndex,+(delta<0))[0];revealMatch();
-    }
-    function replaceFind(all) {
-      if(searchSnapshot!==searchIdentity()){updateFind();return;}
-      if(!searchMatches.length)return;
-      const chosen=all?searchMatches:[searchMatches[searchIndex]], current=chosen[0];
-      if (!all && !current.single) {searchStatus('Replacement exceeds the 256 KiB notebook limit.');return;}
-      const sources = replaceMatches(searchSources(), chosen, replacement);
-      notebook.replaceMatches(sources);
-      clearTimeout(searchRefresh);
-      updateFind(all?null:{key:current.key,from:current.from+current.length+(current.from===current.to?1:0)});
     }
     function insertion(position) {
       const rail = document.createElement('div'); rail.className = 'insertion';
@@ -676,7 +619,7 @@ export class NotebookPanel {
           cancelAnimationFrame(resultsFrame); resultsFrame=null; renderResults();
           break;
       }
-      if(!part('find-bar').hidden && searchSnapshot!==searchIdentity()){searchMatches=[];searchStatus('Searching…');clearTimeout(searchRefresh);searchRefresh=setTimeout(()=>updateFind(),120);}
+      search.refresh();
     }
     const sourceEditor=new CellEditor(part('source'),{highlighter,
       label:'Roclet notebook source',delivery:()=>notebook.delivery(),
@@ -731,9 +674,19 @@ export class NotebookPanel {
       if(part('app-header').open)headerEditor.view.requestMeasure();
     };
     part('back-notebook').onclick = () => this.setMode('notebook');
-    for(const id of ['find-query','replace-query','find-case','find-regex'])part(id).oninput=()=>updateFind();
-    part('find-close').onclick=closeFind;part('find-prev').onclick=()=>stepFind(-1);part('find-next').onclick=()=>stepFind(1);
-    part('replace-next').onclick=()=>replaceFind(false);part('replace-all').onclick=()=>replaceFind(true);
+    const search = notebookSearch({
+      notebook, part, editable,
+      editorFor(key) {
+        if (key === null) return sourceEditor;
+        selection.edit(key);
+        renderSelection();
+        return cards.get(key)?.editor;
+      },
+      restoreFocus() {
+        if (notebook.state.mode === 'source') sourceEditor.focus();
+        else editCell(selection.focus);
+      },
+    });
     // The panel owns the DOM observations. Editor.shortcut decides which
     // command, if any, runs before CodeMirror or the browser sees the key.
     const shortcuts = [
@@ -760,8 +713,8 @@ export class NotebookPanel {
       event.preventDefault();
       event.stopPropagation();
       switch (command) {
-        case 'closeFind': return closeFind();
-        case 'previousMatch': case 'nextMatch': return stepFind(command === 'previousMatch' ? -1 : 1);
+        case 'closeFind': return search.close();
+        case 'previousMatch': case 'nextMatch': return search.step(command === 'previousMatch');
         case 'blurSource': notebook.finishEditing(); return sourceEditor.element.blur();
         case 'closeMenu': return editor.closeCompletion();
         case 'focusHeader': return focusHeader();
@@ -834,7 +787,7 @@ export class NotebookPanel {
       editCell(cell.key);
       if(recipe.selection)cards.get(cell.key)?.editor.selectMatch(recipe.selection.anchor,recipe.selection.head);
     };
-    this.find = findNotebook;
+    this.find = () => { closeMenus(); search.open(); };
     this.undo = redo => { notebook.undo(redo); this.focusSelection(); };
     this.setMode = mode => perform(async () => {
       await notebook.mode(mode);
@@ -869,7 +822,19 @@ export class NotebookPanel {
     const pageHide = () => void notebook.flushEdits();
     window.addEventListener('pagehide',pageHide);
     document.addEventListener('visibilitychange',flush);
-    this.disposeEditors = () => { window.removeEventListener('pagehide',pageHide); document.removeEventListener('visibilitychange',flush); cancelAnimationFrame(resultsFrame);titleSize.disconnect(); searchWorker?.terminate();clearTimeout(searchTimer);clearTimeout(searchRefresh);searchGeneration++; sourceEditor.destroy(); headerEditor.destroy(); for (const view of cards.values()) {view.editor.destroy();for(const rich of view.results.querySelectorAll('.rich-output'))rich.dispose?.();} };
+    this.disposeEditors = () => {
+      window.removeEventListener('pagehide', pageHide);
+      document.removeEventListener('visibilitychange', flush);
+      cancelAnimationFrame(resultsFrame);
+      titleSize.disconnect();
+      search.dispose();
+      sourceEditor.destroy();
+      headerEditor.destroy();
+      for (const view of cards.values()) {
+        view.editor.destroy();
+        for (const rich of view.results.querySelectorAll('.rich-output')) rich.dispose?.();
+      }
+    };
   }
   get title() { return this.notebook.state?.title || 'Untitled'; }
   get loading() { return this.root.dataset.loading === 'true'; }

@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {byText, descendingByNumber} from '../web/ordering.mjs';
 import {DraftStore} from '../web/edit-store.mjs';
-import {indexResults, replaceMatches, testLocations} from '../web/edit-cells.mjs';
+import {replaceMatches} from '../web/notebook-search.mjs';
+import {indexResults, testLocations} from '../web/edit-cells.mjs';
 
 const sizes = [0, 1, 6, 7, 128, 512, 2048];
 
@@ -65,11 +66,11 @@ test('out-of-order and repeated test offsets use UTF-8 byte columns', () => {
 });
 
 test('bulk replacement handles zero-width hits, multiple cells and source mode', () => {
-  const matches = Array.from({length:10000}, (_,i) => ({key:'a',from:i,to:i+1,insert:'猫'}));
-  matches.push({key:'b',from:1,to:1,insert:'-'});
+  const matches = Array.from({length:10000}, (_,i) => ({key:'a',from:i,to:i+1,parts:[1,0,1]}));
+  matches.push({key:'b',from:1,to:1,parts:[1,1,2]});
   const sources = [{key:'a',source:'x'.repeat(10000)}, {key:'b',source:'12'}, {key:'c',source:'keep'}];
-  assert.deepEqual([...replaceMatches(sources,matches).values()], ['猫'.repeat(10000),'1-2','keep']);
-  assert.equal(replaceMatches([{key:null,source:'12'}],[{key:null,from:0,to:2,insert:''}]).get(null),'');
+  assert.deepEqual([...replaceMatches(sources,matches,'猫-').values()], ['猫'.repeat(10000),'1-2','keep']);
+  assert.equal(replaceMatches([{key:null,source:'12'}],[{key:null,from:0,to:2,parts:[]}],'').get(null),'');
 });
 
 test('many fenced Roc snippets share one Markdown byte index across Unicode text', async () => {

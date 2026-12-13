@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {replaceMatches} from '../web/edit-cells.mjs';
+import {replaceMatches} from '../web/notebook-search.mjs';
 
 let reply;
 globalThis.self = {postMessage:value=>{ reply=value; }};

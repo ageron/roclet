@@ -238,35 +238,6 @@ export function resultPlan(notebook, cards) {
   };
 }
 
-// Matches arrive in document order, so even a replace-all with thousands of
-// hits in one cell copies each unchanged slice just once.
-export function replaceMatches(sources, matches, replacement) {
-  const result = new Map(sources.map(({key, source}) => [key, source]));
-  let current, source, parts, offset;
-  function finish() {
-    if (parts) result.set(current, parts.concat(source.slice(offset)).join(''));
-  }
-  for (const {key, from, to, insert, parts:ranges} of matches) {
-    if (!parts || current !== key) {
-      finish();
-      current = key;
-      source = result.get(key);
-      parts = [];
-      offset = 0;
-    }
-    parts.push(source.slice(offset, from));
-    if (ranges) {
-      for (let i=0; i<ranges.length; i+=3) {
-        const text = ranges[i] ? replacement : source;
-        parts.push(text.slice(ranges[i+1], ranges[i+2]));
-      }
-    } else parts.push(insert);
-    offset = to;
-  }
-  finish();
-  return result;
-}
-
 // Compiler offsets and displayed columns are both UTF-8 bytes. Walk the
 // cell once even if tests arrive out of order or several share a location.
 export function testLocations(source, bodyStart, tests) {

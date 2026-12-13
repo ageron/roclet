@@ -1,5 +1,5 @@
 import { DocumentSession } from './document-session.mjs';
-import { utf16Positions } from './compiler-tools.mjs';
+import { utf16Positions } from './roc.mjs';
 
 function byteSpans(bytes, facts, offset) {
   const spans = [], positions = utf16Positions(bytes);

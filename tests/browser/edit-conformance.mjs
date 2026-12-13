@@ -1,5 +1,5 @@
 import { Notebook, newDraft, makeCell } from '../../web/edit-model.mjs';
-import { replaceMatches } from '../../web/edit-cells.mjs';
+import { replaceMatches } from '../../web/notebook-search.mjs';
 import { DraftStore } from '../../web/edit-store.mjs';
 import { renderMarkdown } from '../../web/markdown-view.mjs';
 import { DocumentSession } from '../../web/document-session.mjs';
