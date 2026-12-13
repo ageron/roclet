@@ -12,14 +12,19 @@ function policy() {
   }));
 }
 const packageKey=async url=>'/cache/package/'+[...new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(url)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+// Only failures to acquire a usable archive can be resolved by a chooser.
+// Exceptions from the compiler itself must escape and retire its worker.
+class BundleError extends Error {}
+class RejectedBundle extends BundleError {}
+
 // URLs and extraction destinations come exclusively from Roc's resolver. The
 // compiler verifies Roc package hashes and unbundles archives; JS stores bytes.
 export class BrowserPackages {
   constructor(cache,{fetch=globalThis.fetch.bind(globalThis),loadBundle,onDownload=()=>{},onProgress=()=>{},locks=globalThis.navigator?.locks,downloadTimeout=45000}={}) {this.cache=cache;this.fetch=fetch;this.loadBundle=loadBundle;this.onDownload=onDownload;this.onProgress=onProgress;this.locks=locks;this.downloadTimeout=downloadTimeout;this.loaded=null;}
   async remember(transport,url,bytes) {
     const {fits}=await policy();
-    if(!fits(bytes.length)) throw new Error('Roc package exceeds the 32 MiB browser cache limit');
-    if(!transport.installPackage(url,bytes)) throw new Error('Roc rejected this bundle: invalid archive or content hash. Choose the bundle from the download link.');
+    if(!fits(bytes.length)) throw new BundleError('Roc package exceeds the 32 MiB browser cache limit');
+    if(!transport.installPackage(url,bytes)) throw new RejectedBundle('Roc could not install this bundle. It may have an invalid archive or content hash. Choose the bundle from the download link.');
     const snapshot=await this.loaded,{entries}=snapshot,path=await packageKey(url);
     snapshot.total+=bytes.length-(entries.get(path)?.length??0);
     entries.set(path,bytes);
@@ -51,7 +56,9 @@ export class BrowserPackages {
     snapshot.entries.delete(path);
     snapshot.total-=cached.length;
     await this.cache.remove(path);
-    return false;
+    // The adapter's zero result can also mean a partial mount. Do not
+    // download or try to install another copy into this instance.
+    throw new Error('Cannot restore cached Roc package. Run again to reload it.');
   }
   async read(response,url,signal) {
     const {fits,report}=await policy();
@@ -93,11 +100,14 @@ export class BrowserPackages {
       const signal=AbortSignal.timeout(this.downloadTimeout);
       const download=async(recheck=false)=>{
         if(recheck && await this.restore(transport,url,path,true))return 'cached';
-        signal.throwIfAborted();
-        this.onProgress({phase:'downloading',url});
-        const response=await this.fetch(url,{mode:'cors',credentials:'omit',signal,onProgress:this.onProgress});
-        if(!response.ok)throw new Error(`HTTP ${response.status}`);
-        const bytes=await this.read(response,url,signal);
+        let bytes;
+        try {
+          signal.throwIfAborted();
+          this.onProgress({phase:'downloading',url});
+          const response=await this.fetch(url,{mode:'cors',credentials:'omit',signal,onProgress:this.onProgress});
+          if(!response.ok)throw new Error(`HTTP ${response.status}`);
+          bytes=await this.read(response,url,signal);
+        } catch(error) { throw new BundleError(error.message,{cause:error}); }
         this.onProgress({phase:'verifying',url});
         await this.remember(transport,url,bytes);
         return 'downloaded';
@@ -113,6 +123,7 @@ export class BrowserPackages {
         } catch(error) {
           // Restricted contexts may expose an unusable LockManager. Retain the
           // ordinary verified download path, without retrying a failed owner.
+          if(!entered && signal.aborted)throw new BundleError(error.message,{cause:error});
           if(!(await policy()).canBypassLock(entered,signal.aborted))throw error;
         }
       }
@@ -122,11 +133,15 @@ export class BrowserPackages {
     return this.prompt(transport,url,failure,false);
   }
   async prompt(transport,url,failure,retry) {
+    if(!(failure instanceof BundleError))throw failure;
     if(!this.loadBundle) throw new Error(`Cannot download Roc package ${url}: ${failure.message}`);
     for(;;) {
-      const bytes=await this.loadBundle({url,error:failure.message,retry});
+      const bytes=await this.loadBundle({url,error:failure.message,retry,discard:failure instanceof RejectedBundle});
       try {await this.remember(transport,url,bytes);return 'loaded';}
-      catch(error) {failure=error;retry=true;}
+      catch(error) {
+        if(!(error instanceof BundleError))throw error;
+        failure=error;retry=true;
+      }
     }
   }
   async evaluate(transport,request,resumed) {

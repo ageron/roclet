@@ -90,3 +90,37 @@ test('streamed archives cannot bypass the size limit when Content-Length is miss
   await assert.rejects(packages.install({installPackage(){installed=true;return true;}},url),/32 MiB/);
   assert.equal(installed,false);assert.equal(cancelled,true);assert.deepEqual(decodeCacheStream(await cache.load()),[]);
 });
+
+test('compiler failures during package installation never open or repeat a chooser',async()=>{
+  for(const stage of ['download','choice','resume']) {
+    const cache=new BuildCache(`package-fault-${stage}:packages`,{indexedDB:null});
+    await cache.clear();
+    const bytes=Uint8Array.of(7);
+    const failure=new WebAssembly.RuntimeError('interrupted package installation');
+    let prompts=0,attempts=0;
+    const packages=new BrowserPackages(cache,{
+      locks:locks(),
+      fetch:async()=>stage==='choice'?new Response('',{status:404}):new Response(bytes),
+      loadBundle:async()=>{
+        if(++prompts>1)throw Error('Unexpected retry');
+        return bytes;
+      },
+    });
+    const compiler={installPackage(){attempts++;throw failure;}};
+    await assert.rejects(packages.install(compiler,url,stage==='resume'?{url,bytes}:undefined),error=>error===failure);
+    assert.equal(prompts,stage==='choice'?1:0);
+    assert.equal(attempts,1);
+    assert.deepEqual(decodeCacheStream(await cache.load()),[]);
+  }
+});
+
+test('a failed cached package mount evicts the entry and stops before another download',async()=>{
+  const cache=new BuildCache('failed-package-restore:packages',{indexedDB:null});
+  await cache.clear();
+  let downloads=0;
+  const packages=new BrowserPackages(cache,{fetch:async()=>{downloads++;return new Response(Uint8Array.of(7));}});
+  assert.equal(await packages.install(transport(),url),'downloaded');
+  await assert.rejects(packages.install({installPackage:()=>false},url),/Cannot restore cached Roc package/);
+  assert.equal(downloads,1);
+  assert.deepEqual(decodeCacheStream(await cache.load()),[]);
+});

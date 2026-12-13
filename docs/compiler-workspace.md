@@ -243,6 +243,12 @@ same package again with the selected bytes. It can restore prior verified
 dependencies from storage. A missing prerequisite fails recovery without
 starting another download. Stop cancels the outstanding choice.
 
+The adapter reports the same rejection for an invalid archive and a failure
+partway through installation. If a download or file selection is rejected,
+the chooser can accept a corrected bundle only on a fresh worker. A failed
+cache import clears the affected cache or entry before the next explicit Run.
+A compiler exception during package installation or cache export fails the job.
+
 A failed mount, crash or timeout discards the whole worker. Automatic
 execution pauses on failure. Explicit Run creates a new instance and sends the
 complete current file set. No operation retries itself on a partially mounted

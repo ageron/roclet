@@ -146,25 +146,27 @@ async function faults() {
   const source = `
     import ${JSON.stringify(workerUrl)};
     const instantiate = WebAssembly.instantiate, receive = onmessage;
-    let failAt, original;
+    let failAt, original, trap, reject;
     const send = postMessage;
     globalThis.postMessage = data => send(original ? {...data,ticket:original} : data);
     WebAssembly.instantiate = async (...args) => {
       const instance = await instantiate(...args);
       if (!instance.exports?.roclet_file_put) return instance;
       const exports = {...instance.exports};
-      for (const name of ['roclet_file_drop','roclet_file_put']) {
+      const mounts = ['roclet_file_drop','roclet_file_put'];
+      for (const name of [...mounts,'roclet_cache_import','roclet_cache_take_updates','roclet_package_install']) {
         exports[name]=(...args)=>{
           const ok = instance.exports[name](...args);
-          if (--failAt === 0) throw new Error('interrupted '+name);
-          return ok;
+          if (name === trap || (mounts.includes(name) && --failAt === 0))
+            throw new WebAssembly.RuntimeError('interrupted '+name);
+          return name === reject ? 0 : ok;
         };
       }
       return {exports};
     };
     onmessage = event => {
       if (event.data.silent) return;
-      failAt = event.data.failAt;
+      ({failAt,trap,reject} = event.data);
       if (event.data.wrongBase) {
         original = {...event.data.ticket};
         event.data.ticket.base++;
@@ -204,6 +206,15 @@ async function faults() {
       assert.equal(fresh.transportMetrics.fresh,1);
       assert.deepEqual(outputs(fresh),['8']);
     }
+    fault = {trap:'roclet_cache_take_updates'};
+    await assert.rejects(doc.request(after),{message:'interrupted roclet_cache_take_updates',compilerLost:true});
+    assert(!doc.worker && !doc.files);
+    fault = {reject:'roclet_cache_import'};
+    await assert.rejects(doc.request(after),{message:'Cannot restore compiler cache. Run again to rebuild it.',compilerLost:true});
+    assert(!doc.worker && !doc.files);
+    fault = {trap:'roclet_package_install'};
+    await assert.rejects(doc.request(packaged(packageURL())),{message:'interrupted roclet_package_install',compilerLost:true});
+    assert(!doc.worker && !doc.files);
     fault = {wrongBase:true};
     await assert.rejects(doc.request(after),/workspace base mismatch/);
     assert(!doc.worker && !doc.files);
@@ -214,7 +225,7 @@ async function faults() {
     assert.deepEqual(outputs(await doc.request(after)),['8']);
     close(doc);
   } finally { URL.revokeObjectURL(blob); }
-  report('PASS failed drop, both failed puts, wrong patch base and timeout discard the heap before explicit recovery');
+  report('PASS failed drop, both failed puts, cache import/export, package install, wrong patch base and timeout discard the heap before explicit recovery');
 }
 
 async function continuations() {
@@ -240,7 +251,20 @@ async function continuations() {
   resumed.choice.resolve(bytes);
   assert.deepEqual(outputs(await resumed.job),['42.0']);
   assert(current.signal.aborted && bytes.length>0);
+  left.stop(); // The existing compiler already has this content hash mounted.
+  const rejected = packaged(packageURL('retry-'+crypto.randomUUID()+'/'));
+  let prompts = 0;
+  const answer = await left.request(rejected,{loadPackage:details=>{
+    if (++prompts === 1) return Uint8Array.of(0);
+    assert.equal(prompts,2);
+    assert(details.retry && details.discard && !left.worker);
+    return bytes;
+  }});
+  assert.equal(prompts,2);
+  assert.equal(answer.transportMetrics.fresh,1);
+  assert.deepEqual(outputs(answer),['42.0']);
   close(left); close(right);
+  report('PASS rejected bundle retires the compiler and a corrected archive resumes the same job');
   report('PASS cancelled and late package choices, second panel operation while prompting, verified continuation after admission');
 }
 
