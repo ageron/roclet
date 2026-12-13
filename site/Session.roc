@@ -90,10 +90,17 @@ Session :: [].{
 		# Only an unavailable lock manager can fall back to a direct fetch.
 		31 => if (a == 0 and b == 0) 1 else 0
 		32 => if (a >= 150) 1 else 0
+		# A network download has its own deadline. Keep a watchdog for a
+		# silent worker, but suspend deadlines while the user chooses a file.
+		33 => match unpack(a) {
+			Idle | Busy(Choosing, _) => 0
+			Busy(Downloading, _) => 60000
+			Busy(Running, _) => if (c == 0) 60000 else b.max(1)
+		}
 		_ => {
 			# Async callbacks carry the originating request. The host checks
 			# object identity, so even a reused worker has distinct requests.
-			event = if (op >= 5 and b == 0) Stale else event_for(op)
+			event = if (op >= 5 and b == 0) Stale else event_for(op, b, c)
 			{ state, effect } = step(unpack(a), event)
 			pack(state) + effect_code(effect) * 8
 		}
@@ -145,7 +152,7 @@ Queue : [Empty, Queued]
 State : [Idle, Busy(Phase, Queue)]
 
 Event : [
-	Automatic,
+	Automatic({ admitted : Bool, automatic : Bool }),
 	Manual,
 	Stop,
 	Invalidate,
@@ -179,6 +186,7 @@ Effect : [
 	Reject,
 	Report,
 	Send,
+	Replace,
 ]
 
 Transition : { state : State, effect : Effect }
@@ -186,10 +194,16 @@ Transition : { state : State, effect : Effect }
 step : State, Event -> Transition
 step = |state, event| match (state, event) {
 	(_, Stop) => { state: Idle, effect: Terminate }
-	(Idle, Automatic) | (Idle, Manual) => { state: Busy(Running, Empty), effect: Dispatch }
+	(Idle, Automatic(_)) | (Idle, Manual) => { state: Busy(Running, Empty), effect: Dispatch }
 	(Idle, _) => { state: Idle, effect: Ignore }
 	(Busy(phase, queue), _) => match event {
-		Automatic => { state: Busy(phase, Queued), effect: Enqueue }
+		# Keep an automatic job's queue position until it starts. An open
+		# package chooser has released its slot but still owns its request.
+		Automatic(previous) if phase == Running and previous.automatic and !previous.admitted => {
+			state: Busy(Running, Empty),
+			effect: Replace,
+		}
+		Automatic(_) => { state: Busy(phase, Queued), effect: Enqueue }
 		Manual => { state: Busy(Running, Empty), effect: Restart }
 		Invalidate => { state: Idle, effect: Terminate }
 		ClearQueue => { state: Busy(phase, Empty), effect: Drop }
@@ -336,9 +350,9 @@ pack = |state| match state {
 	}
 }
 
-event_for : U32 -> Event
-event_for = |op| match op {
-	0 => Automatic
+event_for : U32, U32, U32 -> Event
+event_for = |op, b, c| match op {
+	0 => Automatic({ admitted: b != 0, automatic: c != 0 })
 	1 => Manual
 	2 => Stop
 	3 => Invalidate
@@ -373,6 +387,7 @@ effect_code = |effect| match effect {
 	Reject => 13
 	Report => 14
 	Send => 15
+	Replace => 16
 }
 
 ## Finishing a job with an automatic successor drains the queue exactly once.

@@ -17,11 +17,11 @@ function prepareCompiler(bytes) {
 const event = {
   automatic:0, manual:1, stop:2, invalidate:3, clearQueue:4, expired:5,
   download:6, downloaded:7, choose:8, selected:9, finished:10, failed:11,
-  progress:12, prepared:13, delay:20,
+  progress:12, prepared:13, delay:20, watchdog:33,
 };
 const effects = [
   'ignore','dispatch','restart','enqueue','terminate','drop','preempt','pause',
-  'resume','prompt','submit','publish','drain','reject','report','send',
+  'resume','prompt','submit','publish','drain','reject','report','send','replace',
 ];
 const micros = ms => Math.min(0xffffffff, Math.max(0, Math.round(ms * 1000)));
 
@@ -53,7 +53,9 @@ export class DocumentSession {
 
   #step(op, owner) {
     // Each promise has a distinct identity, including on a reused worker.
-    const result = session(op, this.#state, Number(owner === this.pending));
+    const result = op === event.automatic
+      ? session(op, this.#state, this.pending?.running, this.pending?.options.queue)
+      : session(op, this.#state, owner === this.pending);
     this.#state = result & 7;
     return effects[result >>> 3];
   }
@@ -104,15 +106,12 @@ export class DocumentSession {
       const job = {request:snapshot, options:{...options}, resolve, reject, id:++this.#job, received:performance.now()};
       const effect = this.#step(options.queue ? event.automatic : event.manual);
       if (effect === 'restart') this.#terminate();
-      if (effect !== 'enqueue') return this.#dispatch(job);
-      // Supersede an automatic intent that has yet to claim the slot
-      // without giving up its place in the fairness queue.
-      if (this.pending.options.queue && !this.pending.running && !this.pending.ticket) {
-        this.clearQueued();
+      if (effect === 'replace') {
         this.pending.reject(new DOMException('Superseded', 'AbortError'));
         Object.assign(this.pending,job);
         return;
       }
+      if (effect !== 'enqueue') return this.#dispatch(job);
       this.#drop();
       this.queued = job;
       this.#armBudget();
@@ -148,9 +147,15 @@ export class DocumentSession {
     this.#terminate(error);
   }
 
-  #watch(owner, delay = owner.options.timeout ?? 60000) {
+  // Restart the time budget when package work finishes. Roc determines
+  // which phases permit preemption and which have a worker deadline.
+  #syncTimers(owner) {
+    if (!this.waiting) this.started = performance.now();
+    this.#armBudget();
     clearTimeout(owner.deadline);
-    owner.deadline = setTimeout(() => {
+    const {timeout} = owner.options;
+    const delay = session(event.watchdog,this.#state,timeout,timeout != null);
+    if (delay) owner.deadline = setTimeout(() => {
       this.#fail(owner, new DOMException('Compiler timed out', 'TimeoutError'));
     },delay);
   }
@@ -167,10 +172,8 @@ export class DocumentSession {
       if (this.#binding && (notebook !== this.#binding.notebook || generation !== this.#binding.generation))
         this.#retire();
       this.#binding = {notebook,generation};
-      this.started = performance.now();
       owner.running = true;
-      this.#armBudget();
-      this.#watch(owner);
+      this.#syncTimers(owner);
       if (!bundle) options.onDispatch?.();
       if (owner.controller.signal.aborted) return;
       const fresh = !this.worker;
@@ -228,10 +231,7 @@ export class DocumentSession {
       case 'report': return onPackageProgress?.(data.packageProgress);
       case 'pause':
       case 'resume':
-        // Package fetches have their own 45s bound. Leave a watchdog for
-        // workers that die without reporting a network failure.
-        this.#watch(owner,this.waiting ? 60000 : undefined);
-        this.#syncBudget();
+        this.#syncTimers(owner);
         return onPackageWaiting?.(this.waiting, {kind:'download'});
       case 'prompt': {
         const {packageNeeded} = data, {signal} = owner.controller;
@@ -240,9 +240,8 @@ export class DocumentSession {
           throw new Error('Invalid package continuation');
         (owner.prompts ??= new Set()).add(packageNeeded.token);
         owner.choice = {token:packageNeeded.token,url:packageNeeded.url};
-        clearTimeout(owner.deadline);
         if (!loadPackage) return fail(new Error(`Cannot download Roc package ${packageNeeded.url}: ${packageNeeded.error}`));
-        this.#syncBudget();
+        this.#syncTimers(owner);
         // A file chooser must not monopolize the shared slot. The selected
         // bundle can resume this worker or hydrate its replacement.
         owner.running = false;
@@ -260,8 +259,7 @@ export class DocumentSession {
           this.slot.admit(this,owner,switched=>{
             if (this.#step(event.selected, owner) !== 'submit') return;
             owner.running = true;
-            this.#syncBudget();
-            this.#watch(owner);
+            this.#syncTimers(owner);
             try { onPackageWaiting?.(false); } catch (error) { return fail(error); }
             if (signal.aborted) return;
             if (!this.worker) return this.#start(owner, switched, bundle);
@@ -298,10 +296,5 @@ export class DocumentSession {
         owner.resolve({...data.result, workerMs:data.workerMs, ...(data.transportMetrics ? {transportMetrics:{...owner.metrics,...data.transportMetrics}} : {})});
         if (effect === 'drain') this.#drain(false);
     }
-  }
-  #syncBudget() {
-    if (this.waiting) return clearTimeout(this.budgetTimer);
-    this.started = performance.now();
-    this.#armBudget();
   }
 }
