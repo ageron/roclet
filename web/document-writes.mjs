@@ -170,6 +170,31 @@ async function editing() {
     assert(view.state.doc.toString().startsWith('late'));
   } finally {editor.destroy();}
 }
+async function orderedChanges() {
+  await load('ab');
+  let last;
+  const editor=new CellEditor(document.body,{
+    source:'ab',delivery:()=>notebook.delivery(),
+    onChange:(snapshot,phase,selection,receipt)=>{
+      last=()=>notebook.editCell(0,snapshot,phase,selection,receipt);
+      last(); // Drop the host's acknowledgement and continue editing.
+    },
+  });
+  try {
+    editor.view.dispatch({changes:{from:1,insert:'X'}});
+    const replayFirst=last;
+    editor.view.dispatch({changes:{from:1,to:2,insert:'Y'}});
+    assert(last().duplicate);
+    assert.throws(replayFirst);
+    await notebook.flushEdits();
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].record.cells[0].source,'aYb');
+    assert.equal(notebook.state.revision,3);
+    notebook.undo();
+    assert.equal(notebook.state.cells[0].source,'ab');
+    await notebook.saveChain;
+  } finally {editor.destroy();}
+}
 async function crossSession() {
   await load('same');
   const conflicts=[];
@@ -274,6 +299,8 @@ try {
   report('A module-only edit invalidates an in-flight full result');
   await editing();
   report('CodeMirror, selection, CRLF, emoji, rejected batches, composition and stale bases');
+  await orderedChanges();
+  report('Back-to-back replacement keeps its actual base after a lost edit receipt');
   await crossSession();
   report('An edit prepared before reopen cannot write through an identical cell and revision');
   rangeGrowth();
