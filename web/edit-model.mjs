@@ -19,7 +19,7 @@ const LOAD = 0, TRAVEL = 2, TRIMMED = 3, END_GROUP = 4, SAVE = 5, SETTLED = 6;
 const DOWNLOAD = 7, KEEP = 8, GUARD = 9, MODE = 10, SHOWN = 11, FORMAT = 12, CONVERTED = 13;
 const SCHEDULE = 14, FINISH = 15, AUTO = 16, FIRE = 17, CANCEL_TIMER = 18, RESUME = 19, EVALUATE = 20;
 const INSPECT = 21, ABORT = 22, FINISHED = 23, DISPATCHED = 24, RECEIVED = 25, PUBLISHED = 26;
-const STOP = 27, DISPOSE = 28;
+const STOP = 27, DISPOSE = 28, GUARD_REVISION = 29;
 const NONE = 0, CHECKPOINT = 1, SAVED = 5, FAILED = 6, ALLOW = 7;
 const RENDER_SOURCE = 10, PARSE_CELLS = 11, RESTORE = 12, RENDER_CACHED = 17;
 const CANCEL = 1, LATER = 2, NOW = 3, RUN = 4, CHECK = 5;
@@ -192,17 +192,13 @@ export class Notebook {
     if (!this.#projection) this.#load(this.state);
     return {...this.#projection.guard};
   }
-  isCurrent(guard) {
+  #allows(event, guard) {
     if (this.#pendingInput) return false;
     if (!this.state || !guard) return !this.state && !guard;
-    return this.#step(GUARD, ...stamp(guard)).effect === ALLOW;
+    return this.#step(event, ...stamp(guard)).effect === ALLOW;
   }
-  // Dialogs and exports target content. Flushing a deferred save of the
-  // same revision must not cancel them. Save and discard receipts still
-  // require the complete original stamp through isCurrent.
-  isRevision(guard) {
-    return this.isCurrent(guard && {...guard, saveVersion:this.saveVersion});
-  }
+  isCurrent(guard) { return this.#allows(GUARD, guard); }
+  isRevision(guard) { return this.#allows(GUARD_REVISION, guard); }
   endGroup() { if (this.state) this.#step(END_GROUP); }
   setInputValue(key, value, delivery) {
     const values=inputValues({...this.state.inputValues,[key]:value});

@@ -154,7 +154,7 @@ Cells := [].{
 	drop_history = |sizes| {
 		var $keep = 0.U64
 		var $cost = 1.U64
-		for i in (0.U64).until(sizes.len().min(100)) {
+		for i in (0.U64).until(sizes.len().min(Draft.history_limit.to_u64())) {
 			size = sizes.get(sizes.len() - 1 - i) ?? crash "history slot"
 			$cost = $cost + size.to_u64() + 1
 			if (i != 0 and $cost > 4 * 1024 * 1024) break
