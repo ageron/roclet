@@ -2,6 +2,9 @@
 ## retains the opaque snapshots (including Blob handles) and carries this
 ## machine's state between events. It never decides which revision was kept.
 Draft :: [].{
+	history_limit : U32
+	history_limit = 100
+
 	dispatch : List(U32) -> List(U32)
 	dispatch = |words| match words {
 		[deferred, .. as event] if words.len() == 7 => encode(step({ ..initial, clock: if (deferred == 1) Deferred else Idle }, message(event)))
@@ -144,6 +147,7 @@ Event : [
 	),
 	Keep(Stamp),
 	Guard(Stamp),
+	GuardRevision(Stamp),
 	SwitchMode(Mode),
 	Shown(Mode),
 	SwitchFormat(Format),
@@ -288,6 +292,13 @@ turn = |model, { effect, requested }| {
 	}
 }
 
+publish : Model -> Turn
+publish = |model| {
+	worker = model.worker
+	updated = { ..worker, published: model.stamp.revision, preview: 0 }
+	turn({ ..model, worker: updated }, { effect: Publish, requested: Leave })
+}
+
 step : Model, Event -> Turn
 step = |model, event| {
 	stamp = model.stamp
@@ -324,7 +335,7 @@ step = |model, event| {
 		}
 		Edit(edit) => {
 			group = model.past > 0 and model.grouped and edit.same and edit.elapsed <= 800
-			past = if (group) model.past else (model.past + 1).min(100)
+			past = if (group) model.past else (model.past + 1).min(Draft.history_limit)
 			base = changed(model, edit.input and worker.automatic)
 			previous = base.worker
 			updated = {
@@ -373,6 +384,11 @@ step = |model, event| {
 			turn({ ..model, downloaded: True }, { effect: NoEffect, requested: Leave })
 		}
 		Guard(token) => turn(model, { effect: if (stamp == token) Allow else Refuse, requested: Leave })
+		# Flushing an unchanged draft must not invalidate a dialog or export.
+		GuardRevision(token) => {
+			current = stamp.generation == token.generation and stamp.revision == token.revision
+			turn(model, { effect: if (current) Allow else Refuse, requested: Leave })
+		}
 		Keep(token) => {
 			if (stamp != token) return ignore
 			turn(
@@ -419,7 +435,7 @@ step = |model, event| {
 				..base,
 				view: { ..target, mode: view.mode },
 				cached: if (view.current) Exact else Cells,
-				past: (model.past + 1).min(100),
+				past: (model.past + 1).min(Draft.history_limit),
 				future: 0,
 			}
 			turn(updated, { effect: Checkpoint, requested: if (model.auto) Later else Cancel })
@@ -490,31 +506,11 @@ step = |model, event| {
 		)
 		Finished(_) => ignore
 		Dispatched => turn({ ..model, worker: { ..worker, baseline: True } }, { effect: NoEffect, requested: Leave })
-		Published => turn(
-			{
-				..model,
-				worker: {
-					..worker,
-					published: stamp.revision,
-					preview: 0,
-				},
-			},
-			{ effect: Publish, requested: Leave },
-		)
+		Published => publish(model)
 		Received(reply) => {
 			if (reply.generation != stamp.generation) return ignore
 			if worker.active and reply.token == worker.token and reply.revision == stamp.revision {
-				return turn(
-					{
-						..model,
-						worker: {
-							..worker,
-							published: stamp.revision,
-							preview: 0,
-						},
-					},
-					{ effect: Publish, requested: Leave },
-				)
+				return publish(model)
 			}
 			if reply.automatic and reply.epoch == worker.epoch and reply.revision > worker.published.max(worker.preview) {
 				return turn({ ..model, worker: { ..worker, preview: reply.revision } }, { effect: Preview, requested: Leave })
@@ -668,6 +664,7 @@ message = |words| match words {
 	[26] => Published
 	[27] => Stop
 	[28] => Dispose
+	[29, generation, revision, save] => GuardRevision({ generation, revision, save })
 	_ => crash "Draft.message: invalid event"
 }
 
@@ -691,4 +688,14 @@ expect {
 expect {
 	load = step({ ..initial, clock: Deferred }, Load(1, initial.view, True))
 	step(load.model, Schedule(True)).model.clock == Deferred
+}
+
+## A save advances the receipt, while a content command survives until an edit or reload.
+expect {
+	loaded = step(initial, Load(1, initial.view, False)).model
+	saving = step(loaded, Save).model
+	reopened = step(saving, Load(1, initial.view, False)).model
+	step(saving, Guard(loaded.stamp)).effect == Refuse and
+		step(saving, GuardRevision(loaded.stamp)).effect == Allow and
+			step(reopened, GuardRevision(loaded.stamp)).effect == Refuse
 }

@@ -120,7 +120,7 @@ Document := [].{
 
 	move : History(a), Movement(a) -> (History(a), [Restore(a), Stay])
 	move = |history, movement| match movement {
-		Remember(before) => ({ past: [before].concat(history.past.take_first(99)), future: [] }, Stay)
+		Remember(before) => ({ past: [before].concat(history.past.take_first(Draft.history_limit.to_u64() - 1)), future: [] }, Stay)
 		Forget(count) => ({ ..history, past: history.past.take_first(history.past.len() - count.min(history.past.len())) }, Stay)
 		Back(before) => match history.past {
 			[version, .. as older] => ({ past: older, future: [before].concat(history.future) }, Restore(version))
@@ -134,7 +134,7 @@ Document := [].{
 
 	revise : List(U32) -> List(U32)
 	revise = |request| match request {
-		[action, value, count, .. as ids] if count.to_u64() <= ids.len() and ids.len() <= 100 => {
+		[action, value, count, .. as ids] if count.to_u64() <= ids.len() and ids.len() <= Draft.history_limit.to_u64() => {
 			current = { past: ids.take_first(count.to_u64()), future: ids.drop_first(count.to_u64()) }
 			event = match action {
 				1 if value != 0 => Remember(value)
