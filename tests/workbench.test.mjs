@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assignPanelIds,partId,engineDetails,engineStats,engineDetailsKey,readPreference,writePreference,parseLayout,parseSlot,layoutUrl,openDecision,documentTitle,statusDot,Workbench} from '../web/workbench.mjs';
+import {assignPanelIds,partId,engineDetails,engineStats,engineDetailsKey,readPreference,writePreference,parseLayout,parseSlot,layoutUrl,openDecision,documentTitle,Workbench} from '../web/workbench.mjs';
 import {PackagePrompts} from '../web/package-dialog.mjs';
 import {BrowserPackages} from '../web/packages.mjs';
 import {encodeCacheStream} from '../web/build-cache.mjs';
@@ -154,17 +154,10 @@ test('a draft can be open in only one panel',()=>{
   assert.deepEqual(openDecision({left:'A',right:'B'},'right',null),{action:'open'});
 });
 
-test('titles and tab status dots describe each panel',()=>{
+test('the page title names the open notebooks',()=>{
   assert.equal(documentTitle(['Wall area']),'Roclet: Wall area');
   assert.equal(documentTitle(['Left','']),'Roclet: Left | Untitled');
   assert.equal(documentTitle([]),'Roclet');
-  assert.equal(statusDot({status:'Running…',saveStatus:'Saved in this browser'}).state,'running');
-  assert.equal(statusDot({status:'Needs attention · 1 failed test',saveStatus:'Saved in this browser'}).state,'attention');
-  assert.equal(statusDot({status:'Running…',saveStatus:'Not saved: quota. Download a copy.'}).state,'unsaved');
-  assert.equal(statusDot({status:'Current · 2 results',saveStatus:'Saved in this browser'}).state,'idle');
-  // A notebook's current operation decides activity, not its status wording.
-  assert.equal(statusDot({status:'Waiting for package…',saveStatus:'Saved in this browser',busy:false}).state,'idle');
-  assert.equal(statusDot({status:'Ready',saveStatus:'Saved in this browser',busy:true}).state,'running');
 });
 
 test('an independent copy has a new id, fresh cell keys and the same content',()=>{
