@@ -11,11 +11,7 @@ Studio := [].{
 
 	summary : Toolbar.Panel -> { title : Str, status : Str, label : Str }
 	summary = |p| {
-		dot = Workbench.status({
-			unsaved: !Workbench.transform(1, p.save_status).is_empty(),
-			busy: p.busy,
-			failed: !Workbench.transform(3, p.status).is_empty(),
-		})
+		dot = Workbench.status({ save_status: p.save_status, busy: p.busy, status: p.status })
 		(status, label) = match dot {
 			Idle => ("idle", "")
 			Running => ("running", "running")
@@ -125,3 +121,20 @@ expect Studio.destination(Right, "ArrowRight") == Left
 
 ## An unrelated key keeps the current tab.
 expect Studio.destination(Left, "Enter") == Left
+
+## A failed save outranks activity, which outranks diagnostics.
+expect {
+	panel = { ..Toolbar.empty, title: "Draft", status: "Needs attention · 1 failed test", save_status: "Saved in this browser" }
+	running = { ..panel, busy: True }
+	Studio.summary(panel) == { title: "Draft", status: "attention", label: "needs attention" } and
+		Studio.summary(running) == { title: "Draft", status: "running", label: "running" } and
+			Studio.summary({ ..running, save_status: "Not saved: quota. Download a copy." }) == { title: "Draft", status: "unsaved", label: "not saved" }
+}
+
+## A stale message cannot keep the activity indicator running.
+expect {
+	panel = { ..Toolbar.empty, status: "Waiting for package…" }
+	Studio.summary(panel).status == "idle" and
+		Studio.summary({ ..panel, status: "Current · 2 results" }).status == "idle" and
+			Studio.summary({ ..panel, status: "Ready", busy: True }).status == "running"
+}

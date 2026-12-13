@@ -7,10 +7,10 @@ import {attachment} from './attachments.mjs';
 import {loadGist} from './gist.mjs';
 import {workbench as decide, transform} from './roc.mjs';
 
-const OPEN = 0, LAYOUT = 1, CLOSE = 2, STATUS = 3;
+const OPEN = 0, LAYOUT = 1, CLOSE = 2;
 const REMOVE = 0, PROMOTE = 1, WARN_RIGHT = 2, WARN_LEFT = 3, READ_RIGHT = 4;
 const PENDING = 0, SAFE = 1, FAILED = 2, STALE = 3;
-const TITLE = 0, UNSAVED = 1, BUSY = 2, ATTENTION = 3, SLOT = 4;
+const TITLE = 0, SLOT = 4;
 
 // Curated bundled examples and revision-pinned Gists; query parameters select only these names.
 export const examples = new Map([
@@ -64,16 +64,6 @@ export function openDecision(openIds, slot, id) {
 export function documentTitle(titles) {
   return transform(TITLE, titles.map(title => title || 'Untitled').join(' | '));
 }
-// The compact tab shows a panel's state without its status bar. A Notebook
-// reports its current operation as `busy`; plain summaries use the wording.
-export function statusDot({ status = '', saveStatus = '', busy } = {}) {
-  const dot = decide(STATUS, !!transform(UNSAVED, saveStatus), busy ?? !!transform(BUSY, status), !!transform(ATTENTION, status));
-  return [
-    { state: 'idle', label: '' }, { state: 'running', label: 'running' },
-    { state: 'attention', label: 'needs attention' }, { state: 'unsaved', label: 'not saved' },
-  ][dot];
-}
-
 // Every panel element carries data-part. The primary panel keeps the legacy
 // ids (prefix ''), which existing contracts and probes rely on; a second panel
 // gets the same names behind its own prefix. Panel code never uses the ids.

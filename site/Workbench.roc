@@ -48,15 +48,22 @@ Workbench := [].{
 
 	Status : [Idle, Running, Attention, Unsaved]
 
-	status : {
-		unsaved : Bool,
-		busy : Bool,
-		failed : Bool,
-	} -> Status
-	status = |{ unsaved, busy, failed }| {
-		if (unsaved) return Unsaved
-		if (busy) return Running
-		if (failed) return Attention
+	unsaved : Str -> Bool
+	unsaved = |value| value.starts_with("Not saved") or value.contains("unavailable")
+
+	attention : Str -> Bool
+	attention = |value| {
+		lower = value.with_ascii_lowercased()
+		lower.contains("failed") or lower.contains("attention") or lower.contains("conflict")
+	}
+
+	# Activity comes from the current operation. A waiting message can
+	# remain visible after that operation stopped.
+	status : { save_status : Str, busy : Bool, status : Str } -> Status
+	status = |facts| {
+		if (unsaved(facts.save_status)) return Unsaved
+		if (facts.busy) return Running
+		if (attention(facts.status)) return Attention
 		Idle
 	}
 
@@ -111,16 +118,6 @@ Workbench := [].{
 			Wait => 5
 			Cancel => 6
 		}
-		3 => match status({
-			unsaved: a != 0,
-			busy: b != 0,
-			failed: c != 0,
-		}) {
-			Idle => 0
-			Running => 1
-			Attention => 2
-			Unsaved => 3
-		}
 		4 => match disk({
 			same_draft: a != 0,
 			changed: b != 0,
@@ -138,12 +135,6 @@ Workbench := [].{
 	transform : U32, Str -> Str
 	transform = |op, value| match op {
 		0 => if (value == "") "Roclet" else "Roclet: ${value}"
-		1 => if (value.starts_with("Not saved") or value.contains("unavailable")) "unsaved" else ""
-		2 => if (value.contains("Running") or value.contains("Saving before") or value.contains("Preparing document") or value.contains("Waiting for package")) "busy" else ""
-		3 => {
-			lower = value.with_ascii_lowercased()
-			if (lower.contains("failed") or lower.contains("attention") or lower.contains("conflict")) "attention" else ""
-		}
 		4 => if (value.is_empty()) "empty" else if (value == "new") "new" else if (value.starts_with("example:")) "example" else "draft"
 		_ => crash "unknown workbench text"
 	}

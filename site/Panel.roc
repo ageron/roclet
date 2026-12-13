@@ -389,7 +389,7 @@ Panel := [].{
 		pending = deferred and (raw.starts_with("Needs attention") or raw.starts_with("Run failed · no current results"))
 		text = if (pending) "Editing · results pending" else raw
 		updating = raw.starts_with("Saving before evaluation") or raw.starts_with("Running") or (auto and raw.starts_with("Changed"))
-		{ text, updating, error: Workbench.transform(3, text) != "" }
+		{ text, updating, error: Workbench.attention(text) }
 	}
 
 	selection : {
@@ -432,7 +432,7 @@ Panel := [].{
 		}
 		match op {
 			64 | 65 => {
-				error = if (Workbench.transform(1, value) != "") "1" else "0"
+				error = if (Workbench.unsaved(value)) "1" else "0"
 				join = if (first and value != "") " · " else ""
 				"${error}${join}${value}"
 			}

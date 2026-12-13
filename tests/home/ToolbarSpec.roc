@@ -86,16 +86,18 @@ attribute = |dom, key, value, name| {
 	Dom.attr_of(Dom.node(dom, index), name)
 }
 
-assert_toolbar : Dom.Model, Toolbar.Snapshot -> {}
-assert_toolbar = |dom, s| {
+assert_toolbar : Dom.Model, Toolbar.Workspace -> {}
+assert_toolbar = |dom, w| {
+	target_panel = if (w.active == "left") w.left else w.right
+	two = w.count == 2
 	for (id, key, present) in [
-		("undo", "disabled", !s.can_undo),
-		("redo", "disabled", !s.can_redo),
-		("open-side", "disabled", s.two),
-		("close-side", "hidden", !s.two),
-		("open-local", "hidden", !s.can_open),
-		("save-as", "hidden", !s.can_save_as),
-		("recovery-copy", "hidden", s.save_status.is_empty()),
+		("undo", "disabled", !target_panel.can_undo),
+		("redo", "disabled", !target_panel.can_redo),
+		("open-side", "disabled", two),
+		("close-side", "hidden", !two),
+		("open-local", "hidden", !w.can_open),
+		("save-as", "hidden", !w.can_save_as),
+		("recovery-copy", "hidden", !target_panel.save_status.starts_with("Not saved")),
 	] {
 		node = Dom.node(dom, Dom.by_attr(dom, "id", id) ?? crash "missing ${id}")
 		if Dom.has_attr(node, key) != present {
@@ -103,19 +105,19 @@ assert_toolbar = |dom, s| {
 		}
 	}
 	target = Dom.by_attr(dom, "class", "menu-target") ?? crash "missing menu title"
-	title = if (s.two) "For: ${s.title}" else ""
-	if Dom.has_attr(Dom.node(dom, target), "hidden") == s.two or Dom.text_of(dom, target) != title {
+	title = if (two) "For: ${target_panel.title}" else ""
+	if Dom.has_attr(Dom.node(dom, target), "hidden") == two or Dom.text_of(dom, target) != title {
 		crash "wrong active notebook"
 	}
 	for (key, value, selected) in [
-		("id", "notebook-view", s.mode == "notebook"),
-		("id", "source-view", s.mode == "source"),
-		("id", "engine-details", s.engine_details),
-		("data-theme", "system", s.theme == "system"),
-		("data-theme", "dark", s.theme == "dark"),
-		("data-theme", "light", s.theme == "light"),
-		("data-format", "roc", s.format == "roc"),
-		("data-format", "markdown", s.format == "markdown"),
+		("id", "notebook-view", target_panel.mode == "notebook"),
+		("id", "source-view", target_panel.mode == "source"),
+		("id", "engine-details", w.engine_details),
+		("data-theme", "system", w.theme == "system"),
+		("data-theme", "dark", w.theme == "dark"),
+		("data-theme", "light", w.theme == "light"),
+		("data-format", "roc", target_panel.format == "roc"),
+		("data-format", "markdown", target_panel.format == "markdown"),
 	] {
 		pressed = if (selected) "true" else "false"
 		if attribute(dom, key, value, "aria-pressed") != pressed {
@@ -124,7 +126,7 @@ assert_toolbar = |dom, s| {
 	}
 	for value in ["roc", "markdown"] {
 		index = Dom.by_attr(dom, "data-format", value) ?? crash "missing format choice"
-		if Dom.has_attr(Dom.node(dom, index), "disabled") != s.changing_format {
+		if Dom.has_attr(Dom.node(dom, index), "disabled") != w.changing_format {
 			crash "format choices must be disabled during conversion"
 		}
 	}
@@ -156,25 +158,10 @@ test = |{ title, seed }| {
 		can_save_as: True,
 		theme: if (seed % 2 == 0) "dark" else "light",
 	}
-	# Expected values are derived independently of Toolbar.snapshot_of.
-	active = {
-		..Toolbar.initial.snapshot,
-		title,
-		two: True,
-		engine_details: True,
-		format: "markdown",
-		mode: "source",
-		can_open: True,
-		can_save_as: True,
-		can_undo: right.can_undo,
-		can_redo: right.can_redo,
-		save_status: right.save_status,
-		theme: workspace.theme,
-	}
 	page = mount({})
-	assert_toolbar(page.dom, Toolbar.initial.snapshot)
+	assert_toolbar(page.dom, Toolbar.start)
 	ready = step(page, publish(page, workspace), [])
-	assert_toolbar(ready.dom, active)
+	assert_toolbar(ready.dom, workspace)
 	if attribute(ready.dom, "id", "right-tab", "aria-selected") != "true" or attribute(ready.dom, "id", "right-tab", "aria-label") != "${title}, not saved" or attribute(ready.dom, "id", "workbench", "data-layout") != "tabs" {
 		crash "wrong active tab"
 	}
@@ -190,21 +177,22 @@ test = |{ title, seed }| {
 	picker = click(theme, "data-insert-category", category, command("insert-category", category))
 	same = click(picker, "data-format", "markdown", [])
 	request = click(same, "data-format", "roc", command("format", "roc"))
-	busy = { ..active, changing_format: True }
+	busy = { ..workspace, changing_format: True }
 	assert_toolbar(request.dom, busy)
-	pending = step(request, publish(request, { ..workspace, changing_format: True }), [])
+	pending = step(request, publish(request, busy), [])
 	assert_toolbar(pending.dom, busy)
 	ignored = click(pending, "data-format", "roc", [])
 	switching = click(ignored, "id", "left-tab", command("activate", "left"))
 	wide = { ..workspace, binding: "10", active: "left", narrow: False }
 	switched = step(switching, publish(switching, wide), [])
+	assert_toolbar(switched.dom, wide)
 	if attribute(switched.dom, "id", "workbench", "data-layout") != "columns" or attribute(switched.dom, "id", "left-tab", "aria-selected") != "true" {
 		crash "wrong wide layout"
 	}
 	hidden = click(switched, "id", "right-tab", [])
 	saved = click(hidden, "id", "save", [{ id: "save", value: "", slot: "left", notebook: "a", binding: "10" }])
 	done = step(saved, publish(saved, Toolbar.start), [])
-	assert_toolbar(done.dom, Toolbar.initial.snapshot)
+	assert_toolbar(done.dom, Toolbar.start)
 	_ = click(done, "id", "save", [{ id: "unavailable", value: "", slot: "left", notebook: "", binding: "" }])
 	Fuzz.keep
 }

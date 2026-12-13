@@ -4,20 +4,6 @@ import pf.Html
 import pf.Port
 
 Toolbar := [].{
-	Snapshot : {
-		title : Str,
-		two : Bool,
-		engine_details : Bool,
-		format : Str,
-		changing_format : Bool,
-		mode : Str,
-		theme : Str,
-		save_status : Str,
-		can_undo : Bool,
-		can_redo : Bool,
-		can_open : Bool,
-		can_save_as : Bool,
-	}
 	Panel : {
 		notebook : Str,
 		title : Str,
@@ -52,7 +38,7 @@ Toolbar := [].{
 	}
 	registrations = Port.registrations(Toolbar.ports)
 
-	Model : { workspace : Workspace, snapshot : Snapshot, action : Engine.Outbox(Command) }
+	Model : { workspace : Workspace, action : Engine.Outbox(Command) }
 	Ctx : Engine.In(Engine.Root, Model)
 	State : Engine.State(Ctx, Model)
 	Control : Engine.Elem(Ctx)
@@ -89,29 +75,9 @@ Toolbar := [].{
 	panel : Workspace -> Panel
 	panel = |w| if (w.active == "right") w.right else w.left
 
-	snapshot_of : Workspace -> Snapshot
-	snapshot_of = |w| {
-		target = Toolbar.panel(w)
-		{
-			title: target.title,
-			two: w.count == 2,
-			engine_details: w.engine_details,
-			format: target.format,
-			changing_format: w.changing_format,
-			mode: target.mode,
-			theme: w.theme,
-			save_status: target.save_status,
-			can_undo: target.can_undo,
-			can_redo: target.can_redo,
-			can_open: w.can_open,
-			can_save_as: w.can_save_as,
-		}
-	}
-
 	initial : Model
 	initial = {
 		workspace: Toolbar.start,
-		snapshot: Toolbar.snapshot_of(Toolbar.start),
 		action: Engine.outbox({}),
 	}
 
@@ -122,7 +88,7 @@ Toolbar := [].{
 			|_| [Toolbar.ports.workspace.ask({})],
 			state.on_result(
 				|current, _, result| match result {
-					Ok(workspace) => { ..current, workspace, snapshot: Toolbar.snapshot_of(workspace) }
+					Ok(workspace) => { ..current, workspace }
 					Err(_) => current
 				},
 			),
@@ -138,19 +104,19 @@ Toolbar := [].{
 	dispatch : Model, Action -> Model
 	dispatch = |current, { id, value }| {
 		w = current.workspace
-		s = current.snapshot
-		notebook = Toolbar.panel(w).notebook
+		target = Toolbar.panel(w)
+		notebook = target.notebook
 		page = match id {
 			"activate" | "open-side" | "close-side" | "engine-details" | "shortcuts" | "offline" | "theme" => True
 			_ => False
 		}
 		if (id == "activate" and Workbench.layout(w.count, w.narrow) != Tabs) return current
-		if (id == "open-side" and s.two or id == "close-side" and !s.two) return current
-		if (id == "undo" and !s.can_undo or id == "redo" and !s.can_redo) return current
-		if (id == "format" and (s.changing_format or s.format == value)) return current
+		if (id == "open-side" and w.count == 2 or id == "close-side" and w.count != 2) return current
+		if (id == "undo" and !target.can_undo or id == "redo" and !target.can_redo) return current
+		if (id == "format" and (w.changing_format or target.format == value)) return current
 		action = if (notebook.is_empty() and !page) "unavailable" else id
-		snapshot = if (action == "format") { ..s, changing_format: True } else s
-		{ ..current, snapshot, action: current.action.post({ id: action, value, slot: w.active, notebook, binding: w.binding }) }
+		workspace = if (action == "format") { ..w, changing_format: True } else w
+		{ ..current, workspace, action: current.action.post({ id: action, value, slot: w.active, notebook, binding: w.binding }) }
 	}
 
 	click : State, Action -> Attribute
@@ -176,16 +142,16 @@ Toolbar := [].{
 		label : Str,
 	} -> Control
 	choice = |state, { group, value, label }| {
-		snapshot = state.signal().map(|current| current.snapshot)
+		workspace = state.signal().map(|current| current.workspace)
 		attrs = match group {
 			Format => [
 				Engine.attr("data-format", value),
-				Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.format == value))),
-				Html.disabled(snapshot.map(|s| s.changing_format)),
+				Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(Toolbar.panel(w).format == value))),
+				Html.disabled(workspace.map(|w| w.changing_format)),
 			]
 			Theme => [
 				Engine.attr("data-theme", value),
-				Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.theme == value))),
+				Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(w.theme == value))),
 			]
 			InsertCategory => [Engine.attr("data-insert-category", value)]
 		}
@@ -220,10 +186,10 @@ Toolbar := [].{
 		controls : List(Control),
 	} -> Control
 	menu = |state, { id, label, controls }| {
-		model = state.signal()
+		workspace = state.signal().map(|current| current.workspace)
 		target = Html.p_s(
-			model.map(|current| if (current.snapshot.two) "For: ${current.snapshot.title}" else ""),
-			[Engine.class("menu-target"), Html.hidden_s(model.map(|current| if (current.snapshot.two) Shown else Hidden))],
+			workspace.map(|w| if (w.count == 2) "For: ${Toolbar.panel(w).title}" else ""),
+			[Engine.class("menu-target"), Html.hidden_s(workspace.map(|w| if (w.count == 2) Shown else Hidden))],
 		)
 		Engine.element(
 			"details",
@@ -237,7 +203,7 @@ Toolbar := [].{
 
 	file_menu : State -> Control
 	file_menu = |state| {
-		snapshot = state.signal().map(|current| current.snapshot)
+		workspace = state.signal().map(|current| current.workspace)
 		Toolbar.menu(
 			state,
 			{
@@ -250,7 +216,7 @@ Toolbar := [].{
 						{
 							id: "open-local",
 							label: "Open file…",
-							attrs: [Html.hidden_s(snapshot.map(|s| if (s.can_open) Shown else Hidden))],
+							attrs: [Html.hidden_s(workspace.map(|w| if (w.can_open) Shown else Hidden))],
 						},
 					),
 					Engine.element(
@@ -289,7 +255,7 @@ Toolbar := [].{
 							id: "save-as",
 							label: "Save as…",
 							keys: "⇧ ⌘ / Ctrl S",
-							attrs: [Html.hidden_s(snapshot.map(|s| if (s.can_save_as) Shown else Hidden))],
+							attrs: [Html.hidden_s(workspace.map(|w| if (w.can_save_as) Shown else Hidden))],
 						},
 					),
 					Toolbar.button(
@@ -297,7 +263,7 @@ Toolbar := [].{
 						{
 							id: "recovery-copy",
 							label: "Save a recovery copy",
-							attrs: [Html.hidden_s(snapshot.map(|s| if (s.save_status.starts_with("Not saved")) Shown else Hidden))],
+							attrs: [Html.hidden_s(workspace.map(|w| if (Toolbar.panel(w).save_status.starts_with("Not saved")) Shown else Hidden))],
 						},
 					),
 					Toolbar.button(state, { id: "download", label: "Download a copy" }),
@@ -347,7 +313,7 @@ Toolbar := [].{
 						id: "undo",
 						label: "Undo",
 						keys: "⌘ / Ctrl Z",
-						attrs: [Html.disabled(state.signal().map(|current| !current.snapshot.can_undo))],
+						attrs: [Html.disabled(state.signal().map(|current| !Toolbar.panel(current.workspace).can_undo))],
 					},
 				),
 				Toolbar.button(
@@ -356,7 +322,7 @@ Toolbar := [].{
 						id: "redo",
 						label: "Redo",
 						keys: "⇧ ⌘ / Ctrl Z",
-						attrs: [Html.disabled(state.signal().map(|current| !current.snapshot.can_redo))],
+						attrs: [Html.disabled(state.signal().map(|current| !Toolbar.panel(current.workspace).can_redo))],
 					},
 				),
 				Toolbar.divider({}),
@@ -420,7 +386,7 @@ Toolbar := [].{
 
 	view_menu : State -> Control
 	view_menu = |state| {
-		snapshot = state.signal().map(|current| current.snapshot)
+		workspace = state.signal().map(|current| current.workspace)
 		Toolbar.menu(
 			state,
 			{
@@ -432,7 +398,7 @@ Toolbar := [].{
 						{
 							id: "notebook-view",
 							label: "Notebook view",
-							attrs: [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.mode == "notebook")))],
+							attrs: [Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(Toolbar.panel(w).mode == "notebook")))],
 						},
 					),
 					Toolbar.button(
@@ -440,7 +406,7 @@ Toolbar := [].{
 						{
 							id: "source-view",
 							label: "Source view",
-							attrs: [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.mode == "source")))],
+							attrs: [Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(Toolbar.panel(w).mode == "source")))],
 						},
 					),
 					Toolbar.button(state, { id: "preview", label: "View runnable Roc" }),
@@ -450,7 +416,7 @@ Toolbar := [].{
 						{
 							id: "open-side",
 							label: "Open side by side…",
-							attrs: [Html.disabled(snapshot.map(|s| s.two))],
+							attrs: [Html.disabled(workspace.map(|w| w.count == 2))],
 						},
 					),
 					Toolbar.button(
@@ -458,7 +424,7 @@ Toolbar := [].{
 						{
 							id: "close-side",
 							label: "Close side panel",
-							attrs: [Html.hidden_s(snapshot.map(|s| if (s.two) Shown else Hidden))],
+							attrs: [Html.hidden_s(workspace.map(|w| if (w.count == 2) Shown else Hidden))],
 						},
 					),
 					Toolbar.button(
@@ -466,7 +432,7 @@ Toolbar := [].{
 						{
 							id: "engine-details",
 							label: "Show engine details",
-							attrs: [Engine.attr_s("aria-pressed", snapshot.map(|s| Toolbar.pressed(s.engine_details)))],
+							attrs: [Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(w.engine_details)))],
 						},
 					),
 					Toolbar.divider({}),
