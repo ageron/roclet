@@ -1,5 +1,4 @@
 import {transform, utf16Positions} from './roc.mjs';
-export {utf16Positions};
 import {byText, descendingByNumber} from './ordering.mjs';
 // Semantic locations come exclusively from the checked compiler response.
 const bytes = new TextEncoder();
@@ -37,7 +36,7 @@ function locations(result, spans) {
     return from == null || to == null ? null : {cell:m.cell, from, to};
   };
 }
-export function sourceRange(result, span) {
+function sourceRange(result, span) {
   return locations(result, [span])(span);
 }
 function visibleDefinitions(result) {

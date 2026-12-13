@@ -1,12 +1,24 @@
 import {cells} from './roc.mjs';
-import {protocol, counters} from './compiler-wire.mjs';
+import {protocol, counters, isCounter} from './compiler-wire.mjs';
+import {sha256} from './offline-cache.mjs';
+
+// Panels and restarted workers share the compiled module, never the instance.
+const compiledModules = new WeakMap();
+export function prepareCompiler(bytes) {
+  let prepared = compiledModules.get(bytes);
+  if (!prepared) {
+    prepared = Promise.all([WebAssembly.compile(bytes),sha256(bytes)])
+      .then(([module,compilerDigest])=>({module,compilerDigest}));
+    compiledModules.set(bytes,prepared);
+  }
+  return prepared;
+}
 
 // A receipt identifies the operation and its private structured-cloned input.
 // A fresh operation always gets a new snapshot ID, even at an unchanged text
 // revision. Its source, selection, modules and file set travel together.
-
 export function disposition(want, got) {
-  if (!got || !counters.every(name => Number.isInteger(got[name]) && got[name] >= 0 && got[name] <= 0xffffffff)) return 'invalid';
+  if (!got || !counters.every(name => isCounter(got[name]))) return 'invalid';
   const bound = got.protocol === protocol && got.build === want.build &&
     got.parent === want.parent && got.session === want.session && got.notebook === want.notebook &&
     got.resume === want.resume && got.packageURL === want.packageURL;

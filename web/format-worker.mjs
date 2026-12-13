@@ -2,7 +2,6 @@ import {createWasmTransport} from '../compiler-adapter/wasm.mjs';
 import {BuildCache, compilerNamespace} from './build-cache.mjs';
 import {checkPatch, matchesBundle} from './compiler-wire.mjs';
 import {mountChanges} from './workspace.mjs';
-import {sha256} from './offline-cache.mjs';
 import {BrowserPackages} from './packages.mjs';
 
 let transport, cache, packages, previous, active, failed = false;
@@ -45,19 +44,6 @@ async function initialize({module, compilerDigest}) {
   return instance;
 }
 
-async function applyWorkspace(patch) {
-  let fileBytes = 0;
-  for (const file of patch?.put ?? []) {
-    if (file.blob) {
-      file.bytes = new Uint8Array(await file.blob.arrayBuffer());
-      if (file.sha256 !== await sha256(file.bytes)) throw new Error('Attachment hash mismatch');
-      fileBytes += file.bytes.length;
-    } else fileBytes += new TextEncoder().encode(file.source).length;
-  }
-  mountChanges(transport,patch);
-  return fileBytes;
-}
-
 onmessage = async ({data}) => {
   if (data.packageBundle) {
     const pending = active?.pending;
@@ -78,7 +64,7 @@ onmessage = async ({data}) => {
     checkPatch(data,previous);
     if (bundle && (previous || !matchesBundle(ticket,bundle))) throw new Error('Invalid package continuation');
     transport ??= await initialize(data);
-    const fileBytes = await applyWorkspace(data.workspace);
+    const fileBytes = await mountChanges(transport,data.workspace);
     const start = performance.now();
     const result = packages ? await packages.evaluate(transport,request,bundle) : transport(request);
     const workerMs = performance.now() - start;
