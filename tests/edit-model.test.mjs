@@ -542,3 +542,24 @@ test('composition starting during a switch or close barrier keeps the current no
   gate.resolve();
   assert.equal(await keeping,false);
 });
+
+test('history keeps widget generations with snapshots and releases abandoned redo entries', t => {
+  const {notebook}=pendingNotebook(t);
+  notebook.setInputValue('width', 5);
+  const generation=notebook.widgetEpoch;
+  notebook.undo();
+  assert.equal(notebook.canUndo, false);
+  assert.equal(notebook.canRedo, true);
+  notebook.undo(true);
+  assert.equal(notebook.widgetEpoch, generation);
+  assert.equal(notebook.state.inputValues.width, 5);
+  notebook.editCell(0, 'out_1 = 5');
+  notebook.undo();
+  assert.notEqual(notebook.widgetEpoch, generation);
+  assert.equal(notebook.canRedo, true);
+  notebook.setTitle('Branch');
+  assert.equal(notebook.canRedo, false);
+  notebook.undo(true);
+  assert.equal(notebook.state.title, 'Branch');
+  assert.equal(notebook.state.cells[0].source, '');
+});

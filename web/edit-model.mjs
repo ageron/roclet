@@ -1,18 +1,18 @@
-import {copyRecord, project, editBatch, matchesBase, sourceLength} from './document-port.mjs';
+import {copyRecord, project, editBatch, matchesBase, SnapshotHistory} from './document-port.mjs';
 import {serverProject} from './server-project.mjs';
 import {inputValues, inputModule} from './input-values.mjs';
 import { DocumentSession } from './document-session.mjs';
 import { renameEdits } from './compiler-tools.mjs';
 import { projectFiles, projectPath } from './project-files.mjs';
-import { attachments, shareAttachmentBlobs, trimAttachmentHistory } from './attachments.mjs';
+import { attachments, shareAttachmentBlobs } from './attachments.mjs';
 import {packageProgressText} from './package-progress.mjs';
 import {cells as cellPlan} from './roc.mjs';
 
 // Draft.dispatch is a synchronous Roc reducer. This host owns the snapshot,
 // Blob, worker, clock and IndexedDB handles used to fulfil its effects.
-const TRIM = 12, BEGIN = 16, SUMMARY = 19, DRAFT = 24;
+const BEGIN = 16, SUMMARY = 19, DRAFT = 24;
 const PREVIEW = 15, PUBLISH = 16;
-const WRITE = 108, VIEW = 109, HISTORY = 112, FORGET = 5;
+const WRITE = 108, VIEW = 109;
 const EDIT_CELL=1, EDIT_SOURCE=2, EDIT_PREAMBLE=3, SET_INPUT=4, TITLE=5, CELLS=6, SNIPPET=7, REPLACE_SOURCE=8, PROJECT=9, ATTACHMENTS=10;
 const reasons=['document','edit','input','project','attachments'];
 const LOAD = 0, TRAVEL = 2, TRIMMED = 3, END_GROUP = 4, SAVE = 5, SETTLED = 6;
@@ -81,12 +81,12 @@ export function requestFor(state, action, target = state.format) {
   if(['evaluate','analyze','check'].includes(action)) request.modules=[inputModule(state.inputValues)];
   return request;
 }
-export function cellsFrom(result, previous = []) {
+function cellsFrom(result, previous) {
   return (result.draft?.cells ?? result.model.cells).map((cell, i) => ({ key: previous[i]?.key ?? key(), kind: cell.kind, source: cell.source,
     attributes: cell.attributes, outputs: cell.outputs, collapsed: previous[i]?.collapsed ?? false }));
 }
 
-export function unsavedError(message, discardLabel, discard) {
+function unsavedError(message, discardLabel, discard) {
   return Object.assign(new Error(message), { name: 'UnsavedError', discardLabel, discard });
 }
 export class Notebook {
@@ -104,10 +104,7 @@ export class Notebook {
   }
   get manualRunRequired() { return !this.#permissions[0]; }
   get widgetScripts() { return !!this.#permissions[1]; }
-  #epochs = new WeakMap();
-  #versions = new Map();
-  #timeline = [0];
-  #handle = 0;
+  #history = new SnapshotHistory();
   #deferredSave;
   #writing = false;
   #unsent;
@@ -119,7 +116,7 @@ export class Notebook {
     this.state = null; this.result = null;
     this.lastChecked = null;
     this.status = 'Ready'; this.saveStatus = 'Not saved yet'; this.saveChain = Promise.resolve();
-    this.interactionId=0; this.historySizes=new WeakMap(); this.presentation=null;
+    this.interactionId=0; this.presentation=null;
   }
   #step(event, ...args) {
     if (!this.#projection && event !== LOAD) this.#load(this.state);
@@ -147,7 +144,7 @@ export class Notebook {
     this.state = record;
     const {timer} = this.#step(LOAD, record.revision, +!!record.autoRun, ...viewOf(record));
     this.#applyTimer(timer);
-    this.#versions.clear(); this.#timeline = [0]; this.otherFormat = null;
+    this.#history = new SnapshotHistory(); this.otherFormat = null;
     this.interaction = null; this.lastPersist = null; this.group = null;
     this.lastChecked = null;
   }
@@ -171,7 +168,7 @@ export class Notebook {
     if (active) {
       this.#resumeAfterComposition = !!this.timer;
       this.endGroup();
-      this.pauseScheduling();
+      if (this.state) this.#applyTimer(this.#step(CANCEL_TIMER).timer);
     } else if (this.#resumeAfterComposition) this.schedule();
     this.emit();
   }
@@ -208,7 +205,7 @@ export class Notebook {
   get automaticActive() { return this.#projection?.automatic ?? false; }
   get resetBaseline() { return !this.#projection?.baseline; }
   get busy() { return !!this.#projection?.active || !!this.session.pending || !!this.session.queued; }
-  finishOperation(token) {
+  #finishOperation(token) {
     const {effect, timer} = this.#step(FINISHED, token);
     this.#applyTimer(timer);
     if (effect !== NONE) this.emit();
@@ -318,46 +315,11 @@ export class Notebook {
     this.#cancelWorker(soft);
     this.result = null; this.status = 'Changed · results need updating';
   }
-  // The only ordered representation is Document.revise's opaque timeline.
-  // The map owns browser handles, including the shared attachment Blobs.
-  get history() { return this.#timeline.slice(1,1+this.#timeline[0]).reverse().map(id=>this.#versions.get(id)); }
-  get future() { return this.#timeline.slice(1+this.#timeline[0]).reverse().map(id=>this.#versions.get(id)); }
-  #revise(action, snapshot=this.state, drop=0) {
-    if (action!==FORGET) {
-      this.#epochs.set(snapshot,this.#epoch);
-      do { this.#handle = (this.#handle+1)>>>0 || 1; } while(this.#versions.has(this.#handle));
-      this.#versions.set(this.#handle,snapshot);
-    }
-    const [selected,...timeline]=cellPlan([HISTORY,action,action===FORGET ? drop : this.#handle,...this.#timeline]);
-    const restored=this.#versions.get(selected);
-    this.#timeline=timeline;
-    const live=new Set(timeline.slice(1));
-    for (const id of this.#versions.keys()) if (!live.has(id)) this.#versions.delete(id);
-    return restored;
-  }
-  #checkpoint(snapshot = this.state) {
-    this.#revise(CHECKPOINT,snapshot);
-    const sizes = this.history.map(record => {
-      if (!this.historySizes.has(record)) {
-        // Text is immutable. A conservative upper bound on JSON escaping
-        // avoids materializing lazy trees whenever an undo group closes.
-        const metadata = copyRecord(record);
-        let units = sourceLength(record,'source') + sourceLength(record,'preamble');
-        delete metadata.source;
-        delete metadata.preamble;
-        metadata.cells = record.cells.map(cell=>{
-          units += sourceLength(cell,'source');
-          const copy = copyRecord(cell);
-          delete copy.source;
-          return copy;
-        });
-        this.historySizes.set(record, Math.min(0xffffffff,
-          JSON.stringify(metadata).length + 6*units + 16*(metadata.cells.length+2)));
-      }
-      return this.historySizes.get(record);
-    });
-    const [drop] = cellPlan([TRIM, ...sizes]);
-    if (drop) this.#revise(FORGET,null,drop);
+  get history() { return this.#history.past; }
+  #checkpoint(record, attachmentUpdate) {
+    this.#history.remember(record, this.#epoch);
+    if (attachmentUpdate) this.#history.trimAttachments(attachmentUpdate);
+    if (this.#history.count !== this.#projection.past) this.#step(TRIMMED, this.#history.count);
   }
   // This call is synchronous. There is no second queue of unacknowledged
   // keystrokes. A retry carries the original generation/base/sequence tuple.
@@ -392,20 +354,13 @@ export class Notebook {
     this.#sequence=seq;
     this.#receipt={op,index,group,text,positions:JSON.stringify(payload.editorSelection ?? payload.headerSelection),
       input:JSON.stringify(payload.inputValues)};
-    if (effect===CHECKPOINT) this.#checkpoint();
+    if (effect===CHECKPOINT) this.#checkpoint(this.state, op===ATTACHMENTS ? next : null);
     if (renew) this.#epoch++;
     this.group=group; this.groupAt=now; this.otherFormat=null;
     this.#invalidate({soft:this.automaticActive});
     this.state=next;
     delete this.state.savedResults;
     this.interaction={id:++this.interactionId,revision:this.#projection.fields.revision,receivedAt:performance.now()};
-    if (op===ATTACHMENTS) {
-      const retained=this.history;
-      trimAttachmentHistory(retained,this.state);
-      const drop=this.#timeline[0]-retained.length;
-      if (drop) this.#revise(FORGET,null,drop);
-    }
-    if (this.#timeline[0]!==this.#projection.past) this.#step(TRIMMED,this.#timeline[0]);
     this.#commit(timer,reasons[reason],!!payload.source?.read || !!payload.preamble?.read);
     return {sequence:seq,revision:this.state.revision,duplicate:false};
   }
@@ -468,7 +423,7 @@ export class Notebook {
     this.setProjectFiles((this.state.files ?? []).filter(file => file.path !== path));
   }
   setAttachments(files) {
-    const checked = shareAttachmentBlobs(attachments(files, this.state.files),[this.state,...this.history,...this.future]);
+    const checked = shareAttachmentBlobs(attachments(files, this.state.files),[this.state,...this.#history.records]);
     this.#write(ATTACHMENTS,{attachments:checked});
   }
   removeAttachment(path) {
@@ -485,7 +440,6 @@ export class Notebook {
       case CHECK: void this.check(); break;
     }
   }
-  pauseScheduling() { if (this.state) this.#applyTimer(this.#step(CANCEL_TIMER).timer); }
   schedule({immediate = false} = {}) { this.#applyTimer(this.#step(SCHEDULE, +immediate).timer); }
   resumeScheduling() {
     if (this.state) this.#applyTimer(this.#step(RESUME).timer);
@@ -498,7 +452,7 @@ export class Notebook {
     if (editing) this.emit('diagnostics');
     this.#applyTimer(timer);
   }
-  reactiveRequest(action, selectedCell, forceAll = false) {
+  #reactiveRequest(action, selectedCell, forceAll = false) {
     const request = requestFor(this.state, action);
     request.compact = true;
     // The engine owns the reactive baseline and answers for every root. A
@@ -518,7 +472,7 @@ export class Notebook {
     this.result = result;
     if (result.graph) this.lastChecked = result;
   }
-  async request(request,{queue=false,onDispatch,onPackageWaiting,localFile=this.state?.serverFile,evaluating=false}={}) {
+  async #request(request,{queue=false,onDispatch,onPackageWaiting,localFile=this.state?.serverFile,evaluating=false}={}) {
     const runId=this.runId;
     const state=this.state;
     let inspectedFiles;
@@ -587,13 +541,13 @@ export class Notebook {
       },this.timeout);
     };
     try {
-      const request = this.reactiveRequest(checkOnly?'analyze':'evaluate', selectedCell, !!forceAll);
+      const request = this.#reactiveRequest(checkOnly?'analyze':'evaluate', selectedCell, !!forceAll);
       this.status = 'Saving before evaluation…'; this.emit();
       await (reuseSave ? this.lastPersist.promise : this.persist());interaction.savedAt=performance.now();
       if (runId !== this.runId) return null;
       this.status = 'Running…'; this.emit();
       armTimeout();
-      const result = await this.request(request,{queue:automatic,evaluating:true,localFile:capturedProject ? null : this.state.serverFile,onDispatch:()=>{interaction.dispatchedAt=performance.now();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
+      const result = await this.#request(request,{queue:automatic,evaluating:true,localFile:capturedProject ? null : this.state.serverFile,onDispatch:()=>{interaction.dispatchedAt=performance.now();},onPackageWaiting:waiting=>{clearTimeout(timeout);if(!waiting)armTimeout();}});
       const {effect: disposition} = this.#step(RECEIVED, runId, epoch, generation, revision, +automatic);
       if (disposition !== PUBLISH) {
         if (disposition === PREVIEW) {
@@ -620,7 +574,7 @@ export class Notebook {
         return this.run(selectedCell,{automatic,checkOnly,capturedProject:true});
       if (runId === this.runId && error.name !== 'AbortError') { this.result = null; this.status = `Run failed: ${error.message}`; this.emit('result'); }
       return null;
-    } finally { clearTimeout(timeout); this.finishOperation(runId); }
+    } finally { clearTimeout(timeout); this.#finishOperation(runId); }
   }
   async rename(cell, position, name) {
     const pending = this.inspect('analyze', this.state.format, {draft:true});
@@ -644,7 +598,7 @@ export class Notebook {
       c.outputs = [];
     }
     candidate.sourceCurrent=false;
-    const checked = await this.request(requestFor(candidate,'analyze'));
+    const checked = await this.#request(requestFor(candidate,'analyze'));
     if (token!==this.runId || revision!==this.state.revision || id!==this.state.id) throw new DOMException('Document changed','AbortError');
     if (checked.status!=='ok') throw new Error('The renamed document does not type-check. No changes were applied.');
     const original=edits.find(e=>e.cell===cell && e.from<=position && position<=e.to);
@@ -679,7 +633,7 @@ export class Notebook {
     // Structural edits need spans for the editable cells, not imported source
     // that may still contain markers or saved-output comments.
     try {
-      const result = await this.request(action === 'analyze' && !draft ? this.reactiveRequest(action) : requestFor(draft ? {...record, sourceCurrent:false} : record, action, target),{localFile});
+      const result = await this.#request(action === 'analyze' && !draft ? this.#reactiveRequest(action) : requestFor(draft ? {...record, sourceCurrent:false} : record, action, target),{localFile});
       this.#requireStable();
       if (token !== this.runId || revision !== this.state.revision || id !== this.state.id) throw new DOMException('Document changed', 'AbortError');
       if (!result.model) throw new Error(result.failure ?? 'The document engine could not read this draft.');
@@ -688,7 +642,7 @@ export class Notebook {
     } catch (error) {
       if (token === this.runId && error.name !== 'AbortError') { this.status = `Preparation failed: ${error.message}`; this.emit(); }
       throw error;
-    } finally { this.finishOperation(token); }
+    } finally { this.#finishOperation(token); }
   }
   async mode(mode) {
     this.#requireStable();
@@ -739,19 +693,18 @@ export class Notebook {
     this.state = {...this.state, source: converted.source, preamble: converted.preamble, metadata: converted.metadata,
       cells: converted.cells ? clone(converted.cells) : this.state.cells};
     this.#checkpoint(before); this.#epoch++; this.group = null;
-    if (this.history.length !== this.#projection.past) this.#step(TRIMMED, this.history.length);
     this.#commit(timer);
   }
   undo(redo = false, { editing = false } = {}) {
     this.#requireStable();
-    const snapshot = this.#versions.get(this.#timeline[redo ? 1+this.#timeline[0] : 1]);
+    const snapshot = this.#history.peek(redo);
     const {effect, timer} = this.#step(TRAVEL, +redo, +editing, ...viewOf(snapshot));
     if (effect === NONE) return;
-    const restored = this.#revise(effect);
-    if (restored!==snapshot) throw new Error('History receipt does not match the requested version.');
-    if (this.#epochs.get(snapshot)!==this.#epoch) this.#epoch++;
+    const restored = this.#history.apply(effect, this.state, this.#epoch);
+    if (restored.record!==snapshot) throw new Error('History receipt does not match the requested version.');
+    if (restored.epoch!==this.#epoch) this.#epoch++;
     this.#invalidate();
-    this.state = Object.assign(copyRecord(restored), {serverFile:this.state.serverFile});
+    this.state = Object.assign(copyRecord(restored.record), {serverFile:this.state.serverFile});
     this.group = null; this.otherFormat = null;
     this.#commit(timer);
   }
