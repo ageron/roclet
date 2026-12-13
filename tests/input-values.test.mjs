@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {inputValues,inputModule,sliderConfig} from '../web/input-values.mjs';
-import {Notebook,newDraft,requestFor,validDraft} from '../web/edit-model.mjs';
+import {inputValues,inputModule,sliderConfig} from '../web/notebook/input-values.mjs';
+import {Notebook,newDraft,requestFor,validDraft} from '../web/notebook/edit-model.mjs';
 test('inputs validate imported state and cannot inject Roc source',()=>{
   for(const raw of [null,[],{width:NaN},{width:Infinity},{'x"; echo!("oops")':1},JSON.parse('{"__proto__":1}')]) assert.throws(()=>inputValues(raw));
   assert.deepEqual(inputValues(),{});

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import ports, {publishToolbar, toolbarActions} from '../web/toolbar-ports.mjs';
+import ports, {publishToolbar, toolbarActions} from '../web/ports/toolbar-ports.mjs';
 
 test('a workspace observation is passive and commands cannot cross a changed panel binding', t => {
   globalThis.window = new EventTarget();

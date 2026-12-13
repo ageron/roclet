@@ -2,7 +2,7 @@
   const assert=(condition,message)=>{if(!condition)throw new Error(message);};
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
   const until=async(fn,label)=>{for(let i=0;i<800;i++){if(await fn())return;await pause(25);}throw new Error('Timed out: '+label);};
-  const {serverProjectReady}=await import('/web/server-project.mjs'),project=await serverProjectReady;
+  const {serverProjectReady}=await import('/web/files/server-project.mjs'),project=await serverProjectReady;
   assert(project,'Local server detected');
   assert(!new URL(location.href).searchParams.has('token'),'Login removes the token from the URL');
   assert(!document.cookie.includes(project.config.token),'Session cookie is HttpOnly');
@@ -19,7 +19,7 @@
     },'editor startup');
     win=frame.contentWindow;
     n=(await win.eval("import('./edit.mjs')")).workbench().left.notebook;
-    files=(await win.eval("import('./local-files.mjs')")).localFiles;
+    files=(await win.eval("import('./files/local-files.mjs')")).localFiles;
     n.setAuto(false);
   };
   await load('/web/edit.html?file=Notebook.roc');
@@ -54,7 +54,7 @@
   await files.save(n,()=>null);
   assert(n.state.serverFile.path==='Copy.roc','Save as rebinds file');
   assert((await project.call('read','Copy.roc')).source.includes('+ 2'),'Save as contains edits');
-  const {captureExport}=await win.eval("import('./sharing.mjs')");
+  const {captureExport}=await win.eval("import('./files/sharing.mjs')");
   const manifest=await (await fetch('/artifacts/manifest.json')).json();
   const capture=await captureExport(n,manifest);
   assert(capture.document.files.some(f=>f.path==='Helper.roc' && f.source.includes('43')),'Bundles include current disk modules');
@@ -74,14 +74,14 @@
   const dialog=win.document.querySelector('.local-project-dialog');
   assert(dialog.textContent.includes('Notebook.roc'),'Disk notebooks listed');
   [...dialog.querySelectorAll('button')].find(b=>b.textContent==='Cancel').click();
-  const {configuredPackageFetch}=await win.eval("import('./package-download.mjs')");
+  const {configuredPackageFetch}=await win.eval("import('./packages/package-download.mjs')");
   const requests=[];const fetchPackage=await configuredPackageFetch({configUrl:new URL('/web/package-config.json',location.href),fetch:async(url)=>{requests.push(String(url));return {ok:true,json:async()=>({endpoint:null})};}});
   await fetchPackage('https://github.com/test/test/releases/download/1/hash.tar.zst',{});
   assert(requests.at(-1).includes('/api/packages/test/test/1/hash.tar.zst'),'Local package route selected automatically');
   const download=await configuredPackageFetch();
   const packageUrl='https://github.com/test/test/releases/download/1/FPCEjLpsoY5fJ6nDBCeJQ1s6aMTQjMWUYAVQu6QdNuzr.tar.zst';
-  const {BrowserPackages}=await import('/web/packages.mjs');
-  const {BuildCache}=await import('/web/build-cache.mjs');
+  const {BrowserPackages}=await import('/web/packages/packages.mjs');
+  const {BuildCache}=await import('/web/compiler/build-cache.mjs');
   let prompted=false,downloaded=0;
   const packages=new BrowserPackages(new BuildCache('authenticated-package-test',{indexedDB:null}),{
     fetch:download,loadBundle:()=>{prompted=true;throw Error('Unexpected manual package prompt');}
@@ -89,7 +89,7 @@
   const result=await packages.install({installPackage:(_url,bytes)=>{downloaded=bytes.length;return true;}},packageUrl);
   assert(result==='downloaded' && downloaded>0 && !prompted,'Package fetched through the authenticated proxy without manual upload');
   // Exercise renderer loading through the authenticated server from an opaque iframe.
-  const {renderPlotly}=await import('/web/plotly-view.mjs');
+  const {renderPlotly}=await import('/web/rendering/plotly-view.mjs');
   const chart=renderPlotly(JSON.stringify({data:[{x:[0,1],y:[0,1],type:'scatter'}],layout:{}}),'Test chart',document);
   const chartReady=new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{window.removeEventListener('message',receive);reject(Error('Authenticated chart timed out'));},20000);

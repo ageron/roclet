@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {files, canExport, diskChange, reuseFile, acceptsValue, utf16Positions} from '../web/roc.mjs';
-import {inputModule} from '../web/input-values.mjs';
+import {files, canExport, diskChange, reuseFile, acceptsValue, utf16Positions} from '../web/ports/roc.mjs';
+import {inputModule} from '../web/notebook/input-values.mjs';
 
 test('Roc results survive later allocations and growth of the WASM memory', () => {
   const encode = text => new TextEncoder().encode(text);

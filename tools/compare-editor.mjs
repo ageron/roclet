@@ -8,7 +8,7 @@ import {readFileSync,mkdtempSync,rmSync,writeFileSync,readdirSync,mkdirSync} fro
 import {cpus,release,totalmem,tmpdir} from 'node:os';
 import {join,resolve,dirname,delimiter} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {baseline,checkpoint} from './comparison-refs.mjs';
+import {baseline,checkpoint,webModules} from './comparison-refs.mjs';
 
 const median = values => {
   const sorted = values.toSorted((a,b) => a-b), middle = Math.floor(sorted.length/2);
@@ -16,9 +16,9 @@ const median = values => {
 };
 
 // This function runs in Chrome in each fresh profile.
-async function measure() {
+async function measure(cellEditor,editCells,navigation) {
   const [{workbench},{editorFor},{CellSelection,insertionIndex},{moveVertical},{EditorState,EditorSelection}] =
-    await Promise.all(['./edit.mjs','./cell-editor.mjs','./edit-cells.mjs','./editor-navigation.mjs','@codemirror/state'].map(name => import(name)));
+    await Promise.all(['./edit.mjs',cellEditor,editCells,navigation,'@codemirror/state'].map(name => import(name)));
   const resources = performance.getEntriesByType('resource');
   const compiler = resources.filter(r => r.name.endsWith('/artifacts/roclet.wasm'));
   if (compiler.length !== 1) throw Error('Expected a single compiler download');
@@ -129,9 +129,9 @@ async function measure() {
 
 // Measure scrolling and chart interaction after the saved notebook has
 // reopened. Keep the independent output so every run checks result reuse.
-async function interactions() {
+async function interactions(cellEditor) {
   const {workbench} = await import('./edit.mjs');
-  const {editorFor} = await import('./cell-editor.mjs');
+  const {editorFor} = await import(cellEditor);
   const notebook = workbench().active.notebook;
   const scroll=[], chart=[], evaluation=[], worker=[];
   const rendered = () => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -171,7 +171,11 @@ async function interactions() {
   return {scroll,chart,evaluation,worker};
 }
 
-export default async function scenario({send,evaluate,base}) {
+export default async function scenario({send,evaluate,base,flatEditor}) {
+  // Reuse the page's exact module URLs so the probe sees its CodeMirror instances.
+  const modules=flatEditor
+    ? ['./cell-editor.mjs','./edit-cells.mjs','./editor-navigation.mjs']
+    : ['./editor/cell-editor.mjs','./notebook/edit-cells.mjs','./editor/editor-navigation.mjs'];
   await send('Page.addScriptToEvaluateOnNewDocument', {source:`
     new MutationObserver((_,observer) => {
       if(document.documentElement?.dataset.ready === 'true') {
@@ -192,14 +196,14 @@ export default async function scenario({send,evaluate,base}) {
   }
   const bytes=()=>evaluate("['navigation','resource'].flatMap(type=>performance.getEntriesByType(type)).reduce((sum,r)=>sum+r.transferSize,0)");
   await navigate('web/edit.html?new=1','window.editorReady');
-  const measured=await evaluate('('+measure.toString()+')()');
+  const measured=await evaluate('('+measure.toString()+')(...'+JSON.stringify(modules)+')');
   const {recovery,...data}=measured;
   await navigate(recovery.url,'window.editorReady');
   data.samples.recovery=[await evaluate('window.editorReady')];
   data.transfer={editorCold:data.transfer,editorWarm:await bytes()};
   if (!await evaluate(`import('./edit.mjs').then(({workbench})=>workbench().active.notebook.state.id===${JSON.stringify(recovery.id)})`))
     throw Error('Recovered a different notebook');
-  Object.assign(data.samples,await evaluate('('+interactions.toString()+')()'));
+  Object.assign(data.samples,await evaluate('('+interactions.toString()+')('+JSON.stringify(modules[0])+')'));
   await send('Page.addScriptToEvaluateOnNewDocument',{source:`
     new MutationObserver((_,observer)=>{
       if (document.querySelector('#recents a')) {
@@ -234,7 +238,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     for (const [arm,ref] of [['js',baseline],['previous',checkpoint]]) {
       mkdirSync(dirs[arm],{recursive:true});
-      const archive = execFileSync('git',['archive',ref,...(arm==='js'?['index.html']:['site']),':(glob)web/*.mjs','web/edit.html'],{cwd:root,maxBuffer:8*1024*1024});
+      const archive = execFileSync('git',['archive',ref,...(arm==='js'?['index.html']:['site']),...webModules,'web/edit.html'],{cwd:root,maxBuffer:8*1024*1024});
       execFileSync('tar',['-xf','-','-C',dirs[arm]],{input:archive});
     }
     // The platform ABI is shared. Compile both historical Roc entry points

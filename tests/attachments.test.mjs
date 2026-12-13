@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {attachment,attachments,attachmentMetadata,attachmentPreview,attachmentLimit,trimAttachmentHistory} from '../web/attachments.mjs';
-import {Notebook,newDraft,requestFor,validDraft,independentCopy} from '../web/edit-model.mjs';
-import {fileChanges,mountChanges} from '../web/workspace.mjs';
-import {bundleFiles,importBundle} from '../web/sharing.mjs';
-import {zip,utf8,text} from '../web/archive.mjs';
+import {attachment,attachments,attachmentMetadata,attachmentPreview,attachmentLimit,trimAttachmentHistory} from '../web/files/attachments.mjs';
+import {Notebook,newDraft,requestFor,validDraft,independentCopy} from '../web/notebook/edit-model.mjs';
+import {fileChanges,mountChanges} from '../web/compiler/workspace.mjs';
+import {bundleFiles,importBundle} from '../web/files/sharing.mjs';
+import {zip,utf8,text} from '../web/files/archive.mjs';
 
 const csv=()=>attachment('data/measurements.csv',new Blob(['name,value\r\n"café, north",42\r\n'],{type:'text/csv'}));
 const binary=()=>attachment('data/sample.bin',new Blob([new Uint8Array([0,255,254,128,13,10])]));
@@ -120,7 +120,7 @@ test('portable bundles round-trip raw bytes, paths, media types and hashes witho
 test('bundle import rejects duplicate paths and unlisted, missing or overlapping attachment members',async()=>{
   const compiler={compilerCommit:'test',artifacts:{'roclet.wasm':{sha256:'wasm'}}};
   const capture={document:{...newDraft(),attachments:[await csv()]},source:'app [main!] {}',snapshots:[],events:[],compiler:{commit:'test',wasmSha256:'wasm'},createdAt:'test'};
-  const {sha256}=await import('../web/offline-cache.mjs');
+  const {sha256}=await import('../web/storage/offline-cache.mjs');
   // Re-sign the outer manifest so these cases exercise attachment validation,
   // not just the ordinary member-integrity check.
   const changed=async mutate=>{
@@ -136,7 +136,7 @@ test('bundle import rejects duplicate paths and unlisted, missing or overlapping
   await assert.rejects(importBundle(await changed(doc=>doc.attachments[0].sha256='0'.repeat(64)),compiler),/integrity/);
 });
 test('malformed bundle attachment metadata is rejected before allocating file copies',async()=>{
-  const {sha256}=await import('../web/offline-cache.mjs');
+  const {sha256}=await import('../web/storage/offline-cache.mjs');
   const compiler={compilerCommit:'test',artifacts:{'roclet.wasm':{sha256:'wasm'}}};
   const capture={document:{...newDraft(),attachments:[await csv()]},source:'app [main!] {}',snapshots:[],events:[],compiler:{commit:'test',wasmSha256:'wasm'},createdAt:'test'};
   const files=await bundleFiles(capture),doc=JSON.parse(text(files.get('document.json')));

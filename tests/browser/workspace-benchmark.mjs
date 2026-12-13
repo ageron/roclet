@@ -1,5 +1,5 @@
 import {benchmarkWorkspace} from '../workspace-benchmark.mjs';
-import {sha256} from '../../web/offline-cache.mjs';
+import {sha256} from '../../web/storage/offline-cache.mjs';
 const status=document.querySelector('#status'),log=document.querySelector('#log');
 try {
   const [bytes,manifest]=await Promise.all([fetch('../artifacts/roclet.wasm').then(r=>r.arrayBuffer()),fetch('../artifacts/manifest.json').then(r=>r.json())]);

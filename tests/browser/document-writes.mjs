@@ -1,8 +1,8 @@
 import {ChangeSet,EditorSelection,Text} from '@codemirror/state';
-import {admissible,ranges} from '../../web/document-port.mjs';
-import {CellEditor} from '../../web/cell-editor.mjs';
-import {Notebook,newDraft,makeCell} from '../../web/edit-model.mjs';
-import {DraftStore} from '../../web/edit-store.mjs';
+import {admissible,ranges} from '../../web/ports/document-port.mjs';
+import {CellEditor} from '../../web/editor/cell-editor.mjs';
+import {Notebook,newDraft,makeCell} from '../../web/notebook/edit-model.mjs';
+import {DraftStore} from '../../web/storage/edit-store.mjs';
 import {assert} from '../harness.mjs';
 
 const log = document.querySelector('#log'), status = document.querySelector('#status');

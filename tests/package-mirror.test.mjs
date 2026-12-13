@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {configuredPackageFetch} from '../web/package-download.mjs';
+import {configuredPackageFetch} from '../web/packages/package-download.mjs';
 
 const manifestUrl=new URL('../web/vendor/roc-packages/manifest.json',import.meta.url);
 const manifest=JSON.parse(await readFile(manifestUrl));

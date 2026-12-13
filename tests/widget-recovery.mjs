@@ -1,5 +1,5 @@
 import {assert} from './harness.mjs';
-import {renderDisplay} from '../web/display-view.mjs';
+import {renderDisplay} from '../web/rendering/display-view.mjs';
 
 export async function widgetRecovery(report) {
   const config={key:'width',label:'Width',default:5,min:1,max:20,value:5,

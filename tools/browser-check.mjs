@@ -3,6 +3,7 @@
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 import {tmpdir} from 'node:os';
 
@@ -12,9 +13,10 @@ const timeout=Number(option('--timeout','120000')),startupTimeout=Number(option(
 const networkLog=option('--network-log',null),requests=new Map(),networkFailures=[];
 const packageEndpoint=option('--package-endpoint',null);
 const sitePrefix=option('--site-prefix','/');
-// A comparison run can substitute just the top-level editor modules. The
+// A comparison run can substitute the editor modules. The
 // compiler, vendor tree and other assets always come from the same build.
 const editorRoot=option('--editor-root',root);
+const flatEditor=editorRoot!==root && existsSync(resolve(editorRoot,'web/cell-editor.mjs'));
 const cacheControl=args.includes('--cache-pages')?'public, max-age=60':'no-store';
 const withoutPackageMirror=args.includes('--without-package-mirror');
 const uploadPlanFile=option('--upload-plan',null),uploads=uploadPlanFile?JSON.parse(await readFile(uploadPlanFile,'utf8')):[];
@@ -35,7 +37,13 @@ const server=createServer(async(req,res)=>{
     const signals=relative==='/index.html'||relative.startsWith('/assets/');
     const editorAsset=args.includes('--editor-assets') && ['/web/editor.wasm','/web/studio.wasm'].includes(relative);
     const editorHome=signals && args.includes('--editor-home');
-    const baseDir=editorHome || editorAsset || /^\/web\/(edit\.html|[\w-]+\.mjs)$/.test(relative)?editorRoot:root;
+    const modulePath=/^\/web\/(?!vendor\/|assets\/)(?:[\w-]+\/)?([\w-]+\.mjs)$/.exec(relative);
+    // Current compiler scenarios import modules from both old and new trees.
+    // Redirect so relative imports and worker URLs resolve in the original tree.
+    if(flatEditor && modulePath && relative!=='/web/'+modulePath[1]) {
+      res.writeHead(302,{Location:sitePrefix+'web/'+modulePath[1]});res.end();return;
+    }
+    const baseDir=editorHome || editorAsset || relative==='/web/edit.html' || modulePath?editorRoot:root;
     const classicIndex=editorHome && editorRoot!==root && !args.includes('--editor-assets');
     const path=resolve(baseDir,signals && !classicIndex?'site/dist':'','.'+relative);
     if(!path.startsWith(baseDir+sep)) {res.writeHead(403);res.end();return;}
@@ -100,7 +108,7 @@ try {
   await sleep(250);
   const scenario=option('--scenario',null);
   const script=option('--script',null);
-  if(scenario)console.log(JSON.stringify(await (await import((await import('node:url')).pathToFileURL(resolve(scenario)).href)).default({evaluate,send,base}),null,2));
+  if(scenario)console.log(JSON.stringify(await (await import((await import('node:url')).pathToFileURL(resolve(scenario)).href)).default({evaluate,send,base,flatEditor}),null,2));
   else if(script)console.log(JSON.stringify(await evaluate(await readFile(script,'utf8')),null,2));
   else {
     const start=Date.now();let state;

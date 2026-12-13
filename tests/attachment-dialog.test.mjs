@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {AttachmentDialog} from '../web/attachment-dialog.mjs';
-import {Notebook,newDraft} from '../web/edit-model.mjs';
+import {AttachmentDialog} from '../web/files/attachment-dialog.mjs';
+import {Notebook,newDraft} from '../web/notebook/edit-model.mjs';
 
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function fixture() {

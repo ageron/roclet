@@ -1,5 +1,5 @@
 import { assert, compilerSemantics } from '../harness.mjs';
-import { DocumentSession } from '../../web/document-session.mjs';
+import { DocumentSession } from '../../web/compiler/document-session.mjs';
 const status = document.getElementById('status');
 const log = document.getElementById('log');
 let worker, paritySession;

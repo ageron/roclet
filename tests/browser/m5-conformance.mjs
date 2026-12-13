@@ -1,11 +1,11 @@
-import {loadGist} from '../../web/gist.mjs';
+import {loadGist} from '../../web/files/gist.mjs';
 import {widgetRecovery} from '../widget-recovery.mjs';
 import {assert} from '../harness.mjs';
 import {startNotebook} from '../../web/edit.mjs';
-import {normalizeDisplay,renderDisplay} from '../../web/display-view.mjs';
-import {captureExport,exportBundle,importBundle,exportReport} from '../../web/sharing.mjs';
-import {unzip,text} from '../../web/archive.mjs';
-import {DocumentSession} from '../../web/document-session.mjs';
+import {normalizeDisplay,renderDisplay} from '../../web/rendering/display-view.mjs';
+import {captureExport,exportBundle,importBundle,exportReport} from '../../web/files/sharing.mjs';
+import {unzip,text} from '../../web/files/archive.mjs';
+import {DocumentSession} from '../../web/compiler/document-session.mjs';
 let bench,notebook,session,count=0,log='';
 const loadedFrames=new WeakSet(),frameLoaded=event=>{if(event.target instanceof HTMLIFrameElement)loadedFrames.add(event.target);};
 document.addEventListener('load',frameLoaded,true);

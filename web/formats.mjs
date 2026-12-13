@@ -1,5 +1,5 @@
 import {mountRocEngineApp} from './signals.mjs';
-import {DocumentSession} from './document-session.mjs';
+import {DocumentSession} from './compiler/document-session.mjs';
 
 async function loadCompiler() {
   const response = await fetch('../artifacts/roclet.wasm');

@@ -1,8 +1,8 @@
-import { Notebook, newDraft, makeCell } from '../../web/edit-model.mjs';
-import { replaceMatches } from '../../web/notebook-search.mjs';
-import { DraftStore } from '../../web/edit-store.mjs';
-import { renderMarkdown } from '../../web/markdown-view.mjs';
-import { DocumentSession } from '../../web/document-session.mjs';
+import { Notebook, newDraft, makeCell } from '../../web/notebook/edit-model.mjs';
+import { replaceMatches } from '../../web/notebook/notebook-search.mjs';
+import { DraftStore } from '../../web/storage/edit-store.mjs';
+import { renderMarkdown } from '../../web/rendering/markdown-view.mjs';
+import { DocumentSession } from '../../web/compiler/document-session.mjs';
 import { assert } from '../harness.mjs';
 const status = document.getElementById('status'), log = document.getElementById('log');
 const report = text => { log.textContent += `PASS ${text}\n`; };
@@ -84,7 +84,7 @@ try {
 
   const sources=[{key:'a',source:'Cat cat cat. 12'},{key:'b',source:'cat'}];
   const search = data => new Promise((resolve,reject)=>{
-    const worker=new Worker('./notebook-search-worker.mjs',{type:'module'});
+    const worker=new Worker('./notebook/notebook-search-worker.mjs',{type:'module'});
     worker.onmessage=({data})=>{worker.terminate();resolve(data);};worker.onerror=error=>{worker.terminate();reject(error);};
     worker.postMessage({sources,query:'cat',replacement:'dog',...data});
   });

@@ -6,7 +6,7 @@ import {join,resolve} from 'node:path';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {request} from 'node:http';
-import {ServerProject} from '../web/server-project.mjs';
+import {ServerProject} from '../web/files/server-project.mjs';
 const root=resolve(import.meta.dirname,'..'),binary=join(root,'zig-out/bin/roclet');
 const available=await access(binary).then(()=>true,()=>false);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));

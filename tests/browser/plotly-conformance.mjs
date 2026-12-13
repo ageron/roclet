@@ -1,7 +1,7 @@
 import {assert} from '../harness.mjs';
-import {normalizeDisplay,renderDisplay} from '../../web/display-view.mjs';
-import {DocumentSession} from '../../web/document-session.mjs';
-import {exportReport} from '../../web/sharing.mjs';
+import {normalizeDisplay,renderDisplay} from '../../web/rendering/display-view.mjs';
+import {DocumentSession} from '../../web/compiler/document-session.mjs';
+import {exportReport} from '../../web/files/sharing.mjs';
 
 let session,log='';
 const pass=message=>{log+=`PASS ${message}\n`;document.querySelector('#log').textContent=log;};

@@ -7,7 +7,7 @@
   const until=async(predicate,label)=>{for(let i=0;i<900;i++){if(predicate())return;await pause(50);}throw Error(`Timed out: ${label}; ${$('status').textContent}; ${$('attachment-status').textContent}`);};
   await until(()=>document.documentElement.dataset.ready==='true','editor startup');
   const {workbench}=await import('/web/edit.mjs'),bench=workbench(),notebook=bench.active.notebook;
-  const {captureExport,exportBundle,importBundle,exportReport}=await import('/web/sharing.mjs');
+  const {captureExport,exportBundle,importBundle,exportReport}=await import('/web/files/sharing.mjs');
   const manifest=await fetch('/artifacts/manifest.json').then(response=>response.json());
   const reports=[];
   const textValue=text=>'['+[...new TextEncoder().encode(text)].join(', ')+']';
@@ -20,7 +20,7 @@
     assert(files.length===1 && files[0].path==='data/cafe-sales.csv','Direct demo launch did not load its CSV attachment');
     const original=await fetch('/demos/data/cafe-sales.csv').then(response=>response.text());
     assert(await files[0].blob.text()===original,'Direct demo launch changed the CSV bytes');
-    const {DocumentSession}=await import('/web/document-session.mjs');
+    const {DocumentSession}=await import('/web/compiler/document-session.mjs');
     const session=new DocumentSession(await fetch('/artifacts/roclet.wasm').then(response=>response.arrayBuffer()));
     try {
       const result=await session.request({operation:'document',action:'evaluate',format:'roc',source:'app [] {}\n# %%\nimport "data/cafe-sales.csv" as csv : Str\nout_bytes = Str.to_utf8(csv)',files:files.map(file=>({...file,path:`/workspace/${file.path}`}))});
@@ -114,7 +114,7 @@
   reports.push('duplicate protection, stable replacement paths, removal diagnostics, rename and undo');
 
   await notebook.persist();
-  const {DraftStore}=await import('/web/edit-store.mjs'),store=new DraftStore();
+  const {DraftStore}=await import('/web/storage/edit-store.mjs'),store=new DraftStore();
   const saved=await store.get(notebook.state.id);store.close();
   assert(saved.attachments.length===2 && saved.attachments.every(file=>file.blob instanceof Blob),'Browser persistence lost attachment blobs');
   assert(await saved.attachments.find(file=>file.path==='data/values.csv').blob.text()===original,'Persisted UTF-8 changed');
@@ -136,10 +136,10 @@
   reports.push('IndexedDB Blob persistence, bundle import through File menu, compiler restart');
 
   if(new URL(location.href).searchParams.has('parser-demo')) {
-    const [{createWasmTransport},{BuildCache,compilerNamespace},{BrowserPackages}]=await Promise.all([import('/compiler-adapter/wasm.mjs'),import('/web/build-cache.mjs'),import('/web/packages.mjs')]);
+    const [{createWasmTransport},{BuildCache,compilerNamespace},{BrowserPackages}]=await Promise.all([import('/compiler-adapter/wasm.mjs'),import('/web/compiler/build-cache.mjs'),import('/web/packages/packages.mjs')]);
     const bytes=await fetch('/artifacts/roclet.wasm').then(response=>response.arrayBuffer()),raw=await createWasmTransport(bytes);
     const ns=await compilerNamespace(bytes,raw.cacheIdentity());
-    const {configuredPackageFetch}=await import('/web/package-download.mjs');
+    const {configuredPackageFetch}=await import('/web/packages/package-download.mjs');
     const packages=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:await configuredPackageFetch()});
     const packageSource=await fetch('/fixtures/documents/roc-parser-package.roc').then(response=>response.text());
     const primed=await packages.evaluate(raw,{operation:'document',action:'evaluate',format:'roc',source:packageSource});

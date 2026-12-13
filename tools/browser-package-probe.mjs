@@ -20,7 +20,7 @@
   let raw,packages,bytes,namespace,reference;
   if(localMirror) {
     const [{createWasmTransport},{BuildCache,compilerNamespace},{BrowserPackages}]=await Promise.all([
-      import('/compiler-adapter/wasm.mjs'),import('/web/build-cache.mjs'),import('/web/packages.mjs')
+      import('/compiler-adapter/wasm.mjs'),import('/web/compiler/build-cache.mjs'),import('/web/packages/packages.mjs')
     ]);
     bytes=await fetch('/artifacts/roclet.wasm').then(response=>response.arrayBuffer());
     raw=await createWasmTransport(bytes);namespace=await compilerNamespace(bytes,raw.cacheIdentity());
@@ -43,7 +43,7 @@
     catch(error){report.directFetch={error:error.message};}
   }
   $('auto').checked=false;$('auto').dispatchEvent(new Event('change'));
-  const {editorFor}=await import('/web/cell-editor.mjs');
+  const {editorFor}=await import('/web/editor/cell-editor.mjs');
   const enter=async text=>{
     $('source-view').click();await until(()=>!$('source-pane').hidden);
     const editor=editorFor(document.querySelector('#source .cm-content'));
@@ -66,7 +66,7 @@
   $('stop').click();await run();assert(values()[0]==='Ok(67890)','Notebook worker restart failed');report.studioWorkerRestart=values();
   if(localMirror) {
     const module=path=>JSON.stringify(new URL(path,location.href).href);
-    const workerSource=`import{createWasmTransport}from ${module('/compiler-adapter/wasm.mjs')};import{BuildCache,compilerNamespace}from ${module('/web/build-cache.mjs')};import{BrowserPackages}from ${module('/web/packages.mjs')};onmessage=async({data})=>{try{const raw=await createWasmTransport(data.bytes),ns=await compilerNamespace(data.bytes,raw.cacheIdentity());if(!raw.importCache(await new BuildCache(ns).load()))throw Error('Cache restore failed');const p=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:async()=>{throw Error('Network disabled for this worker');}});postMessage({result:await p.evaluate(raw,data.request)});}catch(e){postMessage({error:e.stack});}};`;
+    const workerSource=`import{createWasmTransport}from ${module('/compiler-adapter/wasm.mjs')};import{BuildCache,compilerNamespace}from ${module('/web/compiler/build-cache.mjs')};import{BrowserPackages}from ${module('/web/packages/packages.mjs')};onmessage=async({data})=>{try{const raw=await createWasmTransport(data.bytes),ns=await compilerNamespace(data.bytes,raw.cacheIdentity());if(!raw.importCache(await new BuildCache(ns).load()))throw Error('Cache restore failed');const p=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:async()=>{throw Error('Network disabled for this worker');}});postMessage({result:await p.evaluate(raw,data.request)});}catch(e){postMessage({error:e.stack});}};`;
     const offlineRequest=async request=>{
       const blob=URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'})),worker=new Worker(blob,{type:'module'});
       try {return await new Promise((resolve,reject)=>{worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.result);worker.onerror=reject;worker.postMessage({bytes,request});});}
@@ -81,7 +81,7 @@
     assert(JSON.stringify(csv.evaluation.values.map(value=>value.text))===JSON.stringify(['Ok(12345)','Ok(["Earth", "Mars"])','Ok(3)']),'Typed CSV values differ');
     await enter(csvSource);await run();assert(JSON.stringify(values())===JSON.stringify(['Ok(12345)','Ok(["Earth", "Mars"])','Ok(3)']),'Notebook CSV values differ');
     $('stop').click();await run();assert(JSON.stringify(values())===JSON.stringify(['Ok(12345)','Ok(["Earth", "Mars"])','Ok(3)']),'Restarted Notebook CSV values differ');
-    const {BuildCache}=await import('/web/build-cache.mjs');await new BuildCache(namespace).save(raw.takeCacheUpdates());
+    const {BuildCache}=await import('/web/compiler/build-cache.mjs');await new BuildCache(namespace).save(raw.takeCacheUpdates());
     const offlineCsv=await offlineRequest({...request,source:csvSource});
     assert(offlineCsv.status==='ok' && JSON.stringify(offlineCsv.evaluation.values)===JSON.stringify(csv.evaluation.values),'Offline CSV values differ');
     assert(offlineCsv.workspaceCache.hits>0,'Offline CSV did not use build cache');

@@ -222,7 +222,7 @@ Cells := [].{
 	flag : Bool -> U32
 	flag = |value| if (value) 1 else 0
 
-	## Compact command wire for web/edit-cells.mjs and web/edit-model.mjs.
+	## Compact command wire for web/notebook/edit-cells.mjs and web/notebook/edit-model.mjs.
 	## No text, clipboard payloads or browser identifiers are serialized here.
 	dispatch : List(U32) -> List(U32)
 	dispatch = |args| match args {

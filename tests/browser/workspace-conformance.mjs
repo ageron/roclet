@@ -1,11 +1,11 @@
-import {BuildCache,decodeCacheStream,compilerNamespace} from '../../web/build-cache.mjs';
-import {DocumentSession} from '../../web/document-session.mjs';
+import {BuildCache,decodeCacheStream,compilerNamespace} from '../../web/compiler/build-cache.mjs';
+import {DocumentSession} from '../../web/compiler/document-session.mjs';
 import {createWasmTransport} from '../../compiler-adapter/wasm.mjs';
 import {assert} from '../harness.mjs';
 const report=text=>document.querySelector('#log').textContent+=text+'\n';
 const namespace=`browser-conformance:${crypto.randomUUID()}`;
 function coldCacheWorker(action) {
-  const module=new URL('./build-cache.mjs',document.baseURI).href;
+  const module=new URL('./compiler/build-cache.mjs',document.baseURI).href;
   const source=`import {BuildCache,encodeCacheStream,decodeCacheStream} from ${JSON.stringify(module)};
   onmessage=async({data})=>{try {const cache=new BuildCache(data.namespace);if(data.action==='save')await cache.save(encodeCacheStream([{path:'/cache/test',bytes:new Uint8Array([7,8,9])}]));postMessage({entries:decodeCacheStream(await cache.load()).map(e=>({path:e.path,bytes:[...e.bytes]}))});}catch(error){postMessage({error:error.message});}};`;
   return new Promise((resolve,reject)=>{
@@ -17,8 +17,8 @@ function coldCacheWorker(action) {
 function offlinePackageWorker(bytes,request) {
   const module=name=>JSON.stringify(new URL(name,document.baseURI).href);
   const source=`import {createWasmTransport} from ${module('../compiler-adapter/wasm.mjs')};
-  import {BuildCache,compilerNamespace} from ${module('./build-cache.mjs')};
-  import {BrowserPackages} from ${module('./packages.mjs')};
+  import {BuildCache,compilerNamespace} from ${module('./compiler/build-cache.mjs')};
+  import {BrowserPackages} from ${module('./packages/packages.mjs')};
   onmessage=async({data})=>{try{const transport=await createWasmTransport(data.bytes),namespace=await compilerNamespace(data.bytes,transport.cacheIdentity());
   const packages=new BrowserPackages(new BuildCache(namespace+':packages'),{fetch:async()=>{throw new Error('Network disabled for package restore test');}});
   postMessage({result:await packages.evaluate(transport,data.request)});}catch(error){postMessage({error:error.stack});}};`;

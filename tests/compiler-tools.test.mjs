@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {isVisibleDiagnostic} from '../web/compiler-tools.mjs';
+import {isVisibleDiagnostic} from '../web/compiler/compiler-tools.mjs';
 
 const empirical=noun=>`This ${noun} was not taken during compile-time evaluation.\nNote: This warning is empirical; it only describes the compile-time evaluation that ran for this definition.`;
 test('empirical branch warnings are hidden for both mapped and raw compiler diagnostics',()=>{
@@ -20,7 +20,7 @@ test('errors and actionable warnings remain visible, including genuine unreachab
 });
 
 test('compiler ranges map repeated names in Unicode cells in one pass per mapping', async () => {
-  const {symbols, renameEdits, completionOptions} = await import('../web/compiler-tools.mjs');
+  const {symbols, renameEdits, completionOptions} = await import('../web/compiler/compiler-tools.mjs');
   for (const n of [8, 64, 500]) {
     let reads = 0;
     const cells = Array.from({length:n}, () => ({body_start:100, source:'🐦 x x'}));

@@ -1,4 +1,4 @@
-import {DocumentSession} from '../../web/document-session.mjs';
+import {DocumentSession} from '../../web/compiler/document-session.mjs';
 import {assert} from '../harness.mjs';
 const session=new DocumentSession(await fetch('../artifacts/roclet.wasm').then(r=>r.arrayBuffer()));let log='';
 try {

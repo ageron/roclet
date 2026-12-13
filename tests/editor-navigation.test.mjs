@@ -14,7 +14,7 @@ register('data:text/javascript,' + encodeURIComponent(`
 `), {data:Object.fromEntries(Object.entries(imports).map(([key, path]) => [key, new URL(path, html).href]))});
 const {EditorSelection, EditorState, findColumn} = await import('@codemirror/state');
 const {EditorView, BlockType} = await import('@codemirror/view');
-const {moveVertical, smartHome} = await import('../web/editor-navigation.mjs');
+const {moveVertical, smartHome} = await import('../web/editor/editor-navigation.mjs');
 
 const pixels = column => 18 + column * 8;
 function fixture(text, goals, main = 0, tabSize = 4) {

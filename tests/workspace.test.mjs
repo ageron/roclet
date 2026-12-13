@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BuildCache,encodeCacheStream,decodeCacheStream,compilerNamespace} from '../web/build-cache.mjs';
-import {fileChanges,mountChanges} from '../web/workspace.mjs';
-import {DocumentSession} from '../web/document-session.mjs';
-import {BrowserPackages} from '../web/packages.mjs';
+import {BuildCache,encodeCacheStream,decodeCacheStream,compilerNamespace} from '../web/compiler/build-cache.mjs';
+import {fileChanges,mountChanges} from '../web/compiler/workspace.mjs';
+import {DocumentSession} from '../web/compiler/document-session.mjs';
+import {BrowserPackages} from '../web/packages/packages.mjs';
 
 test('workspace sends only changed modules and removes deleted modules',async()=>{
   const first=fileChanges(new Map(),[{path:'/workspace/Geometry.roc',source:'area = 2'}]);
@@ -126,7 +126,7 @@ test('packages use compiler resolver URLs and persist only compiler-verified arc
 });
 
 test('configured downloader routes GitHub releases while retaining other package URLs',async()=>{
-  const {configuredPackageFetch,githubPackagePath}=await import('../web/package-download.mjs');
+  const {configuredPackageFetch,githubPackagePath}=await import('../web/packages/package-download.mjs');
   const source='https://github.com/lukewilliamboswell/roc-time/releases/download/0.2.0/roc-time-7QH5VBiCwDLu3UkizpgB3FESJitahxR82Vgg2bWkJvHL.tar.zst';
   const requested=[],configUrl=new URL('https://app.example/web/package-config.json');
   const fetch=async(url,options)=>{requested.push({url:String(url),options});return String(url)===configUrl.href?Response.json({endpoint:'https://packages.example/api/packages/'}):new Response(new Uint8Array([1]));};
@@ -238,7 +238,7 @@ test('a synchronous dispatch failure rejects its ticket and permits a clean rest
 });
 
 test('notebook execution timeout pauses while a user chooses a package file',async()=>{
-  const {Notebook,newDraft}=await import('../web/edit-model.mjs');let stopped=false;
+  const {Notebook,newDraft}=await import('../web/notebook/edit-model.mjs');let stopped=false;
   const session={invalidate(){},stop(){stopped=true;},async request(request,{onPackageWaiting}){
     onPackageWaiting(true);await new Promise(resolve=>setTimeout(resolve,80));assert.equal(stopped,false);
     onPackageWaiting(false);return {status:'ok',model:{cells:[]},evaluation:{values:[],tests:[],events:[]}};

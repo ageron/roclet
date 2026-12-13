@@ -42,11 +42,11 @@ def check(archive):
                         time.sleep(.1)
                 for path in (
                     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'install.sh', 'install.ps1',
-                    'web/signals.mjs', 'web/open-notebook.mjs',
+                    'web/signals.mjs', 'web/files/open-notebook.mjs',
                     'web/install.html', 'web/guide.mjs', 'web/guide.wasm',
                     'web/formats.html', 'web/formats.mjs', 'web/playground.wasm',
-                    'web/edit.html', 'web/edit.mjs', 'web/toolbar-ports.mjs', 'web/studio.wasm',
-                    'web/roc.mjs', 'web/editor.wasm',
+                    'web/edit.html', 'web/edit.mjs', 'web/ports/toolbar-ports.mjs', 'web/studio.wasm',
+                    'web/ports/roc.mjs', 'web/editor.wasm',
                     'artifacts/manifest.json', 'artifacts/roclet.wasm', 'artifacts/display.json',
                 ):
                     request = urllib.request.Request(f'http://127.0.0.1:{port}/{path}', headers=headers)

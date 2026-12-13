@@ -5,10 +5,10 @@ try {
   const module=path=>JSON.stringify(new URL(path,location.href).href);
   const workerSource=`
     import {createWasmTransport} from ${module('../compiler-adapter/wasm.mjs')};
-    import {BrowserPackages} from ${module('./packages.mjs')};
-    import {BuildCache} from ${module('./build-cache.mjs')};
+    import {BrowserPackages} from ${module('./packages/packages.mjs')};
+    import {BuildCache} from ${module('./compiler/build-cache.mjs')};
     onmessage=async({data})=>{try {
-      const {configuredPackageFetch}=await import(${module('./package-download.mjs')});
+      const {configuredPackageFetch}=await import(${module('./packages/package-download.mjs')});
       const requests=[];
       const download=await configuredPackageFetch({fetch:(url,options)=>{
         if(new URL(url).origin!==data.origin)throw Error('External request: '+url);

@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {cpus,platform,release,tmpdir,totalmem} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {baseline,checkpoint} from './comparison-refs.mjs';
+import {baseline,checkpoint,webModules} from './comparison-refs.mjs';
 
 const sessions = Number(process.argv[2] ?? 5);
 const rounds = Number(process.argv[3] ?? 20);
@@ -20,7 +20,7 @@ const runs = [];
 async function archive(ref) {
   const root = join(temp,ref);
   await mkdir(root);
-  execFileSync('tar',['-xf','-','-C',root],{input:git('archive',ref,'--','web/*.mjs')});
+  execFileSync('tar',['-xf','-','-C',root],{input:git('archive',ref,'--',...webModules)});
 }
 
 // Linux PSS shares the cost of mapped pages across processes. Include the

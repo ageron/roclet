@@ -277,8 +277,8 @@ Worker disposal checks logical handles independently of process memory.
 
 ## Two notebooks side by side
 
-The editor can show two notebooks at once (`web/workbench.mjs`,
-`web/notebook-panel.mjs`). By default each panel owns a `Notebook`, so it has its own
+The editor can show two notebooks at once (`web/notebook/workbench.mjs`,
+`web/notebook/notebook-panel.mjs`). By default each panel owns a `Notebook`, so it has its own
 notebook worker and therefore its own `Engine`, retained revision, reactive
 baseline and workspace files; it also saves through its own `DraftStore`
 instance. The panels share the syntax highlighter worker, one `PackagePrompts`

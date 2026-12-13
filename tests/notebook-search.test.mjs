@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {replaceMatches} from '../web/notebook-search.mjs';
+import {replaceMatches} from '../web/notebook/notebook-search.mjs';
 
 let reply;
 globalThis.self = {postMessage:value=>{ reply=value; }};
-await import('../web/notebook-search-worker.mjs');
+await import('../web/notebook/notebook-search-worker.mjs');
 async function search(source, query, replacement, options={}) {
   const sources = [{key:'a',source}];
   reply = null;

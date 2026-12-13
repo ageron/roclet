@@ -66,7 +66,7 @@ export default async function ({ evaluate, send }) {
         const url = new URL(sessionStorage.getItem('lastNavigation'));
         const id = url.searchParams.get('notebook');
         if (!id) throw new Error('Homepage must navigate to the saved draft');
-        const { DraftStore } = await import('./edit-store.mjs');
+        const { DraftStore } = await import('./storage/edit-store.mjs');
         const store = new DraftStore();
         const record = await store.get(id);
         store.close();

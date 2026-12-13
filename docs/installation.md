@@ -385,7 +385,7 @@ opening, failures, retries, out-of-order replies and opening a second
 notebook after returning with the browser's Back button.
 
 The synchronous editor module and the notebook compiler have separate jobs.
-`web/roc.mjs` calls the editor while a browser event is still in progress.
+`web/ports/roc.mjs` calls the editor while a browser event is still in progress.
 For example, Roc decides whether an arrow key moves within the current cell
 or crosses to the next one. CodeMirror measures visible lines and applies
 the selection. For offscreen lines, the adapter groups cursor goals by

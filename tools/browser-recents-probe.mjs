@@ -5,8 +5,8 @@
     for (let i=0;i<100;i++) { if (predicate()) return; await new Promise(resolve=>setTimeout(resolve,20)); }
     throw new Error('Timed out waiting for recent notebooks');
   };
-  const {DraftStore} = await import('/web/edit-store.mjs');
-  const {newDraft} = await import('/web/edit-model.mjs');
+  const {DraftStore} = await import('/web/storage/edit-store.mjs');
+  const {newDraft} = await import('/web/notebook/edit-model.mjs');
   const store = new DraftStore(), record = newDraft('Notebook to keep'), other = newDraft('Another notebook');
   await store.save(record); await store.save(other);
   const editor = await store.fork(), editing = await editor.get(record.id);

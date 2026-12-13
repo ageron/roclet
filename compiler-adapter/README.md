@@ -223,7 +223,7 @@ artifact identities and serialized payloads use the workspace's atomic byte
 writes. This supports both native and WASM engines without opening Roc's native
 artifact catalog; the workspace owns persistence and eviction.
 
-`web/build-cache.mjs` persists artifacts in IndexedDB with per-entry SHA-256
+`web/compiler/build-cache.mjs` persists artifacts in IndexedDB with per-entry SHA-256
 verification and recency eviction. Compiler artifacts and verified package
 archives each have a separate 32 MiB / 512-entry bound across namespaces, so
 compiler revision churn cannot evict source archives. Unavailable browser

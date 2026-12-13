@@ -1,11 +1,11 @@
 import {draftRecovery} from '../draft-recovery.mjs';
 import {assert} from '../harness.mjs';
-import {zip,unzip,utf8,text,crc32} from '../../web/archive.mjs';
-import {captureExport,exportBundle,importBundle,exportReport,exportSite} from '../../web/sharing.mjs';
-import {sha256} from '../../web/offline-cache.mjs';
+import {zip,unzip,utf8,text,crc32} from '../../web/files/archive.mjs';
+import {captureExport,exportBundle,importBundle,exportReport,exportSite} from '../../web/files/sharing.mjs';
+import {sha256} from '../../web/storage/offline-cache.mjs';
 import {offlineRecovery} from '../offline-recovery.mjs';
-import {DraftStore} from '../../web/edit-store.mjs';
-import {Notebook,newDraft,makeCell} from '../../web/edit-model.mjs';
+import {DraftStore} from '../../web/storage/edit-store.mjs';
+import {Notebook,newDraft,makeCell} from '../../web/notebook/edit-model.mjs';
 const $=id=>document.getElementById(id);let count=0,notebook,store1,store2;
 const report=message=>{$('log').textContent+=`PASS ${message}\n`;$('status').textContent=`${++count} checks passed…`;};
 const name=`roclet-m3-test-${crypto.randomUUID()}`;
@@ -49,7 +49,7 @@ try {
   const site=await exportSite(capture),siteFiles=await unzip(await site.arrayBuffer(),{maxBytes:128*1024*1024});
   assert(siteFiles.has('index.html'));assert(siteFiles.has('artifacts/roclet.wasm'));assert(siteFiles.has('web/published.roclet.zip'));
   const siteRelease=JSON.parse(text(siteFiles.get('web/offline-release.json')));
-  for(const name of ['signals.mjs','studio.wasm','editor.wasm','playground.wasm','guide.wasm','toolbar-ports.mjs','guide.mjs']) {
+  for(const name of ['signals.mjs','studio.wasm','editor.wasm','playground.wasm','guide.wasm','ports/toolbar-ports.mjs','guide.mjs']) {
     assert(siteRelease.assets.some(asset=>asset.path===name), 'Missing offline site dependency: '+name);
   }
   for(const a of siteRelease.assets) {const path=a.path.startsWith('../')?a.path.slice(3):`web/${a.path}`;assert.equal(await sha256(siteFiles.get(path)),a.sha256);}

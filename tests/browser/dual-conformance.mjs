@@ -1,11 +1,11 @@
 // Side-by-side contracts: two notebook panels, each with its own worker and
 // engine, in the real editor UI. Panels are found through their roots
 // ([data-panel=left|right]), never through global ids.
-import { editorFor } from '../../web/cell-editor.mjs';
+import { editorFor } from '../../web/editor/cell-editor.mjs';
 import { startNotebook } from '../../web/edit.mjs';
-import { DraftStore } from '../../web/edit-store.mjs';
-import { newDraft, makeCell, requestFor, independentCopy } from '../../web/edit-model.mjs';
-import { DocumentSession } from '../../web/document-session.mjs';
+import { DraftStore } from '../../web/storage/edit-store.mjs';
+import { newDraft, makeCell, requestFor, independentCopy } from '../../web/notebook/edit-model.mjs';
+import { DocumentSession } from '../../web/compiler/document-session.mjs';
 import { assert } from '../harness.mjs';
 const name = `roclet-dual-test-${crypto.randomUUID()}`, store = new DraftStore(name);
 let bench, log = '', count = 0;

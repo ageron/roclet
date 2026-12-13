@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {packageDialog} from '../web/package-dialog.mjs';
+import {packageDialog} from '../web/packages/package-dialog.mjs';
 
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const settled=promise=>promise.then(value=>({value}),error=>({error}));

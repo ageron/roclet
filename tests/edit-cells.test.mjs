@@ -2,8 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {CellSelection, insertionIndex, reorderCells, mergePlan, collapseValue,
   cardPlan, removePlan, runPlan, ownsClipboard, blurPlan, resultPlan, editCells,
-  encodeCells, decodeCells, checkInsertion} from '../web/edit-cells.mjs';
-import {Notebook, makeCell, newDraft} from '../web/edit-model.mjs';
+  encodeCells, decodeCells, checkInsertion} from '../web/notebook/edit-cells.mjs';
+import {Notebook, makeCell, newDraft} from '../web/notebook/edit-model.mjs';
 
 test('stable keys survive reversed selection, removal and document replacement', () => {
   const selection = new CellSelection();

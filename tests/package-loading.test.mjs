@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BrowserPackages} from '../web/packages.mjs';
-import {BuildCache,decodeCacheStream} from '../web/build-cache.mjs';
-import {configuredPackageFetch,retryDelay,waitForRetry} from '../web/package-download.mjs';
-import {packageLabel,packageProgressText} from '../web/package-progress.mjs';
+import {BrowserPackages} from '../web/packages/packages.mjs';
+import {BuildCache,decodeCacheStream} from '../web/compiler/build-cache.mjs';
+import {configuredPackageFetch,retryDelay,waitForRetry} from '../web/packages/package-download.mjs';
+import {packageLabel,packageProgressText} from '../web/packages/package-progress.mjs';
 
 const url='https://github.com/ageron/roc-ascii/releases/download/v0.5.1/3mkSijmaYYGXbT6EvDAXyV4Y9YzYncztbWNDfRSr3z3f.tar.zst';
 const endpoint='https://packages.example/api/packages/';

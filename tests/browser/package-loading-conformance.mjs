@@ -1,5 +1,5 @@
-import {Notebook,newDraft,makeCell} from '../../web/edit-model.mjs';
-import {DocumentSession} from '../../web/document-session.mjs';
+import {Notebook,newDraft,makeCell} from '../../web/notebook/edit-model.mjs';
+import {DocumentSession} from '../../web/compiler/document-session.mjs';
 const log=document.querySelector('#log'),status=document.querySelector('#status');
 let notebook,blob;
 try {
@@ -10,7 +10,7 @@ try {
   // Fault injection surrounds the real production worker. No external package
   // requests are made; the compiler still verifies unchanged release bytes.
   const code=`
-    import ${module('./format-worker.mjs')};
+    import ${module('./compiler/format-worker.mjs')};
     const original=globalThis.fetch;let attempts=0;
     globalThis.fetch=(url,options)=>{
       const address=String(url);

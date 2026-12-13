@@ -1,4 +1,4 @@
-import {newDraft,makeCell} from '../../web/edit-model.mjs';
+import {newDraft,makeCell} from '../../web/notebook/edit-model.mjs';
 import {assert} from '../harness.mjs';
 
 const status=document.getElementById('status'),log=document.getElementById('log');

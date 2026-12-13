@@ -21,11 +21,11 @@ def package(site, binary, platform, version, output):
                     raise ValueError(f'Invalid site archive path: {name}')
             archive.extractall(root)
         for required in (
-            'index.html', 'web/signals.mjs', 'web/open-notebook.mjs',
+            'index.html', 'web/signals.mjs', 'web/files/open-notebook.mjs',
             'web/install.html', 'web/guide.mjs', 'web/guide.wasm',
             'web/formats.html', 'web/formats.mjs', 'web/playground.wasm',
-            'web/edit.html', 'web/edit.mjs', 'web/toolbar-ports.mjs', 'web/studio.wasm',
-            'web/roc.mjs', 'web/editor.wasm',
+            'web/edit.html', 'web/edit.mjs', 'web/ports/toolbar-ports.mjs', 'web/studio.wasm',
+            'web/ports/roc.mjs', 'web/editor.wasm',
             'artifacts/manifest.json', 'artifacts/roclet.wasm', 'artifacts/display.json',
         ):
             if not (root / required).is_file():

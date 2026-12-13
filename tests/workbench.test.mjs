@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assignPanelIds,partId,engineDetails,engineStats,engineDetailsKey,readPreference,writePreference,parseLayout,parseSlot,layoutUrl,openDecision,documentTitle,Workbench} from '../web/workbench.mjs';
-import {PackagePrompts} from '../web/package-dialog.mjs';
-import {BrowserPackages} from '../web/packages.mjs';
-import {encodeCacheStream} from '../web/build-cache.mjs';
-import {Notebook,newDraft,independentCopy,validDraft} from '../web/edit-model.mjs';
+import {assignPanelIds,partId,engineDetails,engineStats,engineDetailsKey,readPreference,writePreference,parseLayout,parseSlot,layoutUrl,openDecision,documentTitle,Workbench} from '../web/notebook/workbench.mjs';
+import {PackagePrompts} from '../web/packages/package-dialog.mjs';
+import {BrowserPackages} from '../web/packages/packages.mjs';
+import {encodeCacheStream} from '../web/compiler/build-cache.mjs';
+import {Notebook,newDraft,independentCopy,validDraft} from '../web/notebook/edit-model.mjs';
 
 // A dialog driver that records prompts; each prompt is answered by the test.
 function fakeDriver() {

@@ -1,9 +1,9 @@
 import {assert} from './harness.mjs';
 // This exact v1 reader/writer is frozen at ageron/roclet 8476cc5 web/edit-store.mjs.
 import {DraftStore as Legacy} from './draft-store-v1.mjs';
-import {DraftStore} from '../web/edit-store.mjs';
-import {newDraft} from '../web/edit-model.mjs';
-import {sha256} from '../web/offline-cache.mjs';
+import {DraftStore} from '../web/storage/edit-store.mjs';
+import {newDraft} from '../web/notebook/edit-model.mjs';
+import {sha256} from '../web/storage/offline-cache.mjs';
 
 export async function draftRecovery(report) {
   const name = crypto.randomUUID();

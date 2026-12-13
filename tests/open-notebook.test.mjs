@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {openNotebookFile} from '../web/open-notebook.mjs';
-import {validDraft} from '../web/edit-model.mjs';
+import {openNotebookFile} from '../web/files/open-notebook.mjs';
+import {validDraft} from '../web/notebook/edit-model.mjs';
 
 for (const name of ['notes.roc', 'notes.md']) {
   test(`home opens ${name} only after saving an independent draft`, async () => {

@@ -42,8 +42,8 @@ const playwright=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH??'pl
 async function checkPeer(page) {
   const fixture=await page.evaluate(async()=>{
     const {DraftStore}=await import('../tests/draft-store-v1.mjs');
-    const {newDraft}=await import('./edit-model.mjs');
-    const {sha256}=await import('./offline-cache.mjs');
+    const {newDraft}=await import('./notebook/edit-model.mjs');
+    const {sha256}=await import('./storage/offline-cache.mjs');
     const name=crypto.randomUUID(),store=new DraftStore(name);
     const draft=newDraft('Previous tab'),blob=new Blob(['abc']);
     draft.attachments=[{path:'data/a.txt',blob,sha256:await sha256(await blob.arrayBuffer())}];
@@ -57,7 +57,7 @@ async function checkPeer(page) {
     await peer.goto(new URL('web/formats.html',base).href);
     await peer.evaluate(async({name,id})=>{
       if(!navigator.serviceWorker.controller) throw Error('Peer is not under worker control');
-      const {DraftStore}=await import('./edit-store.mjs');
+      const {DraftStore}=await import('./storage/edit-store.mjs');
       const store=new DraftStore(name),draft=await store.get(id);
       draft.title='Candidate tab';
       await store.save(draft);

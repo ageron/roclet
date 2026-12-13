@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Notebook,newDraft,requestFor,validDraft} from '../web/edit-model.mjs';
-import {projectFiles} from '../web/project-files.mjs';
-import {bundleFiles,importBundle} from '../web/sharing.mjs';
-import {zip,utf8,text} from '../web/archive.mjs';
-import {sha256} from '../web/offline-cache.mjs';
-import {DocumentSession} from '../web/document-session.mjs';
+import {Notebook,newDraft,requestFor,validDraft} from '../web/notebook/edit-model.mjs';
+import {projectFiles} from '../web/files/project-files.mjs';
+import {bundleFiles,importBundle} from '../web/files/sharing.mjs';
+import {zip,utf8,text} from '../web/files/archive.mjs';
+import {sha256} from '../web/storage/offline-cache.mjs';
+import {DocumentSession} from '../web/compiler/document-session.mjs';
 
 test('project modules preserve raw source editing and undo as one notebook change',()=>{
   const session={invalidate(){},stop(){}};

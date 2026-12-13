@@ -5,7 +5,7 @@
   const until=async predicate=>{for(let i=0;i<1200;i++){if(predicate())return;await pause(100);}throw Error('Timed out waiting for notebook');};
   await until(()=>document.documentElement.dataset.ready==='true' && document.getElementById('status').textContent.startsWith('Current'));
   const [{Notebook,newDraft,makeCell},{editorFor},binary]=await Promise.all([
-    import('/web/edit-model.mjs'),import('/web/cell-editor.mjs'),fetch('/artifacts/roclet.wasm').then(r=>r.arrayBuffer()),
+    import('/web/notebook/edit-model.mjs'),import('/web/editor/cell-editor.mjs'),fetch('/artifacts/roclet.wasm').then(r=>r.arrayBuffer()),
   ]);
   const notebook=new Notebook(binary,{save:async()=>{},list:async()=>[]},{debounce:100000,timeout:120000});
   const setup = async (sources, files = []) => {
@@ -58,7 +58,7 @@ function fixture(notebook, prepare) {
   assert(result.status==='partial' && same(passed(result),[false]) && tests(result)[0].message.includes('test crash'),'Assertion crash was not reported as a test failure');
   assert(result.evaluation.values[0]?.text==='42.0','Assertion crash discarded independent value');
   report.push('imported tests are excluded; assertion crashes remain local failures');
-  const {completionOptions}=await import('/web/compiler-tools.mjs');
+  const {completionOptions}=await import('/web/compiler/compiler-tools.mjs');
   assert(completionOptions(notebook.result,'roclet_expect').length===0,'Synthetic assertion roots leaked into source completion');
   notebook.dispose();
 

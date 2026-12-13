@@ -2,7 +2,7 @@ import {assert} from './harness.mjs';
 import {
   activateRelease,bootRelease,cacheName,confirmRelease,prepareRelease,readCatalog,
   sha256,verifyRelease,
-} from '../web/offline-cache.mjs';
+} from '../web/storage/offline-cache.mjs';
 
 const encode=text=>new TextEncoder().encode(text);
 async function release(source) {

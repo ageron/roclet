@@ -6,8 +6,8 @@ export default async function({evaluate,send}) {
   const results=await evaluate(`(async()=>{
     const assert=(ok,message)=>{if(!ok)throw Error(message);};
     const {workbench}=await import('/web/edit.mjs');
-    const {snippets,dependencies}=await import('/web/snippets.mjs');
-    const {newDraft}=await import('/web/edit-model.mjs');
+    const {snippets,dependencies}=await import('/web/notebook/snippets.mjs');
+    const {newDraft}=await import('/web/notebook/edit-model.mjs');
     const panel=workbench().active,notebook=panel.notebook;
     const manifest=await fetch('/web/vendor/roc-packages/manifest.json').then(r=>r.json());
     const displayPin=(await fetch('/dependencies/roclet-display-url.txt').then(r=>r.text())).trim();

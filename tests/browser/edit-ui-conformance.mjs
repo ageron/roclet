@@ -1,11 +1,11 @@
 import { activateHover, closeHoverTooltips } from '@codemirror/view';
 import { EditorSelection, Text } from '@codemirror/state';
 import { openSearchPanel } from '@codemirror/search';
-import { editorFor } from '../../web/cell-editor.mjs';
+import { editorFor } from '../../web/editor/cell-editor.mjs';
 import { startNotebook } from '../../web/edit.mjs';
-import { DraftStore } from '../../web/edit-store.mjs';
-import { makeCell } from '../../web/edit-model.mjs';
-import { CellSelection, insertionIndex, encodeCells, decodeCells, cellMime } from '../../web/edit-cells.mjs';
+import { DraftStore } from '../../web/storage/edit-store.mjs';
+import { makeCell } from '../../web/notebook/edit-model.mjs';
+import { CellSelection, insertionIndex, encodeCells, decodeCells, cellMime } from '../../web/notebook/edit-cells.mjs';
 import { assert } from '../harness.mjs';
 const name = `roclet-ui-test-${crypto.randomUUID()}`, store = new DraftStore(name);
 let bench, notebook, log = '', count = 0;

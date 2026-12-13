@@ -16,7 +16,7 @@
 <p id="home-startup-error" class="quiet" role="status" hidden></p>
 <script type="module">
   import { mountRocEngineApp } from "./runtime.mjs";
-  import ports from "./web/home-ports.mjs";
+  import ports from "./web/ports/home-ports.mjs";
 
   const showError = () => {
     const message = document.getElementById("home-startup-error");

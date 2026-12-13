@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {byText, descendingByNumber} from '../web/ordering.mjs';
-import {DraftStore} from '../web/edit-store.mjs';
-import {replaceMatches} from '../web/notebook-search.mjs';
-import {indexResults, testLocations} from '../web/edit-cells.mjs';
+import {byText, descendingByNumber} from '../web/shared/ordering.mjs';
+import {DraftStore} from '../web/storage/edit-store.mjs';
+import {replaceMatches} from '../web/notebook/notebook-search.mjs';
+import {indexResults, testLocations} from '../web/notebook/edit-cells.mjs';
 
 const sizes = [0, 1, 6, 7, 128, 512, 2048];
 
@@ -74,7 +74,7 @@ test('bulk replacement handles zero-width hits, multiple cells and source mode',
 });
 
 test('many fenced Roc snippets share one Markdown byte index across Unicode text', async () => {
-  const {syntaxSpans} = await import('../web/roc-highlighting.mjs');
+  const {syntaxSpans} = await import('../web/editor/roc-highlighting.mjs');
   const prefix = '🐦 猫\n```roc\n', block = prefix + 'x\n```\n';
   const first = new TextEncoder().encode(prefix).length;
   const stride = new TextEncoder().encode(block).length;

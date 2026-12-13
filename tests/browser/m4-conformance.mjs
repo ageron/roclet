@@ -1,8 +1,8 @@
 import { benchmark } from '../m4-benchmark.mjs';
 import { assert, compilerSemantics } from '../harness.mjs';
-import { DocumentSession } from '../../web/document-session.mjs';
-import { Notebook, newDraft, makeCell } from '../../web/edit-model.mjs';
-import { symbols, renameEdits } from '../../web/compiler-tools.mjs';
+import { DocumentSession } from '../../web/compiler/document-session.mjs';
+import { Notebook, newDraft, makeCell } from '../../web/notebook/edit-model.mjs';
+import { symbols, renameEdits } from '../../web/compiler/compiler-tools.mjs';
 const status=document.getElementById('status'),log=document.getElementById('log');
 const report=s=>{log.textContent+=`PASS ${s}\n`;};
 let session,notebook;

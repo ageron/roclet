@@ -1,4 +1,4 @@
-import { DocumentSession } from '../../web/document-session.mjs';
+import { DocumentSession } from '../../web/compiler/document-session.mjs';
 import { benchmark } from '../m4-benchmark.mjs';
 let session;
 try {

@@ -4,7 +4,7 @@
   const $=id=>document.getElementById(id);
   const until=async predicate=>{for(let i=0;i<1200;i++){if(predicate())return;await pause(100);}throw Error('Timed out: '+$('status').textContent);};
   await until(()=>document.documentElement.dataset.ready==='true');
-  const {editorFor}=await import('/web/cell-editor.mjs');
+  const {editorFor}=await import('/web/editor/cell-editor.mjs');
   const editors=()=>[...document.querySelectorAll('#notebook .cm-content')].map(editorFor);
   const cell=root=>editors().find(editor=>editor.source.includes(root+' ='))?.dom.closest('.cell');
   const rows=root=>[...cell(root)?.querySelectorAll('.value[data-stale="false"] table tbody tr')??[]].map(row=>[...row.querySelectorAll('td')].map(node=>node.textContent));
@@ -57,7 +57,7 @@
   replace(checkEditor,checkSource);await run();
   const manifest=await fetch('/artifacts/manifest.json').then(response=>response.json()),source=await fetch('/demos/06-meeting-windows.roc').then(response=>response.text()),bytes=await fetch('/artifacts/roclet.wasm').then(response=>response.arrayBuffer());
   const module=path=>JSON.stringify(new URL(path,location.href).href);
-  const code=`import{createWasmTransport}from ${module('/compiler-adapter/wasm.mjs')};import{BuildCache,compilerNamespace}from ${module('/web/build-cache.mjs')};import{BrowserPackages}from ${module('/web/packages.mjs')};onmessage=async({data})=>{try{const raw=await createWasmTransport(data.bytes),ns=await compilerNamespace(data.bytes,raw.cacheIdentity());if(!raw.importCache(await new BuildCache(ns).load()))throw Error('Invalid compiler cache');const packages=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:async()=>{throw Error('Package networking disabled');}});postMessage({result:await packages.evaluate(raw,data.request)});}catch(error){postMessage({error:error.stack});}};`;
+  const code=`import{createWasmTransport}from ${module('/compiler-adapter/wasm.mjs')};import{BuildCache,compilerNamespace}from ${module('/web/compiler/build-cache.mjs')};import{BrowserPackages}from ${module('/web/packages/packages.mjs')};onmessage=async({data})=>{try{const raw=await createWasmTransport(data.bytes),ns=await compilerNamespace(data.bytes,raw.cacheIdentity());if(!raw.importCache(await new BuildCache(ns).load()))throw Error('Invalid compiler cache');const packages=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:async()=>{throw Error('Package networking disabled');}});postMessage({result:await packages.evaluate(raw,data.request)});}catch(error){postMessage({error:error.stack});}};`;
   const blob=URL.createObjectURL(new Blob([code],{type:'text/javascript'})),worker=new Worker(blob,{type:'module'});let offline;
   try{offline=await new Promise((resolve,reject)=>{worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.result);worker.onerror=reject;worker.postMessage({bytes,request:{operation:'document',action:'evaluate',format:'roc',source,compact:true}});});}finally{worker.terminate();URL.revokeObjectURL(blob);}
   assert(offline.status==='ok','Offline compile failed: '+JSON.stringify(offline));

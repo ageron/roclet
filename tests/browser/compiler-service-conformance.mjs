@@ -1,7 +1,7 @@
 import {assert} from '../harness.mjs';
-import {DocumentSession} from '../../web/document-session.mjs';
-import {inputModule} from '../../web/input-values.mjs';
-import {sha256} from '../../web/offline-cache.mjs';
+import {DocumentSession} from '../../web/compiler/document-session.mjs';
+import {inputModule} from '../../web/notebook/input-values.mjs';
+import {sha256} from '../../web/storage/offline-cache.mjs';
 
 const options = new URLSearchParams(location.search);
 const single = options.get('compiler') === 'single';
@@ -142,7 +142,7 @@ async function replay() {
 // Wrap the real compiler exports in this worker only. Each failure occurs
 // *after* Wasm has already modified its filesystem.
 async function faults() {
-  const workerUrl = new URL('./format-worker.mjs',document.baseURI);
+  const workerUrl = new URL('./compiler/format-worker.mjs',document.baseURI);
   const source = `
     import ${JSON.stringify(workerUrl)};
     const instantiate = WebAssembly.instantiate, receive = onmessage;

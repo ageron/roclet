@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {CompilerSlot, disposition} from '../web/compiler-service.mjs';
-import {checkPatch, matchesBundle, protocol} from '../web/compiler-wire.mjs';
-import {DocumentSession} from '../web/document-session.mjs';
+import {CompilerSlot, disposition} from '../web/compiler/compiler-service.mjs';
+import {checkPatch, matchesBundle, protocol} from '../web/compiler/compiler-wire.mjs';
+import {DocumentSession} from '../web/compiler/document-session.mjs';
 
 const build='0'.repeat(64);
 const initial={protocol,session:'s',notebook:'n',generation:1,epoch:2,job:3,parent:0,base:0,target:4,input:5,build};
@@ -106,7 +106,7 @@ test('an idle crash releases the completed snapshot and the next request starts 
 });
 
 test('a different blob cannot claim a mounted digest and silently read the prior bytes',async()=>{
-  const {sha256}=await import('../web/offline-cache.mjs');
+  const {sha256}=await import('../web/storage/offline-cache.mjs');
   const doc=session(), blob=new Blob(['bytes']), hash=await sha256(await blob.arrayBuffer());
   const read=file=>doc.request({files:[{path:'/workspace/input.bin',blob:file,sha256:hash}]});
   const initial=read(blob);

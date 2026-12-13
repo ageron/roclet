@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {gistReference, gistShareUrl, loadGist} from '../web/gist.mjs';
-import {validDraft, requestFor} from '../web/edit-model.mjs';
+import {gistReference, gistShareUrl, loadGist} from '../web/files/gist.mjs';
+import {validDraft, requestFor} from '../web/notebook/edit-model.mjs';
 
 const id = 'abc123def456';
 const revision = 'a'.repeat(40);

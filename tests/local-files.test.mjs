@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {LocalFiles} from '../web/local-files.mjs';
+import {LocalFiles} from '../web/files/local-files.mjs';
 function handle(name='demo.roc',source='old') {
   return {name,source,writes:0,permission:'granted',async getFile(){const text=this.source;return {name:this.name,size:text.length,text:async()=>text};},async isSameEntry(other){return other===this;},async queryPermission(){return this.permission;},async requestPermission(){return this.permission;},async createWritable(){this.writes++;let text;return {write:async value=>{text=value;},close:async()=>{this.source=text;},abort:async()=>{}};}};
 }
