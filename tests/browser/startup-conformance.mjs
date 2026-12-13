@@ -1,5 +1,5 @@
-import {newDraft,makeCell} from './edit-model.mjs';
-import {assert} from '../tests/harness.mjs';
+import {newDraft,makeCell} from '../../web/edit-model.mjs';
+import {assert} from '../harness.mjs';
 
 const status=document.getElementById('status'),log=document.getElementById('log');
 const html=await fetch('./edit.html').then(response=>response.text());

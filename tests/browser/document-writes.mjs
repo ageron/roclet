@@ -1,9 +1,9 @@
 import {ChangeSet,EditorSelection,Text} from '@codemirror/state';
-import {admissible,ranges} from './document-port.mjs';
-import {CellEditor} from './cell-editor.mjs';
-import {Notebook,newDraft,makeCell} from './edit-model.mjs';
-import {DraftStore} from './edit-store.mjs';
-import {assert} from '../tests/harness.mjs';
+import {admissible,ranges} from '../../web/document-port.mjs';
+import {CellEditor} from '../../web/cell-editor.mjs';
+import {Notebook,newDraft,makeCell} from '../../web/edit-model.mjs';
+import {DraftStore} from '../../web/edit-store.mjs';
+import {assert} from '../harness.mjs';
 
 const log = document.querySelector('#log'), status = document.querySelector('#status');
 const report = text => { log.textContent += 'PASS ' + text + '\n'; };

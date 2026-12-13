@@ -1,12 +1,12 @@
 import { activateHover, closeHoverTooltips } from '@codemirror/view';
 import { EditorSelection, Text } from '@codemirror/state';
 import { openSearchPanel } from '@codemirror/search';
-import { editorFor } from './cell-editor.mjs';
-import { startNotebook } from './edit.mjs';
-import { DraftStore } from './edit-store.mjs';
-import { makeCell } from './edit-model.mjs';
-import { CellSelection, insertionIndex, encodeCells, decodeCells, cellMime } from './edit-cells.mjs';
-import { assert } from '../tests/harness.mjs';
+import { editorFor } from '../../web/cell-editor.mjs';
+import { startNotebook } from '../../web/edit.mjs';
+import { DraftStore } from '../../web/edit-store.mjs';
+import { makeCell } from '../../web/edit-model.mjs';
+import { CellSelection, insertionIndex, encodeCells, decodeCells, cellMime } from '../../web/edit-cells.mjs';
+import { assert } from '../harness.mjs';
 const name = `roclet-ui-test-${crypto.randomUUID()}`, store = new DraftStore(name);
 let notebook, log = '', count = 0;
 const report = text => { count++; log += `PASS ${text}\n`; parent.postMessage({rocletUiTest:true,status:`${count} checks passed…`,log},new URL(document.baseURI).origin); };

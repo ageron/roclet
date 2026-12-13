@@ -1,11 +1,11 @@
-import {BuildCache,decodeCacheStream,compilerNamespace} from './build-cache.mjs';
-import {DocumentSession} from './document-session.mjs';
-import {createWasmTransport} from '../compiler-adapter/wasm.mjs';
-import {assert} from '../tests/harness.mjs';
+import {BuildCache,decodeCacheStream,compilerNamespace} from '../../web/build-cache.mjs';
+import {DocumentSession} from '../../web/document-session.mjs';
+import {createWasmTransport} from '../../compiler-adapter/wasm.mjs';
+import {assert} from '../harness.mjs';
 const report=text=>document.querySelector('#log').textContent+=text+'\n';
 const namespace=`browser-conformance:${crypto.randomUUID()}`;
 function coldCacheWorker(action) {
-  const module=new URL('./build-cache.mjs',import.meta.url).href;
+  const module=new URL('./build-cache.mjs',document.baseURI).href;
   const source=`import {BuildCache,encodeCacheStream,decodeCacheStream} from ${JSON.stringify(module)};
   onmessage=async({data})=>{try {const cache=new BuildCache(data.namespace);if(data.action==='save')await cache.save(encodeCacheStream([{path:'/cache/test',bytes:new Uint8Array([7,8,9])}]));postMessage({entries:decodeCacheStream(await cache.load()).map(e=>({path:e.path,bytes:[...e.bytes]}))});}catch(error){postMessage({error:error.message});}};`;
   return new Promise((resolve,reject)=>{
@@ -15,7 +15,7 @@ function coldCacheWorker(action) {
   });
 }
 function offlinePackageWorker(bytes,request) {
-  const module=name=>JSON.stringify(new URL(name,import.meta.url).href);
+  const module=name=>JSON.stringify(new URL(name,document.baseURI).href);
   const source=`import {createWasmTransport} from ${module('../compiler-adapter/wasm.mjs')};
   import {BuildCache,compilerNamespace} from ${module('./build-cache.mjs')};
   import {BrowserPackages} from ${module('./packages.mjs')};
@@ -94,7 +94,7 @@ try {
   assert(restoredStats.hits>0,'Restored compiler must use persisted build artifacts');
   assert(restoredStats.misses<coldStats.misses,'Restored artifacts must reduce compiler cache misses versus identical empty-cache compilation');
   report('PASS a fresh WASM instance uses restored compiler artifacts (compiler cache hits)');
-  const packageUrl=new URL('../artifacts/FPCEjLpsoY5fJ6nDBCeJQ1s6aMTQjMWUYAVQu6QdNuzr.tar.zst',import.meta.url).href;
+  const packageUrl=new URL('../artifacts/FPCEjLpsoY5fJ6nDBCeJQ1s6aMTQjMWUYAVQu6QdNuzr.tar.zst',document.baseURI).href;
   await new BuildCache(`${await compilerNamespace(bytes,raw.cacheIdentity())}:packages`).clear();
   const packageRequest={operation:'document',action:'evaluate',format:'roc',source:`app [] { geom: "${packageUrl}" }\n# %% id=package\nimport geom.Geometry\nGeometry.answer`};
   const packageSession=new DocumentSession(bytes),packaged=await packageSession.request(packageRequest);packageSession.stop();

@@ -1,7 +1,7 @@
 // Run from the repository root after zig build test. The same compiled
 // adapter, package, editor Wasm and browser driver serve every JS revision.
 import {execFile,execFileSync,spawn} from 'node:child_process';
-import {copyFile,mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {cpus,platform,release,tmpdir,totalmem} from 'node:os';
 import {join} from 'node:path';
@@ -20,8 +20,6 @@ async function archive(ref) {
   const root = join(temp,ref);
   await mkdir(root);
   execFileSync('tar',['-xf','-','-C',root],{input:git('archive',ref,'--','web/*.mjs')});
-  const test = 'web/compiler-service-conformance.mjs';
-  await copyFile(test,join(root,test));
 }
 
 // Linux PSS shares the cost of mapped pages across processes. Include the

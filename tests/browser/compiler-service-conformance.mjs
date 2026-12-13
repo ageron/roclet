@@ -1,7 +1,7 @@
-import {assert} from '../tests/harness.mjs';
-import {DocumentSession} from './document-session.mjs';
-import {inputModule} from './input-values.mjs';
-import {sha256} from './offline-cache.mjs';
+import {assert} from '../harness.mjs';
+import {DocumentSession} from '../../web/document-session.mjs';
+import {inputModule} from '../../web/input-values.mjs';
+import {sha256} from '../../web/offline-cache.mjs';
 
 const options = new URLSearchParams(location.search);
 const single = options.get('compiler') === 'single';
@@ -38,7 +38,7 @@ out_value = Fresh.value`,imported(42).files),
   modules:[inputModule({width})],
 });
 const archive = 'FPCEjLpsoY5fJ6nDBCeJQ1s6aMTQjMWUYAVQu6QdNuzr.tar.zst';
-const packageURL = (prefix='') => new URL('../artifacts/'+prefix+archive,import.meta.url).href;
+const packageURL = (prefix='') => new URL('../artifacts/'+prefix+archive,document.baseURI).href;
 const packaged = url => evaluate(`app [] { geom: "${url}" }\n# %% id=package\nimport geom.Geometry\nout_answer = Geometry.answer`);
 const round = ms => Math.round(ms*100)/100;
 const elapsed = start => round(performance.now()-start);
@@ -142,7 +142,7 @@ async function replay() {
 // Wrap the real compiler exports in this worker only. Each failure occurs
 // *after* Wasm has already modified its filesystem.
 async function faults() {
-  const workerUrl = new URL('./format-worker.mjs',import.meta.url);
+  const workerUrl = new URL('./format-worker.mjs',document.baseURI);
   const source = `
     import ${JSON.stringify(workerUrl)};
     const instantiate = WebAssembly.instantiate, receive = onmessage;

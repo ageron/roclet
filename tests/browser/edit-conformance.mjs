@@ -1,9 +1,9 @@
-import { Notebook, newDraft, makeCell } from './edit-model.mjs';
-import { replaceMatches } from './edit-cells.mjs';
-import { DraftStore } from './edit-store.mjs';
-import { renderMarkdown } from './markdown-view.mjs';
-import { DocumentSession } from './document-session.mjs';
-import { assert } from '../tests/harness.mjs';
+import { Notebook, newDraft, makeCell } from '../../web/edit-model.mjs';
+import { replaceMatches } from '../../web/edit-cells.mjs';
+import { DraftStore } from '../../web/edit-store.mjs';
+import { renderMarkdown } from '../../web/markdown-view.mjs';
+import { DocumentSession } from '../../web/document-session.mjs';
+import { assert } from '../harness.mjs';
 const status = document.getElementById('status'), log = document.getElementById('log');
 const report = text => { log.textContent += `PASS ${text}\n`; };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

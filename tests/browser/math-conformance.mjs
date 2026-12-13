@@ -1,8 +1,8 @@
-import {assert} from '../tests/harness.mjs';
-import {DocumentSession} from './document-session.mjs';
-import {renderMarkdown} from './markdown-view.mjs';
-import {renderDisplay} from './display-view.mjs';
-import {exportReport} from './sharing.mjs';
+import {assert} from '../harness.mjs';
+import {DocumentSession} from '../../web/document-session.mjs';
+import {renderMarkdown} from '../../web/markdown-view.mjs';
+import {renderDisplay} from '../../web/display-view.mjs';
+import {exportReport} from '../../web/sharing.mjs';
 const status=document.querySelector('#status'),log=document.querySelector('#log'),preview=document.querySelector('#preview');
 let count=0,session;
 const pass=name=>{log.textContent+=`PASS ${name}\n`;status.textContent=`${++count} checks passed…`;};

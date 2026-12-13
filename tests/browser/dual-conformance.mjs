@@ -1,12 +1,12 @@
 // Side-by-side contracts: two notebook panels, each with its own worker and
 // engine, in the real editor UI. Panels are found through their roots
 // ([data-panel=left|right]), never through global ids.
-import { editorFor } from './cell-editor.mjs';
-import { startNotebook, workbench } from './edit.mjs';
-import { DraftStore } from './edit-store.mjs';
-import { newDraft, makeCell, requestFor, independentCopy } from './edit-model.mjs';
-import { DocumentSession } from './document-session.mjs';
-import { assert } from '../tests/harness.mjs';
+import { editorFor } from '../../web/cell-editor.mjs';
+import { startNotebook, workbench } from '../../web/edit.mjs';
+import { DraftStore } from '../../web/edit-store.mjs';
+import { newDraft, makeCell, requestFor, independentCopy } from '../../web/edit-model.mjs';
+import { DocumentSession } from '../../web/document-session.mjs';
+import { assert } from '../harness.mjs';
 const name = `roclet-dual-test-${crypto.randomUUID()}`, store = new DraftStore(name);
 let notebook, bench, log = '', count = 0;
 const post = data => parent.postMessage({rocletDualTest:true,...data},new URL(document.baseURI).origin);
@@ -391,8 +391,8 @@ try {
   // Package prompts with a stub dialog driver; the real file picker is
   // tools/browser-dual-package-probe.mjs.
   const archive = 'FPCEjLpsoY5fJ6nDBCeJQ1s6aMTQjMWUYAVQu6QdNuzr.tar.zst';
-  const bundle = new Uint8Array(await fetch(new URL(`../artifacts/${archive}`, import.meta.url)).then(r=>{assert(r.ok,'Run zig build test to write the package fixture');return r.arrayBuffer();}));
-  const missing = n => new URL(`../artifacts/missing-${n}-${crypto.randomUUID()}/${archive}`, import.meta.url).href;
+  const bundle = new Uint8Array(await fetch(new URL(`../artifacts/${archive}`, document.baseURI)).then(r=>{assert(r.ok,'Run zig build test to write the package fixture');return r.arrayBuffer();}));
+  const missing = n => new URL(`../artifacts/missing-${n}-${crypto.randomUUID()}/${archive}`, document.baseURI).href;
   const stub = {prompts:0, current:null,
     open(details) { this.prompts++; const current = this.current = {...details}; return new Promise((resolve, reject)=>{ current.resolve = resolve; details.signal.addEventListener('abort', ()=>{ current.closed = true; reject(new DOMException('Package loading cancelled','AbortError')); }); }); },
     update(requesters) { if (this.current) this.current.requesters = requesters; }};
