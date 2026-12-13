@@ -11,7 +11,7 @@ export function canCorrect(view, doc, selectionCurrent) {
 }
 
 // Keep CodeMirror's pixel goal across short lines, pages and editor boundaries.
-export function horizontalGoal(view, range = view.state.selection.main) {
+function horizontalGoal(view, range = view.state.selection.main) {
   if (range.goalColumn != null) return range.goalColumn;
   const coords = view.coordsAtPos(range.head, range.assoc);
   return coords ? coords.left - view.contentDOM.getBoundingClientRect().left : 18;
@@ -106,7 +106,7 @@ function selectionOf(ranges, mainIndex) {
   return EditorSelection.create(merged, mainIndex);
 }
 
-export function cursorOnLine(view, line, goal) {
+function cursorOnLine(view, line, goal) {
   return resolveRanges(view, [{line, goal}])[0];
 }
 export function enterAtBoundary(view, forward, goal) {

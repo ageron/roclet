@@ -106,7 +106,6 @@ Files :: [].{
 			[reference, filename] if filename.is_empty() or priority(filename) != 0 => Routes.share(reference, filename)
 			_ => ""
 		}
-		26 => Routes.editor(Notebook, value)
 		_ => crash "unknown file operation"
 	}
 }

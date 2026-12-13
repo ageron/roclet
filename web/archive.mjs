@@ -4,7 +4,7 @@
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 export const utf8=value=>encoder.encode(value);
 export const text=bytes=>decoder.decode(bytes);
-export function safePath(path) {
+function safePath(path) {
   return typeof path==='string' && path.length>0 && path.length<512 && !/[\\\x00-\x1f\x7f:]/.test(path) && path.split('/').every(p=>p && p!=='.' && p!=='..');
 }
 export function crc32(bytes) {let crc=0xffffffff;for(const byte of bytes) {crc^=byte;for(let bit=0;bit<8;bit++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return (crc^0xffffffff)>>>0;}

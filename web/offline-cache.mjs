@@ -108,7 +108,6 @@ export async function prepareRelease(release,base,{storage=caches,fetcher=fetch,
     }
   });
 }
-export const repairRelease=prepareRelease;
 
 // v1 of the worker stored only the hash of the ordered assets. Reconstruct
 // its manifest from insertion order and verify the hash before offering it.

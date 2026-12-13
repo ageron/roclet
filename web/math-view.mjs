@@ -1,6 +1,6 @@
 import katex from './vendor/katex/katex.mjs';
 
-export const mathStylesheet = new URL('./vendor/katex/katex.css', import.meta.url);
+const mathStylesheet = new URL('./vendor/katex/katex.css', import.meta.url);
 const stylesheetReady = new WeakMap();
 export function settleMathStyles(doc = document) { return stylesheetReady.get(doc) ?? Promise.resolve(); }
 // Each equation gets fresh macros: definitions cannot change another cell.

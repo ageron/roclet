@@ -1,7 +1,7 @@
 import {assert} from './harness.mjs';
 import {
   activateRelease,bootRelease,cacheName,confirmRelease,prepareRelease,readCatalog,
-  repairRelease,sha256,verifyRelease,
+  sha256,verifyRelease,
 } from '../web/offline-cache.mjs';
 
 const encode=text=>new TextEncoder().encode(text);
@@ -64,8 +64,8 @@ export async function offlineRecovery(report) {
       const staged=await caches.open(active.name);
       await staged.put(editor,new Response('corrupt'));
       await assert.rejects(verifyRelease(candidate,base),/Integrity/);
-      await assert.rejects(repairRelease(candidate,base,{fetcher:fail}),/interrupted/);
-      await assert.rejects(repairRelease(candidate,base,{fetcher,storage:interruptAt(write)}),{name:'QuotaExceededError'});
+      await assert.rejects(prepareRelease(candidate,base,{fetcher:fail}),/interrupted/);
+      await assert.rejects(prepareRelease(candidate,base,{fetcher,storage:interruptAt(write)}),{name:'QuotaExceededError'});
       assert.equal((await readCatalog(base)).active.name,active.name);
       assert.equal(await (await staged.match(compiler)).text(),'compiler');
       await assert.rejects(bootRelease(base,{canSwitch:async()=>false}),/Close other/);
@@ -82,7 +82,7 @@ export async function offlineRecovery(report) {
     const cache=await caches.open((await readCatalog(base)).active.name);
     await cache.delete(compiler);
     const requested=[];
-    await repairRelease(candidate,base,{fetcher:url=>{requested.push(url);return fetcher(url);}});
+    await prepareRelease(candidate,base,{fetcher:url=>{requested.push(url);return fetcher(url);}});
     assert.deepEqual(requested,[compiler.href]);
     assert.equal((await verifyRelease(candidate,base)).files,2);
     await assert.rejects(bootRelease(base,{rollback:true,canSwitch,storage:interruptAt(1)}),{name:'QuotaExceededError'});

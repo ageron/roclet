@@ -27,9 +27,9 @@ cells = |args| match args {
 	[108, .. as request] => Document.dispatch(request)
 	[109, .. as request] => Document.view(request)
 	[110, .. as request] => if (Document.valid(request)) [1] else [0]
+	[111, .. as request] => Search.dispatch(request)
 	[112, .. as request] => Document.revise(request)
 	[120, .. as request] => Inputs.permissions(request)
-	[111, .. as request] => Search.dispatch(request)
 	_ => Cells.dispatch(args)
 }
 
@@ -58,6 +58,6 @@ text = |op, value| {
 	if (op == 16) return Inputs.source(value)
 	if (op >= 20 and op <= 23) return Source.transform(op, value)
 	if (op >= 40 and op <= 45) return Session.progress(op, value)
-	if ((op >= 10 and op <= 19) or (op >= 24 and op <= 26)) return Files.transform(op, value)
+	if ((op >= 10 and op <= 19) or (op >= 24 and op <= 25)) return Files.transform(op, value)
 	Workbench.transform(op, value)
 }

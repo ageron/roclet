@@ -1,6 +1,6 @@
 import {byText} from './ordering.mjs';
 import {files as policy, acceptsValue} from './roc.mjs';
-export const validInputKey = key => typeof key==='string' && key.length <= 64 && policy.validInputKey(key);
+const validInputKey = key => typeof key==='string' && key.length <= 64 && policy.validInputKey(key);
 export function inputValues(raw={}) {
   if(!raw || typeof raw!=='object' || Array.isArray(raw) || Object.keys(raw).length>128) throw new Error('Malformed notebook inputs.');
   const entries=Object.entries(raw);

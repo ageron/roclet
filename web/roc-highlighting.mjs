@@ -1,9 +1,6 @@
 import { DocumentSession } from './document-session.mjs';
 import { utf16Positions } from './compiler-tools.mjs';
 
-export function rocSpans(source, facts, offset = 0) {
-  return byteSpans(new TextEncoder().encode(source), facts, offset);
-}
 function byteSpans(bytes, facts, offset) {
   const spans = [], positions = utf16Positions(bytes);
   const mark = (from,to,kind) => { if (to > from && from >= 0 && to <= bytes.length) spans.push({from:offset+positions[from],to:offset+positions[to],kind}); };
@@ -23,8 +20,9 @@ function byteSpans(bytes, facts, offset) {
   commentGap(end,bytes.length); return spans;
 }
 export function syntaxSpans(source, kind, result) {
-  if (kind === 'code') return rocSpans(source,result.facts);
-  const bytes = new TextEncoder().encode(source), positions = utf16Positions(bytes);
+  const bytes = new TextEncoder().encode(source);
+  if (kind === 'code') return byteSpans(bytes, result.facts, 0);
+  const positions = utf16Positions(bytes);
   return (result.blocks ?? []).filter(b => b.kind === 'fence' && b.info === 'roc')
     .flatMap(b => byteSpans(bytes.subarray(b.body_start, b.body_end), b.facts, positions[b.body_start]));
 }
@@ -45,13 +43,12 @@ export class CompilerHighlighter {
       if (editor.destroyed) continue;
       const source=editor.source, kind=editor.kind, key=kind+'\0'+source;
       if (this.cache.has(key)) { editor.highlight(source,this.cache.get(key)); continue; }
-      const request={source,kind,key};
       const timeout=setTimeout(()=>this.session.stop(),5000);
       try {
-        const result=await this.session.request({operation:'syntax',source:request.source});
-        const spans=syntaxSpans(request.source,request.kind,result);
-        this.cache.set(request.key,spans); while(this.cache.size>24) this.cache.delete(this.cache.keys().next().value);
-        if (!editor.destroyed && editor.source===request.source && editor.kind===request.kind) editor.highlight(request.source,spans);
+        const result=await this.session.request({operation:'syntax',source});
+        const spans=syntaxSpans(source,kind,result);
+        this.cache.set(key,spans); while(this.cache.size>24) this.cache.delete(this.cache.keys().next().value);
+        if (!editor.destroyed && editor.source===source && editor.kind===kind) editor.highlight(source,spans);
       } catch { /* Syntax coloring never prevents editing or changes diagnostics. */ }
       finally { clearTimeout(timeout); }
     }

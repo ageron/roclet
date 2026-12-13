@@ -4,12 +4,12 @@ import {cells as cellPlan} from './roc.mjs';
 
 const LIMITS = 20, PATHS = 21, METADATA = 22, RETAIN = 23;
 const [maxAttachments, attachmentLimit, bundleLimit, attachmentHistoryLimit] = cellPlan(LIMITS);
-export {attachmentLimit, bundleLimit, attachmentHistoryLimit};
+export {attachmentLimit, bundleLimit};
 
 function validateCount(files) {
   if (!Array.isArray(files) || files.length > maxAttachments) throw new Error(`A notebook supports up to ${maxAttachments} attachments.`);
 }
-export function attachmentRelativePath(path) {
+function attachmentRelativePath(path) {
   projectPath(path);
   // File import paths in the pinned compiler are literal StringPart tokens;
   // escaped quotes and interpolation cannot identify the original filename.

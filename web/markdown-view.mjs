@@ -1,14 +1,14 @@
 import {renderMath} from './math-view.mjs';
 // A fixed DOM renderer for the vendored MD4C parser's typed events.
 // Raw HTML is text, and images are explicit links (no automatic network loads).
-export function decodeEntities(text, doc = document) {
+function decodeEntities(text, doc = document) {
   return text.replace(/&(?:#[0-9]{1,8}|#x[0-9a-f]{1,8}|[a-z][a-z0-9]{1,47});/gi, entity => {
     const decoder = doc.createElement('textarea');
     decoder.innerHTML = entity; // The validated entity contains no markup delimiters.
     return decoder.value;
   });
 }
-export function safeLink(text, doc = document) {
+function safeLink(text, doc = document) {
   const decoded = decodeEntities(text, doc);
   try {
     const url = new URL(decoded, doc.baseURI);
