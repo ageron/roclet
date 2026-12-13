@@ -5,21 +5,26 @@
   const until=async predicate=>{for(let i=0;i<1200;i++){if(predicate())return;await pause(100);}throw Error('Timed out waiting for notebook');};
   await until(()=>document.documentElement.dataset.ready==='true' && document.getElementById('status').textContent.startsWith('Current'));
   const [{Notebook,newDraft,makeCell},{editorFor},binary]=await Promise.all([
-    import('/web/edit-model.mjs'),import('/web/cell-editor.mjs'),fetch('/artifacts/roclet.wasm').then(r=>r.arrayBuffer()),
+    import('/web/notebook/edit-model.mjs'),import('/web/editor/cell-editor.mjs'),fetch('/artifacts/roclet.wasm').then(r=>r.arrayBuffer()),
   ]);
   const notebook=new Notebook(binary,{save:async()=>{},list:async()=>[]},{debounce:100000,timeout:120000});
-  const setup=(sources)=>{notebook.cancelPending();notebook.state=newDraft('Notebook tests');notebook.state.autoRun=false;notebook.state.preamble='app [] {}';notebook.state.cells=sources.map(s=>makeCell('code',s));notebook.resetBaseline=true;notebook.result=null;};
+  const setup = async (sources, files = []) => {
+    const record = {...newDraft('Notebook tests'), autoRun:false, preamble:'app [] {}', files,
+      cells:sources.map(s=>makeCell('code',s))};
+    await notebook.initialize({record});
+    notebook.cancelPending();
+  };
   const tests=result=>result.evaluation?.tests ?? [];
   const passed=result=>tests(result).map(t=>t.passed);
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const report=[];
-  setup(['expect 2 + 2 == 4']);let result=await notebook.run();
+  await setup(['expect 2 + 2 == 4']);let result=await notebook.run();
   assert(result.status==='ok' && same(passed(result),[true]) && result.evaluation.values.length===0,'Standalone passing test did not execute');
   assert(notebook.status.includes('1 test passed'),'Passing tests are absent from notebook status');
-  setup(['expect 2 + 2 == 5']);result=await notebook.run();
+  await setup(['expect 2 + 2 == 5']);result=await notebook.run();
   assert(result.status==='partial' && same(passed(result),[false]) && notebook.status.startsWith('Needs attention'),'Standalone failing test looked current');
   report.push('standalone passing/failing tests execute without value roots');
-  setup(['x = 2','expect x == 2\nexpect x == 3','x * 2','out_independent = 99']);result=await notebook.run();
+  await setup(['x = 2','expect x == 2\nexpect x == 3','x * 2','out_independent = 99']);result=await notebook.run();
   assert(same(passed(result),[true,false]),'Multiple expects in a cell did not execute');
   assert(result.workspaceCache.frontend_builds===1 && result.workspaceCache.lowerings===1 && result.workspaceCache.executions===4,'Tests compiled separately instead of sharing one checked graph/image');
   assert(same(result.evaluation.values.map(v=>v.text),['4.0','99.0']),'Assertion failure discarded independent values');
@@ -34,21 +39,26 @@
   const forced=await notebook.run(1);assert(testRoots.every(root=>forced.plan.evaluate.includes(root)),'Selected test-only cell was not forced');
   assert(forced.workspaceCache.frontend_builds===0 && forced.workspaceCache.lowerings===0 && forced.workspaceCache.executions===2,'A selected test rerun rebuilt the checked graph/image');
   report.push('dependency edits, assertion edits, selected test cells and independent value reuse');
-  setup(['expect True','expect False']);await notebook.run();
-  notebook.change(s=>s.cells.reverse());notebook.cancelPending();result=await notebook.run(undefined,{automatic:true});
+  await setup(['expect True','expect False']);await notebook.run();
+function fixture(notebook, prepare) {
+  const draft=structuredClone(notebook.state);
+  prepare(draft);
+  notebook.replaceCells(draft.cells,draft.preamble);
+}
+  fixture(notebook,s=>s.cells.reverse());notebook.cancelPending();result=await notebook.run(undefined,{automatic:true});
   assert(same(passed(result),[false,true]),'Reordering tests reused the wrong outcomes');
-  notebook.change(s=>s.cells.unshift(makeCell('code','expect 1 == 1')));notebook.cancelPending();result=await notebook.run(undefined,{automatic:true});
+  fixture(notebook,s=>s.cells.unshift(makeCell('code','expect 1 == 1')));notebook.cancelPending();result=await notebook.run(undefined,{automatic:true});
   assert(same(notebook.result.evaluation.tests.map(t=>t.passed),[true,false,true]),'Inserting a test reused another test outcome');
-  notebook.change(s=>s.cells.splice(1,1));notebook.cancelPending();await notebook.run(undefined,{automatic:true});
+  fixture(notebook,s=>s.cells.splice(1,1));notebook.cancelPending();await notebook.run(undefined,{automatic:true});
   assert(notebook.result.evaluation.tests.length===2 && notebook.result.evaluation.tests.every(t=>t.passed),'Deleted failed test survived');
   report.push('test reorder, insertion and deletion preserve correct result identities');
-  setup(['import Numbers\nexpect Numbers.answer == 42']);notebook.state.files=[{path:'Numbers.roc',source:'module [answer]\nanswer = 42\nexpect False\n'}];result=await notebook.run();
+  await setup(['import Numbers\nexpect Numbers.answer == 42'],[{path:'Numbers.roc',source:'module [answer]\nanswer = 42\nexpect False\n'}]);result=await notebook.run();
   assert(result.status==='ok' && same(passed(result),[true]),'Imported module test suite ran with notebook tests');
-  setup(['expect crash "test crash"','42']);result=await notebook.run();
+  await setup(['expect crash "test crash"','42']);result=await notebook.run();
   assert(result.status==='partial' && same(passed(result),[false]) && tests(result)[0].message.includes('test crash'),'Assertion crash was not reported as a test failure');
   assert(result.evaluation.values[0]?.text==='42.0','Assertion crash discarded independent value');
   report.push('imported tests are excluded; assertion crashes remain local failures');
-  const {completionOptions}=await import('/web/compiler-tools.mjs');
+  const {completionOptions}=await import('/web/compiler/compiler-tools.mjs');
   assert(completionOptions(notebook.result,'roclet_expect').length===0,'Synthetic assertion roots leaked into source completion');
   notebook.dispose();
 

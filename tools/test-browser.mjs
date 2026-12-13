@@ -11,12 +11,18 @@ const suites=[
   ['Document parity','document-conformance',null,null,300000],
   ['Reactive evaluation','m4-conformance'],
   ['Notebook lifecycle','edit-conformance'],
+  ['Document transactions','document-writes'],
   ['Home recent notebooks','../index','browser-recents-probe.mjs'],
   ['Home recent notebooks, mobile','../index','browser-recents-probe.mjs','390x960'],
+  ['Homepage and file picker under a Pages prefix','../index','browser-home-scenario.mjs',null,30000,'/roclet/'],
+  ['Document formats','formats','browser-formats-probe.mjs',null,120000,'/roclet/'],
+  ['Installation guide','install','browser-guide-probe.mjs','390x960',30000,'/roclet/'],
   ['Notebook startup','startup-conformance'],
   ['Desktop notebook UI','edit-ui-conformance'],
   ['Compact notebook UI','edit-ui-conformance',null,'390x960'],
   ['Sharing and offline','m3-conformance'],
+  ['Offline editor across updates','edit?new=1','browser-offline-scenario.mjs',null,180000,'/roclet/'],
+  ['Gist sharing','edit?new=1','browser-gist-share-probe.mjs','390x960'],
   ['Rich outputs','m5-conformance'],
   ['Plotly charts','plotly-conformance'],
   ['Responsive controls','edit?new=1','browser-responsive-scenario.mjs'],
@@ -24,6 +30,9 @@ const suites=[
   ['Insert picker, mobile','edit?new=1','browser-snippets-scenario.mjs','390x960'],
   ['Math','math-conformance'],
   ['Workspace and packages','workspace-conformance'],
+  ['Wall Area memory and module transfers','workspace-benchmark'],
+  ['Compiler service, per panel','compiler-service-conformance'],
+  ['Compiler service, shared slot','compiler-service-conformance?compiler=single'],
   ['Static package mirror','package-mirror-conformance',null,null,300000],
   ['Package sharing across tabs','edit?new=1','browser-package-sharing-scenario.mjs'],
   ['Package retries and progress','package-loading-conformance'],
@@ -42,11 +51,13 @@ const suites=[
 ];
 // Each worker owns a complete driver process, including Chrome/profile/server.
 // Buffer its log so parallel suites still produce readable GitHub log groups.
-function runSuite([label,page,script,viewport,timeout=180000]) {
+function runSuite([label,page,script,viewport,timeout=180000,sitePrefix]) {
   const [name,query]=page.split('?');
   const args=[driver,'--page',`web/${name}.html${query===undefined?'':'?'+query}`,'--timeout',String(timeout)];
   if(script)args.push(script.endsWith('-scenario.mjs')?'--scenario':'--script',fileURLToPath(new URL(script,import.meta.url)));
   if(viewport)args.push('--viewport',viewport);
+  if(sitePrefix)args.push('--site-prefix',sitePrefix);
+  if(script==='browser-home-scenario.mjs')args.push('--cache-pages');
   return new Promise(resolve=>{
     const child=spawn(process.execPath,args,{stdio:['ignore','pipe','pipe']});
     const chunks=[];

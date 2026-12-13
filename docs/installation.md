@@ -1,6 +1,6 @@
 # Getting started with Roclet
 
-Roclet is an experimental alpha. Only Chrome has been tested so far.
+Roclet is an experimental alpha. Chrome is the primary test browser.
 
 ## Use a hosted copy
 
@@ -158,6 +158,23 @@ has separate drafts. Browser storage can be cleared or evicted, so keep download
 copies of important work. When an update is prepared, close all Roclet tabs and
 reopen to activate it.
 
+If an offline update fails before the editor confirms its first compiler
+request, the service worker retains the last verified version. Download a
+bundle for any changes first. If the editor paused after a conflicting
+transaction, use **Download pending text** as well. Close **every** Roclet
+tab, including any failed startup or rollback page. Open a fresh tab in
+the same browser profile and visit `web/edit.html?controller=previous`
+on the same origin and under the same deployment prefix. In WebKit,
+retrying in an existing tab can keep the previous page registered as a
+live client and block the switch. The worker checks the retained assets
+and switches the entire editor before loading a draft. The v1 draft store
+and attachment Blobs stay in place.
+
+After a successful compiler-backed boot, the previous cache can be retired.
+If there is no previous cache, restore the last verified deployment on the
+same origin and update the offline installation. Avoid clearing site data.
+An offline installation is separate from the browser's draft database.
+
 ## Install the latest server
 
 On macOS or Linux:
@@ -217,7 +234,7 @@ for public-domain and private-network setup, including certificate trust.
 
 ## Build from source
 
-Install **Zig 0.17.0**, Git, and tar. Clone this Roclet repository, then obtain a
+Install **Zig 0.17.1**, Git, and tar. Clone this Roclet repository, then obtain a
 Roc compiler checkout:
 
 ```sh
@@ -241,6 +258,27 @@ Open <http://127.0.0.1:4173/web/edit.html>. To choose another port:
 zig build serve -- 4174
 ```
 
+Run `zig build site` to compile all four roc-signals pages with the pinned compiler.
+The homepage and guide are prerendered. Both retain links and instructions while
+WebAssembly loads. The editor and playground mount in the browser.
+
+| URL | Signals entry point | Page module |
+| --- | --- | --- |
+| `/` | `site/main.roc` | `Home` |
+| `/web/edit.html` | `site/studio-main.roc` | `Studio`, `Toolbar`, `Dialogs` |
+| `/web/formats.html` | `site/playground.roc` | `Formats` |
+| `/web/install.html` | `site/guide.roc` | `Install` |
+
+The old `/web/studio.html` address forwards query parameters and fragments to
+the editor. Change the installation template in `site/guide.html`. The build
+generates `web/install.html` and points the three pages under `web/` at the
+same fingerprinted runtime as the homepage in `site/dist/`.
+
+For changes only to the synchronous editor logic, run `zig build editor` to
+compile `site/notebook.roc` into `web/editor.wasm` before running Node tests or
+reloading the editor. `zig build package` includes all four pages, their modules
+and the notebook compiler in the Pages and offline distributions.
+
 After the first build, `zig build` reuses Zig's build cache. Repeat the preparation
 command when the compiler pin or embedding API patch changes. The default compiler
 build mode is ReleaseFast. Browser compiler artifacts are cached separately in
@@ -257,6 +295,7 @@ To test and package a release:
 ```sh
 zig build test
 zig build package
+zig build test-site
 ```
 
 `zig build test` also runs `zig build check`: `zig fmt --check`, the tidy rules in
@@ -284,10 +323,9 @@ Browser checks run separately: open `/web/edit-ui-conformance.html`,
 `/web/document-conformance.html`, `/web/m5-conformance.html`, and
 `/web/math-conformance.html` on your local server. With Node.js 22+ and Chrome,
 `node tools/test-browser.mjs` runs the core browser suites, including startup
-and desktop and compact UI checks. Before running the full suite locally, run
-the commands in the “Fetch pinned CSV test packages” step of
-[the CI workflow](../.github/workflows/ci.yml); the CSV evaluation test needs
-those unchanged release bundles in `artifacts/browser-packages`. `zig build test` publishes the compiler pair and generates
+and desktop and compact UI checks. Run `zig build package` before the local
+server and Chrome tests so the generated homepage and offline assets exist.
+`zig build test` publishes the compiler pair and generates
 parity fixtures but does not launch Chrome. Packages are written to `zig-out/roclet.zip` and `zig-out/roclet-headless.zip`.
 
 With Node.js 22+ and Chrome installed, run the browser-side unit tests and
@@ -303,16 +341,198 @@ node tools/browser-check.mjs --page web/edit-ui-conformance.html --timeout 18000
 node tools/browser-check.mjs --page 'web/edit-ui-conformance.html?compact' --timeout 180000
 ```
 
+For additional checks in headless Firefox and WebKit, start `zig build serve`
+in a separate terminal. Install Playwright and its browsers in a temporary
+directory. This keeps the Roclet build independent of npm.
+
+```sh
+checks=$(mktemp -d)
+npm install --prefix "$checks" playwright
+"$checks/node_modules/.bin/playwright" install firefox webkit
+PLAYWRIGHT_PATH="$checks/node_modules/playwright" node tools/test-browser-engines.mjs --base-url http://127.0.0.1:4173/
+```
+
+Each suite uses a fresh browser profile and prints one JSON record. Pass
+`--engines firefox --suites writes,editor,compact` to rerun a subset.
+`FIREFOX_PATH` and `WEBKIT_PATH` override the Playwright executable paths.
+The compact checks use a narrow viewport. The `touch` suite emulates a tap,
+enters mixed-direction text, then verifies accessible names and keyboard focus.
+Safari, physical mobile keyboards and assistive technologies need separate
+device checks.
+
+### Homepage and editor checks
+
+After preparing the compiler, run `zig build test-site` with Python 3 available.
+The runner first uses the pinned compiler to run `roc test --opt=dev` on
+the four page entry points and `site/notebook.roc`. Put a small `expect`
+with a `##` description next to the rule it checks. Use the roc-star suites
+in `tests/home` for event sequences, generated inputs and scaling checks.
+
+The runner stages the pure modules from the resolved roc-signals release
+so roc-star 0.9.0 drives the same `Home.program` and `Studio.program` as
+the browser. When updating Signals, match the engine URL in
+`tests/home/main.roc` to the platform's engine.
+
+The editor tests dispatch menu events through Signals, including repeated
+commands, disabled controls and format changes. The playground tests cover
+exact format round trips, editing after conversion, preview and downloads.
+Tests of the synchronous modules used by `site/notebook.roc` model
+CodeMirror cursor motion, selection, shortcuts and suggestions, notebook
+history, clipboard operations, generated cells, attachments, side-by-side
+panels, worker cancellation, package prompts, snippet insertion and widgets.
+The homepage examples cover recents, removal and focus, project links, file
+opening, failures, retries, out-of-order replies and opening a second
+notebook after returning with the browser's Back button.
+
+The synchronous editor module and the notebook compiler have separate jobs.
+`web/ports/roc.mjs` calls the editor while a browser event is still in progress.
+For example, Roc decides whether an arrow key moves within the current cell
+or crosses to the next one. CodeMirror measures visible lines and applies
+the selection. For offscreen lines, the adapter groups cursor goals by
+destination and supplies grapheme boundaries. `Editor.columns` resolves
+each group in one forward pass, accounting for tab stops. A single keypress
+reuses Roc's decision for cursors with the same selection and boundary state.
+
+Each notebook has its own draft state. The host passes its encoded state
+back to `Draft.dispatch` with each event. The state and the functions that
+advance it are private to `site/Draft.roc`. Roc advances revisions, chooses undo
+and redo operations, schedules automatic checks and decides which worker
+replies to publish. One clock state distinguishes idle, armed, waiting for
+a foreground operation and deferred during startup. A save receipt identifies
+the loaded notebook generation, content revision and save attempt. The
+workbench checks both panels' receipts again after reading the draft that
+will replace the left panel. Dialogs and exports check the generation and
+revision, so an autosave of the same text can finish while a picker is open.
+
+On a text change, CodeMirror supplies pre-edit UTF-16 ranges and a selection
+in the resulting document. `Document.dispatch` checks the delivery order and
+edit envelope, then names the fields the browser can replace. The host binds
+the text tree to its previous field and tracks mixed line endings separately.
+`Document.move` orders undo and redo handles. The host retains the immutable
+records and releases handles absent from the new timeline. Automatic saves
+coalesce until 150 ms of idle time or an explicit flush. A v1 save, a compiler
+request or an export can still require the entire current text.
+
+The Studio toolbar receives a summary of both panels through
+`roclet/studio/workspace`. Each command names the active slot, draft and
+workspace binding. Changing tabs, reopening a draft or switching between
+tabs and side-by-side panels invalidates earlier commands. The host checks
+the live panels again before launching a picker or saving a file. Opening
+the editor twice in the same page returns the original startup promise.
+
+`Panel` computes card visibility, selection, cell edits and how to present
+current, provisional and stale outputs. It validates cell kinds and translates
+edit requests into a split, merge or change of kind. The browser retains
+document and undo payloads, attachment blobs, live views, workers, timers
+and storage handles. It applies the returned changes to those objects and
+copies results before the next call reuses the module's scratch memory.
+
+`Search` finds exact and ASCII case-insensitive literals and computes match
+navigation and replacement plans. A disposable worker uses the browser's
+ECMAScript engine for regular expressions and Unicode case folding. It
+supplies capture ranges and UTF-8 costs to Roc. The editor only expands an
+accepted plan. Searches stop above 10,000 matches and replacement plans
+must fit the 256 KiB notebook limit. The worker timeout of 1.5 seconds
+contains slow expressions. Arbitrary regular expressions can still take
+superlinear time.
+
+Run `zig build fuzz-site` for 1,000 mutation attempts per property. The runner
+checks for 38 properties and keeps corpora and reports under
+`.toolchain/home-oracles/`.
+
+CI measures 36 operations on an optimized, uninstrumented build. Each sample
+times a Signals event or editor operation, excluding fixture construction
+and DOM checks. The five input sizes span at least 16×. The editor sweeps
+include draft event sequences, cell edits, card and result updates,
+reordering, insertion, attachment paths, many cursors on long lines,
+source offsets, literal search, replacement plans, worker events, release
+URLs, widget source generation and snippet name collisions. Additional sweeps
+measure switching between two loaded panel titles and displaying playground
+messages.
+Every workload must receive a roc-star verdict within its linear ceiling.
+The runner also rejects superlinear findings and more than 20% growth over
+the smallest case in allocations, requested bytes or peak live bytes per
+unit. When roc-star uses hardware instructions as its primary metric, per-unit
+instruction counts must also stay within 10% of the smallest case or decrease.
+Inspect `.toolchain/home-oracles/bench/bench.json` for the measurements.
+
+After building, run `node --test tests/*.test.mjs` for the WebAssembly boundary
+and browser-side logic, including delayed storage failures and edits during
+panel closure. The CodeMirror adapter tests count character reads and array
+shifts during movement and remeasurement with up to 1,024 cursors.
+`node tools/test-browser.mjs` runs the real CodeMirror views in Chrome on
+desktop and compact layouts. It also checks worker reuse and offline startup.
+
+### Comparing the editor with JavaScript
+
+After `zig build package`, run `node tools/compare-editor.mjs 6` with Node 22+,
+Zig, Roc and Chrome. Set `CHROME_PATH` to the browser executable and
+`ROCLET_ROC` to the absolute path of the pinned Roc CLI if either is outside
+your search path. Use the same compiler that built the site. Keep both
+`8476cc5` (JavaScript) and `ff07f6d` (pre-gate Roc) in your checkout's history.
+The runner extracts each baseline to a temporary directory and builds the
+historical editor, Studio and homepage. All three arms share the notebook
+compiler, CodeMirror files, viewport and HTTP server settings.
+
+For a comparison with another Signals build, set `ROCLET_COMPARE_PREVIOUS`
+to its full 40-character Git commit ID. This replaces the `ff07f6d` arm in
+both `compare-editor.mjs` and `compare-compiler-service.mjs`. The worker
+comparison uses the current editor Wasm across all JavaScript adapters, so
+choose a checkpoint with compatible session commands.
+
+Each round uses three fresh Chrome profiles. The runner reverses and rotates
+the order across rounds. It verifies saved text and revision, undo and redo,
+insertion positions, cursor destinations, recovery identity, chart values,
+frame retention and independent output reuse. A mismatch fails the run.
+The JSON includes raw timings, session medians, p50 and p95 in milliseconds,
+host information and transferred resource bytes. A ratio above 1 means the
+candidate took longer than the original JavaScript editor.
+
+- `ready` measures cold navigation to a blank notebook over unthrottled
+  localhost. `recovery` measures a repeat navigation to that saved notebook.
+  Assets have a 60-second HTTP cache lifetime.
+- `type` measures synchronous CodeMirror dispatch. `saved` includes an explicit
+  flush through IndexedDB. `paint` extends the same measurement through two
+  animation frames, a paint opportunity. `undoRedo` measures both actions
+  together. Automatic execution is off. Chrome clock resolution can dominate
+  differences of a tenth of a millisecond.
+- `scroll` measures jumping between opposite ends of a 500-line cell through
+  two animation frames. `chart` measures a slider change through Plotly drawing,
+  `evaluation` measures dispatch to worker completion and `worker` records the
+  worker's own timer. These use the same small Plotly figure on every build.
+- `homeCold` and `homeWarm` measure the first recent link on consecutive
+  homepage navigations after editing. The runner clears the HTTP cache before
+  the first navigation and retains the same recent drafts. Transfer totals use
+  the Navigation and Resource Timing entries, including HTTP headers.
+- `select500`, `reconcile500` and `changedKeys500` separate a selection
+  from refreshing unchanged and reversed key lists. `insert500` finds
+  insertion positions among 250 editable and 250 generated cells.
+- `move1` through `move512` exercise real CodeMirror selections and
+  transactions with simulated offscreen geometry. The destination line
+  grows with the cursor count. These batched timings exclude browser paint.
+
+Run on an otherwise idle machine. Use the roc-star growth checks above for
+the scaling gate. Absolute browser timings vary with hardware and load.
+
 ## Save, open, and share
 
-- **Browser autosave** keeps a local draft; it does not write to a downloaded file.
+- **Browser autosave** keeps a local draft. Downloaded files stay unchanged.
 - **File → Download a copy** saves a Roc or Markdown notebook. Open it later with **File → Open**.
+- **File → Open GitHub Gist… → Copy Roclet link** creates a public Roclet editor link
+  for the Gist URL or ID you enter. You can also find this button under **File → Export & share**
+  after importing a Gist. A revision URL pins that version. Otherwise the link opens the
+  latest version on GitHub. Anyone with the link can read the Gist, including a secret Gist.
+  To share local edits, download a bundle.
 - **File → Export & share** creates a portable bundle, a static HTML report, or an interactive site.
   Reports open directly and include math fonts. Interactive sites need a static server.
 - Bundles can include results, but imported results remain unverified until you run them.
 - **File → Project files** adds ordinary Roc modules and text file imports beside
   the notebook. These sources are autosaved, undoable, and included in Roclet
-  bundles; downloading a single `.roc` or `.md` file keeps those files separate.
+  bundles. A single `.roc` or `.md` download leaves those files out.
+- If autosave fails while switching notebooks or closing a panel, choose
+  **Download a copy** in the warning. For notebooks with project files or
+  attachments this downloads a complete `.roclet.zip` bundle. Check the
+  download before retrying. If you edit again, save the new revision first.
 - Expand **App header** above the notebook cells to edit package declarations
   and imports as ordinary Roc source. Header edits auto-run, autosave, and undo
   like cell edits. The card starts collapsed and remembers whether you left it expanded.

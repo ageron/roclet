@@ -489,13 +489,16 @@ test "stateless requests neither read nor change the engine baseline" {
     var first = try send(&engine, .{ .operation = "document", .action = "evaluate", .format = "roc", .source = two_cells, .reactivity = Participation{} });
     defer first.deinit();
     const graph = engine.baseline.graph.?;
-    const tick = engine.baseline.tick;
+    // Entry order now records eviction age. Copy the pointers so a change
+    // to either retained handle or its position is observable.
+    try std.testing.expectEqual(@as(usize, 2), engine.baseline.entries.count());
+    const retained = engine.baseline.entries.values()[0..2].*;
     const bytes = engine.baseline.bytes;
     var stateless = try send(&engine, .{ .operation = "document", .action = "evaluate", .format = "roc", .source = two_cells_edited });
     defer stateless.deinit();
     try expectRoots("out_left out_right ", stateless.evaluation("values"));
     try std.testing.expectEqual(graph, engine.baseline.graph.?);
-    try std.testing.expectEqual(tick, engine.baseline.tick);
+    try std.testing.expectEqualSlices(@TypeOf(retained[0]), &retained, engine.baseline.entries.values());
     try std.testing.expectEqual(bytes, engine.baseline.bytes);
     try std.testing.expectEqual(@as(usize, 2), engine.baseline.entries.count());
     // The stateless run did not become the baseline: the original source reuses both.

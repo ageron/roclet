@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {configuredPackageFetch} from '../web/package-download.mjs';
-import {BrowserPackages} from '../web/packages.mjs';
-import {BuildCache} from '../web/build-cache.mjs';
-import {DocumentSession} from '../web/document-session.mjs';
+import {configuredPackageFetch} from '../web/packages/package-download.mjs';
+import {BrowserPackages} from '../web/packages/packages.mjs';
+import {BuildCache} from '../web/compiler/build-cache.mjs';
+import {DocumentSession} from '../web/compiler/document-session.mjs';
 
 const source='https://github.com/ageron/roc-ascii/releases/download/v0.5.1/3mkSijmaYYGXbT6EvDAXyV4Y9YzYncztbWNDfRSr3z3f.tar.zst';
 const endpoint='https://packages.example/api/packages/';
@@ -58,11 +58,12 @@ test('download progress pauses execution budget without opening the manual picke
   const workers=[];class Worker {constructor(){workers.push(this);}postMessage(){}terminate(){}}
   const session=new DocumentSession(new ArrayBuffer(1),Worker),waiting=[];let prompts=0;
   const result=session.request({source:'out = 42'},{onPackageWaiting:value=>waiting.push(value),loadPackage:()=>{prompts++;}});
-  workers[0].onmessage({data:{packageDownloading:true}});assert.equal(session.waiting,true);
-  workers[0].onmessage({data:{packageDownloading:false}});assert.equal(session.waiting,false);
-  workers[0].onmessage({data:{result:{status:'ok'}}});assert.equal((await result).status,'ok');
+  const late=workers[0].onmessage, ticket=session.pending.ticket;
+  workers[0].onmessage({data:{ticket,packageDownloading:true}});assert.equal(session.waiting,true);
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,packageDownloading:false}});assert.equal(session.waiting,false);
+  workers[0].onmessage({data:{ticket:session.pending?.ticket,result:{status:'ok'}}});assert.equal((await result).status,'ok');
   assert.deepEqual(waiting,[true,false]);assert.equal(prompts,0);
-  session.stop();workers[0].onmessage({data:{packageDownloading:true}});assert.deepEqual(waiting,[true,false]);
+  session.stop();late({data:{ticket,packageDownloading:true}});assert.deepEqual(waiting,[true,false]);
 });
 
 test('pausing execution time does not allow an indefinitely stalled original host',async()=>{

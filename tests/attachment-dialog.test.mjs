@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {AttachmentDialog} from '../web/attachment-dialog.mjs';
-import {Notebook,newDraft} from '../web/edit-model.mjs';
+import {AttachmentDialog} from '../web/files/attachment-dialog.mjs';
+import {Notebook,newDraft} from '../web/notebook/edit-model.mjs';
 
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function fixture() {
@@ -65,5 +65,16 @@ test('dropping another file during a pending read cannot navigate away or silent
     assert.match(nodes.get('attachment-status').textContent,/Wait for the current file operation/);
     read.resolve(new TextEncoder().encode('slow').buffer);await work;
     assert.deepEqual(left.state.attachments.map(file=>file.path),['data/slow.bin']);
+  } finally {left.dispose();}
+});
+test('a pending attachment cannot mutate a same-id reopen',async()=>{
+  const {controller,left}=fixture(),read=deferred();
+  const slow=new File(['slow'],'slow.bin');slow.arrayBuffer=()=>read.promise;
+  try {
+    await controller.open({notebook:left,title:'Left'});
+    const work=controller.importFiles([slow]);
+    await left.replace(structuredClone(left.state));
+    read.resolve(new TextEncoder().encode('slow').buffer);await work;
+    assert.equal(left.state.attachments.length,0);
   } finally {left.dispose();}
 });

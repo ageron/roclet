@@ -1,6 +1,6 @@
 import {assert} from './harness.mjs';
-import {DocumentSession} from '../web/document-session.mjs';
-import {newDraft,requestFor} from '../web/edit-model.mjs';
+import {DocumentSession} from '../web/compiler/document-session.mjs';
+import {newDraft,requestFor} from '../web/notebook/edit-model.mjs';
 const encoder=new TextEncoder();
 const rounded=n=>Math.round(n*1000)/1000;
 const median=values=>rounded([...values].sort((a,b)=>a-b)[Math.floor(values.length/2)]);
@@ -39,7 +39,7 @@ export async function benchmarkWorkspace(bytes,{rounds=15,buildMode,maxWallMemor
       if(index>=0)wallSamples.push(measured.sample);
     }
     const wallWarm=summarize(wallSamples);
-    if(Number.isFinite(wallWarm.memoryBytesMedian))assert(wallWarm.memoryBytesMedian<=maxWallMemoryBytes,`Wall Area worker memory ${wallWarm.memoryBytesMedian} exceeds ${maxWallMemoryBytes} bytes`);
+    assert(Number.isFinite(wallWarm.memoryBytesMedian) && wallWarm.memoryBytesMedian<=maxWallMemoryBytes,`Wall Area worker memory ${wallWarm.memoryBytesMedian} exceeds ${maxWallMemoryBytes} bytes`);
     report('Wall Area edits checked');
     const modules=session(),moduleSamples=[];
     const geometry=offset=>`Geometry := [].{\narea : U64, U64 -> U64\narea = |width, height| width * height + ${offset}\n}`;

@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assignPanelIds,partId,engineDetails,engineStats,engineDetailsKey,readPreference,writePreference,parseLayout,parseSlot,layoutUrl,openDecision,documentTitle,statusDot,Workbench} from '../web/workbench.mjs';
-import {PackagePrompts} from '../web/package-dialog.mjs';
-import {BrowserPackages} from '../web/packages.mjs';
-import {encodeCacheStream} from '../web/build-cache.mjs';
-import {Notebook,newDraft,independentCopy,validDraft} from '../web/edit-model.mjs';
+import {assignPanelIds,partId,engineDetails,engineStats,engineDetailsKey,readPreference,writePreference,parseLayout,parseSlot,layoutUrl,openDecision,documentTitle,Workbench} from '../web/notebook/workbench.mjs';
+import {PackagePrompts} from '../web/packages/package-dialog.mjs';
+import {BrowserPackages} from '../web/packages/packages.mjs';
+import {encodeCacheStream} from '../web/compiler/build-cache.mjs';
+import {Notebook,newDraft,independentCopy,validDraft} from '../web/notebook/edit-model.mjs';
 
 // A dialog driver that records prompts; each prompt is answered by the test.
 function fakeDriver() {
@@ -60,6 +60,30 @@ test('package prompts: aborting one joiner keeps the prompt; aborting all closes
   await tick();assert.equal(driver.prompts[0].closed,true);assert.equal(prompts.current,null);
 });
 
+for(const stage of ['before-open','after-open']){
+  test(`package prompts: a new same-URL request does not join an aborted prompt (${stage})`,async t=>{
+    const promptsSeen=[];
+    const driver={open(details){return new Promise((resolve,reject)=>{
+      const prompt={...details,resolve,reject};promptsSeen.push(prompt);
+      const abort=()=>reject(new DOMException('Cancelled','AbortError'));
+      if(details.signal.aborted)abort();else details.signal.addEventListener('abort',abort,{once:true});
+    });}};
+    const prompts=new PackagePrompts(driver),firstController=new AbortController(),secondController=new AbortController();
+    t.after(()=>{firstController.abort();secondController.abort();});
+    const first=settled(prompts.request({url:'https://p.invalid/a.tar.zst',signal:firstController.signal}));
+    if(stage==='after-open')await tick();
+    firstController.abort();
+    // No await here: the old driver's rejection has not reached settle yet.
+    const second=settled(prompts.request({url:'https://p.invalid/a.tar.zst',signal:secondController.signal}));
+    await tick();
+    assert.equal((await first).error.name,'AbortError');
+    assert.equal(promptsSeen.length,2);
+    assert.equal(promptsSeen[1].signal.aborted,false);
+    promptsSeen[1].resolve(new Uint8Array([7]));
+    assert.deepEqual([...(await second).value],[7]);
+  });
+}
+
 test('package prompts: cancel rejects every joiner; different URLs queue in order; retry prompts alone',async()=>{
   const driver=fakeDriver(),prompts=new PackagePrompts(driver);
   const a=settled(prompts.request({url:'https://p.invalid/a.tar.zst',error:'',signal:new AbortController().signal,requester:'Left'}));
@@ -108,9 +132,11 @@ test('two notebooks keep their own workers: stop and document switches stay in t
 
 test('layout URLs name the right slot and leave one-panel URLs alone',()=>{
   const base='https://roclet.test/web/edit.html';
-  assert.deepEqual(parseLayout(`${base}?notebook=A&right=B`),{left:{id:'A',fresh:false,example:null,publication:null},right:{id:'B'}});
+  assert.deepEqual(parseLayout(`${base}?notebook=A&right=B`),{left:{id:'A',fresh:false,file:null,example:null,gist:null,gistFile:null,publication:null},right:{id:'B'}});
   assert.deepEqual(parseLayout(`${base}?example=reactivity&right=example:coding-puzzle`).right,{example:'coding-puzzle'});
   assert.equal(parseLayout(`${base}?example=reactivity&right=example:coding-puzzle`).left.example,'reactivity');
+  const {left} = parseLayout(`${base}?new=1&file=Project%2FNotes.roc&gist=abc&gistFile=A%26B.roc&publication=published.roclet.zip`);
+  assert.deepEqual(left,{id:null,fresh:true,file:'Project/Notes.roc',example:null,gist:'abc',gistFile:'A&B.roc',publication:'published.roclet.zip'});
   assert.deepEqual(parseSlot('new'),{fresh:true});
   assert.match(parseSlot('example:https://evil.invalid/x.roc').error,/Unknown example/);
   assert.equal(parseSlot(''),null);assert.equal(parseLayout(`${base}?notebook=A`).right,null);
@@ -130,17 +156,10 @@ test('a draft can be open in only one panel',()=>{
   assert.deepEqual(openDecision({left:'A',right:'B'},'right',null),{action:'open'});
 });
 
-test('titles and tab status dots describe each panel',()=>{
+test('the page title names the open notebooks',()=>{
   assert.equal(documentTitle(['Wall area']),'Roclet: Wall area');
   assert.equal(documentTitle(['Left','']),'Roclet: Left | Untitled');
   assert.equal(documentTitle([]),'Roclet');
-  assert.equal(statusDot({status:'Running…',saveStatus:'Saved in this browser'}).state,'running');
-  assert.equal(statusDot({status:'Needs attention · 1 failed test',saveStatus:'Saved in this browser'}).state,'attention');
-  assert.equal(statusDot({status:'Running…',saveStatus:'Not saved: quota. Download a copy.'}).state,'unsaved');
-  assert.equal(statusDot({status:'Current · 2 results',saveStatus:'Saved in this browser'}).state,'idle');
-  // A notebook's current operation decides activity, not its status wording.
-  assert.equal(statusDot({status:'Waiting for package…',saveStatus:'Saved in this browser',busy:false}).state,'idle');
-  assert.equal(statusDot({status:'Ready',saveStatus:'Saved in this browser',busy:true}).state,'running');
 });
 
 test('an independent copy has a new id, fresh cell keys and the same content',()=>{
@@ -163,10 +182,10 @@ function memoryStore(records=new Map()) {
     async list(){return [...records.values()].map(r=>structuredClone(r));},
     async fork(){const fork=memoryStore(records);fork.conflicts=this.conflicts;return fork;},close(){this.closed=true;}};
 }
-function fakeWorkbench(records) {
+function fakeWorkbench(records, onDispose) {
   const store=memoryStore(records),history={urls:[],replaceState(_,__,url){this.urls.push(url);}};
   const created=[];
-  const bench=new Workbench({store,history,location:{href:'https://roclet.test/web/edit.html'},document:{title:''},
+  const bench=new Workbench({store,history,onDispose,location:{href:'https://roclet.test/web/edit.html'},document:{title:''},
     createPanel:({slot,store,onChange})=>{
       const session={stop(){},invalidate(){},request:async()=>({status:'ok',graph:{},model:{cells:[],diagnostics:[]},evaluation:{status:'ok',values:[],events:[]}})};
       const panel={slot,store,notices:[],disposed:false,focused:0,revealed:[],reveal(options){this.revealed.push(options);},
@@ -179,6 +198,34 @@ function fakeWorkbench(records) {
     }});
   return {bench,store,history,created,page:bench.page};
 }
+
+test('the workspace releases shared resources once, after disposing its panels', async () => {
+  let releases = 0;
+  const {bench, created} = fakeWorkbench(new Map(), () => {
+    assert(created.every(panel => panel.disposed));
+    releases++;
+  });
+  await bench.addPanel('left');
+  await bench.addPanel('right');
+  bench.remove(bench.right);
+  assert.equal(releases, 0);
+  bench.dispose();
+  bench.dispose();
+  assert.equal(releases, 1);
+});
+
+test('one layout observation per change refreshes dialogs only for the active panel',async t=>{
+  const {bench}=fakeWorkbench(new Map());
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left'), right=await bench.addPanel('right');
+  const changes=[];
+  bench.onLayout=reason=>changes.push(reason);
+  bench.changed(left,'saved');
+  bench.changed(right,'saved');
+  bench.activate(right);
+  bench.changed(right,'saved');
+  assert.deepEqual(changes,['saved',undefined,'activate','saved']);
+});
 
 test('the workbench opens a second draft, refuses a duplicate and offers a copy',async()=>{
   const a=newDraft('Alpha'),b=newDraft('Beta');a.autoRun=b.autoRun=false;
@@ -206,7 +253,7 @@ test('closing the left panel moves the right document into the left slot',async(
   const {bench,history}=fakeWorkbench(new Map([[a.id,a],[b.id,b]]));
   const left=await bench.addPanel('left');await left.notebook.initialize({id:a.id});
   const right=await bench.open('right',{id:b.id});
-  right.notebook.change(s=>{s.title='Beta edited';});
+  right.notebook.setTitle('Beta edited');
   await bench.close('left');
   assert.equal(bench.panels.length,1);assert(right.disposed);assert(right.store.closed);
   assert.equal(left.notebook.state.id,b.id);assert.equal(left.notebook.state.title,'Beta edited');
@@ -253,7 +300,7 @@ test('closing a panel whose draft another tab changed offers a download or closi
   refusal.actions[0][1]();assert.equal(await bench.close('right'),true);assert.equal(bench.panels.length,1);
   // Closing without saving the failing panel only; the other is still saved.
   const again=await bench.open('right',{id:b.id});
-  again.notebook.change(s=>{s.title='Beta edited';});
+  again.notebook.setTitle('Beta edited');
   assert.equal(await bench.close('left'),false);
   await again.notices.at(-1).actions[1][1]();
   assert.equal(bench.panels.length,1);assert(again.disposed);assert.equal(left.notebook.state.id,b.id);assert.equal(left.notebook.state.title,'Beta');
@@ -302,4 +349,140 @@ test('the curated Gist example loads the pinned API response without auto-runnin
     assert.deepEqual(parseSlot('example:gist-garden'), {example:'gist-garden'});
     assert.equal(layoutUrl('https://roclet.test/web/edit.html?gist=abc123&gistFile=notes.roc', {left:'A',right:'B'}), '/web/edit.html?notebook=A&right=B');
   } finally { bench.dispose(); }
+});
+
+async function closingPair(t) {
+  const a = newDraft('Alpha'), b = newDraft('Beta');
+  a.autoRun = b.autoRun = false;
+  const {bench,store} = fakeWorkbench(new Map([[a.id,a],[b.id,b]]));
+  t.after(() => bench.dispose());
+  const left = await bench.open('left',{id:a.id});
+  const right = await bench.open('right',{id:b.id});
+  return {bench,store,left,right};
+}
+
+for (const slot of ['left','right']) {
+  test(`promotion preserves a late ${slot} edit during the final storage read`,async t => {
+    const {bench,store,left,right} = await closingPair(t);
+    const reading = Promise.withResolvers(), release = Promise.withResolvers();
+    const get = store.get.bind(store);
+    store.get = async id => {
+      const record = await get(id);
+      reading.resolve();
+      await release.promise;
+      return record;
+    };
+    const closing = bench.close('left');
+    await reading.promise;
+    const notebook = bench.panel(slot).notebook;
+    store.conflicts.add(notebook.state.id);
+    notebook.editCell(0, 'keep me');
+    release.resolve();
+    assert.equal(await closing, false);
+    assert.equal(bench.right, right);
+    assert.equal(bench.left, left);
+    assert(!right.disposed);
+    assert.equal(notebook.state.cells[0].source, 'keep me');
+    assert.equal(await notebook.keep(), false);
+  });
+}
+
+test('promotion never disposes the right panel if reading it fails',async t => {
+  const {bench,store,right} = await closingPair(t);
+  store.get = async () => {throw new Error('read interrupted');};
+  await assert.rejects(bench.close('left'), /read interrupted/);
+  assert.equal(bench.right, right);
+  assert(!right.disposed);
+});
+
+test('an old discard button cannot authorize losing a later edit',async t => {
+  const {bench,store,right} = await closingPair(t);
+  store.conflicts.add(right.notebook.state.id);
+  assert.equal(await bench.close('right'), false);
+  const discard = right.notices.at(-1).actions[1][1];
+  right.notebook.editCell(0, 'changed after the warning');
+  assert.equal(await discard(), false);
+  assert.equal(bench.right, right);
+  assert.equal(right.notebook.state.cells[0].source,'changed after the warning');
+});
+
+test('a failed newer edit while closing cancels the close even after an older save succeeds',async t => {
+  const {bench,right} = await closingPair(t);
+  const saving = Promise.withResolvers(), release = Promise.withResolvers();
+  const {notebook} = right;
+  const revision = notebook.state.revision;
+  right.store.save = async record => {
+    if (record.revision !== revision) throw new Error('quota');
+    saving.resolve();
+    await release.promise;
+  };
+  const closing = bench.close('right');
+  await saving.promise;
+  notebook.editCell(0, 'unsaved');
+  release.resolve();
+  assert.equal(await closing,false);
+  assert.equal(bench.right,right);
+  assert.equal(notebook.state.cells[0].source,'unsaved');
+  assert.equal(await notebook.keep(),false);
+});
+
+test('concurrent opens reserve both slot and notebook before forking the database',async t=>{
+  const a=newDraft('Alpha'),b=newDraft('Beta');
+  const {bench}=fakeWorkbench(new Map([[a.id,a],[b.id,b]]));
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left');await left.notebook.initialize({id:a.id});
+  const right=bench.open('right',{id:b.id});
+  await Promise.all([bench.open('left',{id:b.id}),bench.open('right',{fresh:true}),right]);
+  assert.equal(bench.panels.length,2);
+  assert.deepEqual(bench.ids(),{left:a.id,right:b.id});
+  await bench.open('left',{record:b});
+  assert.deepEqual(bench.ids(),{left:a.id,right:b.id});
+});
+
+test('late example downloads cannot replace a newer generation or a later edit',async t=>{
+  const a=newDraft('Alpha');
+  const {bench}=fakeWorkbench(new Map([[a.id,a]]));
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left');await left.notebook.initialize({id:a.id});
+  for (const change of [()=>left.notebook.replace(a),()=>left.notebook.setTitle('Edited')]) {
+    let resume;
+    bench.fetch=()=>new Promise(resolve=>{resume=resolve;});
+    const opening=bench.load(left,{example:'reactivity'});
+    await change();
+    resume(new Response('# %%\nout_1 = 1'));
+    await assert.rejects(opening,{name:'AbortError'});
+    assert.equal(left.notebook.state.id,a.id);
+  }
+  assert.equal(left.notebook.state.title,'Edited');
+});
+
+test('flushing the same revision keeps a dialog valid without relaxing save receipts',async t=>{
+  const a=newDraft('Alpha');
+  const {bench}=fakeWorkbench(new Map([[a.id,a]]));
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left'), n=left.notebook;
+  await n.initialize({id:a.id});
+  const stamp=n.captureGuard(), check=bench.guard(left);
+  await n.persist();
+  assert(!n.isCurrent(stamp));
+  assert(n.isRevision(stamp));
+  check();
+  n.setTitle('Edited');
+  assert.throws(check,{name:'AbortError'});
+});
+
+test('a duplicate warning cannot copy a replaced source or overwrite later target edits',async t=>{
+  const a=newDraft('Alpha'), b=newDraft('Beta');
+  const {bench}=fakeWorkbench(new Map([[a.id,a],[b.id,b]]));
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left');
+  await left.notebook.initialize({id:a.id});
+  const right=await bench.open('right',{id:b.id});
+  for(const change of [()=>left.notebook.replace(a),()=>right.notebook.setTitle('Edited')]){
+    await bench.open('right',{id:a.id});
+    const [,copy]=right.notices.at(-1).actions;
+    await change();
+    await assert.rejects(copy[1](),{name:'AbortError'});
+    assert.deepEqual(bench.ids(),{left:a.id,right:b.id});
+  }
 });

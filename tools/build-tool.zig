@@ -2,7 +2,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const cwd = std.Io.Dir.cwd();
-const inputs = [_][]const u8{ "build.zig", "build.zig.zon", "tools/prepare-compiler.sh", "tools/compress-builtins.zig", "compiler-adapter/embedding.patch", "compiler-adapter/engine.zig", "compiler-adapter/notebook.zig", "compiler-adapter/analysis.zig", "compiler-adapter/script.zig", "compiler-adapter/engine_state.zig", "compiler-adapter/display.zig", "compiler-adapter/image.zig", "compiler-adapter/workspace.zig", "compiler-adapter/platform.zig", "compiler-adapter/platform/main.roc", "compiler-adapter/platform/Echo.roc", "tools/build-tool.zig", "compiler.lock.json", "compiler-adapter/bridge.zig", "compiler-adapter/native.zig", "compiler-adapter/syntax.zig", "compiler-adapter/document.zig", "compiler-adapter/document_frontend.zig", "vendor/md4c/md4c.c", "vendor/md4c/md4c.h", "vendor/md4c/roclet-md.h" };
+const inputs = [_][]const u8{ "build.zig", "build.zig.zon", "tools/prepare-compiler.sh", "tools/compress-builtins.zig", "compiler-adapter/embedding.patch", "compiler-adapter/engine.zig", "compiler-adapter/notebook.zig", "compiler-adapter/analysis.zig", "compiler-adapter/script.zig", "compiler-adapter/engine_state.zig", "compiler-adapter/display.zig", "compiler-adapter/image.zig", "compiler-adapter/workspace.zig", "compiler-adapter/platform.zig", "compiler-adapter/platform/main.roc", "compiler-adapter/platform/Echo.roc", "tools/build-tool.zig", "compiler.lock.json", "compiler-adapter/bridge.zig", "compiler-adapter/native.zig", "compiler-adapter/syntax.zig", "compiler-adapter/document.zig", "compiler-adapter/baseline.zig", "compiler-adapter/document_frontend.zig", "vendor/md4c/md4c.c", "vendor/md4c/md4c.h", "vendor/md4c/roclet-md.h" };
 const runtime_inputs = [_][]const u8{ "vendor/roclet-display/Display.roc", "vendor/roclet-display/Input.roc", "vendor/roclet-display/InputValues.roc", "dependencies/roclet-display-url.txt" };
 const Lock = struct { protocol: u32, compilerRepository: []const u8, compilerCommit: []const u8, zigVersion: []const u8, nativeOptimize: []const u8, wasmOptimize: []const u8 };
 fn path(gpa: Allocator, root: []const u8, relative: []const u8) ![]const u8 {
@@ -113,11 +113,68 @@ fn check(gpa: Allocator, io: std.Io, root: []const u8) !void {
         if (!std.mem.eql(u8, entry.value_ptr.object.get("sha256").?.string, &(try artifactHash(io, file)).sha256)) return error.ArtifactHashMismatch;
     }
 }
+fn buildSite(init: std.process.Init, root: []const u8, compiler: []const u8) !void {
+    const gpa = init.arena.allocator();
+    const roc = try std.Io.Dir.cwd().realPathFileAlloc(init.io, compiler, gpa);
+    const bin = std.fs.path.dirname(roc) orelse return error.ExpectedRocCompilerPath;
+    // The tool starts child builds by looking up `roc` on PATH.
+    const search = if (init.environ_map.get("PATH")) |inherited|
+        try std.fmt.allocPrint(gpa, "{s}{c}{s}", .{ bin, std.fs.path.delimiter, inherited })
+    else
+        bin;
+    try init.environ_map.put("PATH", search);
+    const hashDir = @import("site-assets.zig").hashDir;
+    const io = init.io;
+    const home = try path(gpa, root, "site");
+    const prerender = &[_][]const u8{ roc, "signals.roc", "build" };
+    try runSiteCompiler(init, home, prerender);
+    const assets = try hashDir(gpa, io, home);
+    const runtime = try std.fmt.allocPrint(gpa, "export {{mountRocEngineApp}} from '../assets/{s}/runtime.mjs';\n", .{assets});
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/signals.mjs"), .data = runtime });
+
+    // Give the Signals prerenderer its own main.roc and index.html for
+    // the guide. Keep its build receipt when relocating the module.
+    const guide = try path(gpa, root, ".zig-cache/roclet-guide");
+    try cwd.createDirPath(io, guide);
+    inline for (.{ "signals.roc", "guide.roc", "guide.html", "Install.roc" }, .{ "signals.roc", "main.roc", "index.html", "Install.roc" }) |src, dest| {
+        try cwd.copyFile(try path(gpa, home, src), cwd, try path(gpa, guide, dest), io, .{});
+    }
+    try runSiteCompiler(init, guide, prerender);
+    const guide_assets = try hashDir(gpa, io, guide);
+    const wasm = try std.fmt.allocPrint(gpa, "assets/{s}/app.wasm", .{guide_assets});
+    const dist = try path(gpa, guide, "dist");
+    const html = try read(gpa, io, try path(gpa, dist, "index.html"));
+    if (std.mem.count(u8, html, wasm) != 1) return error.MissingGuideReceipt;
+    const relocated = try std.mem.replaceOwned(u8, gpa, html, wasm, "guide.wasm");
+    try cwd.copyFile(try path(gpa, dist, wasm), cwd, try path(gpa, root, "web/guide.wasm"), io, .{});
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/install.html"), .data = relocated });
+
+    // The editor and playground need live browser resources at startup.
+    inline for (.{ "studio-main", "playground" }, .{ "studio", "playground" }) |src, dest| {
+        try runSiteCompiler(init, home, &.{ roc, "build", "--target=wasm32", "--opt=size", src ++ ".roc", "--output=../web/" ++ dest ++ ".wasm" });
+    }
+}
+
+fn runSiteCompiler(init: std.process.Init, dir: []const u8, argv: []const []const u8) !void {
+    var child = try std.process.spawn(init.io, .{
+        .argv = argv,
+        .cwd = .{ .path = dir },
+        .environ_map = init.environ_map,
+    });
+    const term = try child.wait(init.io);
+    // Roc exits with 2 after a successful run with compiler warnings.
+    if (term != .exited or (term.exited != 0 and term.exited != 2)) return error.SignalsBuildFailed;
+}
+
 pub fn main(init: std.process.Init) !void {
     const gpa = init.arena.allocator();
     const args = try init.minimal.args.toSlice(gpa);
     if (args.len < 3) return error.InvalidArguments;
     const root = args[2];
+    if (std.mem.eql(u8, args[1], "site")) {
+        if (args.len != 4) return error.ExpectedRocCompilerPath;
+        return buildSite(init, root, args[3]);
+    }
     const lock = try std.json.parseFromSliceLeaky(Lock, gpa, try read(gpa, init.io, try path(gpa, root, "compiler.lock.json")), .{});
     if (std.mem.eql(u8, args[1], "assets")) return runtimeAssets(gpa, init.io, root);
     if (std.mem.eql(u8, args[1], "publish")) return publish(gpa, init.io, root, lock, args[3..]);

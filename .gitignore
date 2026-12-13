@@ -17,3 +17,14 @@ artifacts/
 
 # CI compiled engine cache
 .engine-cache/
+
+# Signals site build
+/site/.signals/
+/site/dist/
+/site/platform/targets/
+/web/editor.wasm
+/web/install.html
+/web/guide.wasm
+/web/signals.mjs
+/web/studio.wasm
+/web/playground.wasm

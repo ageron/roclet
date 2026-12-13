@@ -7,7 +7,7 @@ export default async function({evaluate}) {
   await until("document.querySelector('.display-plotly') || document.querySelector('#package-dialog').open");
   if(await evaluate("document.querySelector('#package-dialog').open"))await evaluate("globalThis.__rocletFilePicker('#package-load')");
   await until("!measuredNotebook.busy && measuredNotebook.result?.status==='ok' && !!document.querySelector('.display-plotly')");
-  await evaluate("globalThis.retainedChart=document.querySelector('.display-plotly');globalThis.stops=0;const stop=measuredNotebook.session.stop.bind(measuredNotebook.session);measuredNotebook.session.stop=(...args)=>{stops++;return stop(...args);};measuredNotebook.setAuto(true);clearTimeout(measuredNotebook.timer);measuredNotebook.timer=null;");
+  await evaluate("globalThis.retainedChart=document.querySelector('.display-plotly');globalThis.stops=0;const terminate=Worker.prototype.terminate;Worker.prototype.terminate=function(){if(this===measuredNotebook.session.worker)stops++;return terminate.call(this);};measuredNotebook.setAuto(true);clearTimeout(measuredNotebook.timer);measuredNotebook.timer=null;");
   const samples=[];
   for(const [index,value] of [2,3,1,2,3,1,2,3,1].entries()) {
     await evaluate(`measuredNotebook.setInputValue('frequency',${value})`);

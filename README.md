@@ -80,8 +80,11 @@ for building or running the downloaded distribution.
 
 ## Open a GitHub Gist
 
-Choose **File → Open GitHub Gist…**, paste a Gist URL or ID, and open a copy.
-You can also share a direct Roclet link:
+Choose **File → Open GitHub Gist…**, paste a Gist URL or ID, then choose
+**Open copy** or **Copy Roclet link**. After opening a Gist, you can also copy
+the link from **File → Export & share…**. Anyone with the link can read the
+original Gist in the public Roclet editor. To share your local edits, download
+a Roclet bundle instead.
 
 ```text
 https://ageron.github.io/roclet/web/edit.html?gist=GIST_ID
@@ -115,16 +118,17 @@ opening partial code. Use smaller files or a bundle if this happens.
 
 ## Early days
 
-Roclet is an experimental alpha. **Only Chrome has been tested.** Other browsers
-may work, but haven't been verified yet. Native builds have been tested on Linux x86_64 and macOS
-with Apple Silicon.
+Roclet is an experimental alpha. **Chrome is the primary test browser.**
+Additional [browser checks](docs/installation.md) run in headless Firefox and
+WebKit on Linux. Safari and mobile devices still need separate testing.
+Native builds have been tested on Linux x86_64 and macOS with Apple Silicon.
 
 Roclet uses a pinned development version of Roc. If something breaks, please open an issue
 with a small notebook that reproduces it, your browser version, and what you expected.
 
 ## Build it yourself
 
-You'll need Zig 0.17.0, Git, tar, and a checkout of the Roc compiler. There is no
+You'll need Zig 0.17.1, Git, tar, and a checkout of the Roc compiler. There is no
 Node.js or npm requirement.
 
 ```sh
@@ -134,6 +138,11 @@ zig build serve
 ```
 
 Open <http://127.0.0.1:4173/web/edit.html>.
+The homepage, notebook editor, format playground and installation guide use
+roc-signals 0.10.1. Run `zig build site` to build them all. For changes only to
+the synchronous Roc module used by CodeMirror, run `zig build editor`.
+Run `zig build test-site` for
+[roc-star correctness and scaling checks](docs/installation.md#homepage-and-editor-checks).
 The [installation guide](docs/installation.md) covers the compiler checkout,
 offline use, downloads, and sharing. The [design](design.md) describes where
 Roclet is heading.
@@ -158,6 +167,9 @@ be undone. Import UTF-8 text with `import "data/sales.csv" as csv : Str`, or use
 code and prose. See [attachments](docs/installation.md#attach-data-files).
 
 ## Architecture
+
+[Where to change Roclet](docs/architecture/source.md) maps the four pages,
+a notebook edit and a compiler request to their source files and tests.
 
 - [Runtime overview](docs/architecture/runtime.svg): browser execution, storage,
   local server, packages, and the optional native runner.

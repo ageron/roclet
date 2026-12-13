@@ -6,8 +6,8 @@ export default async function({evaluate,send}) {
   const results=await evaluate(`(async()=>{
     const assert=(ok,message)=>{if(!ok)throw Error(message);};
     const {workbench}=await import('/web/edit.mjs');
-    const {snippets,dependencies}=await import('/web/snippets.mjs');
-    const {newDraft}=await import('/web/edit-model.mjs');
+    const {snippets,dependencies}=await import('/web/notebook/snippets.mjs');
+    const {newDraft}=await import('/web/notebook/edit-model.mjs');
     const panel=workbench().active,notebook=panel.notebook;
     const manifest=await fetch('/web/vendor/roc-packages/manifest.json').then(r=>r.json());
     const displayPin=(await fetch('/dependencies/roclet-display-url.txt').then(r=>r.text())).trim();
@@ -41,6 +41,25 @@ export default async function({evaluate,send}) {
   })()`);
   await until("document.querySelector('#snippet-dialog').open");
   if(!await evaluate("document.querySelector('[data-snippet=category]').value==='widgets' && document.querySelectorAll('[data-snippet=list] button').length===3"))throw Error('Wrong widget filter');
+  await evaluate(`(() => {
+    const search = document.querySelector('[data-snippet=search]');
+    const selected = () => document.querySelector('[data-snippet=list] [aria-pressed=true]')?.dataset.id;
+    const key = (key, expected) => {
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+      if (selected() !== expected || document.activeElement.dataset.id !== expected) throw Error('Picker focus and selection diverged after ' + key);
+    };
+    key('ArrowDown', 'slider');
+    key('End', 'widget');
+    key('ArrowUp', 'number');
+    const preview = document.querySelector('[data-snippet=preview]').firstElementChild;
+    search.value = 'display input';
+    search.dispatchEvent(new Event('input'));
+    if (selected() !== 'number') throw Error('Picker lost its matching selection');
+    if (!preview?.isConnected) throw Error('Filtering replaced an unchanged preview');
+    search.focus();
+    key('ArrowDown', 'slider');
+    key('Home', 'slider');
+  })()`);
   await evaluate("document.querySelector('[data-snippet=insert]').click()");
   await until("!document.querySelector('#snippet-dialog').open");
   if(!await evaluate("document.activeElement.closest('.cell')?.textContent.includes('slider')"))throw Error('Inserted cell not focused');

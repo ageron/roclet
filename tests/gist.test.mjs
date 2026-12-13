@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {gistReference, loadGist} from '../web/gist.mjs';
-import {validDraft, requestFor} from '../web/edit-model.mjs';
+import {gistReference, gistShareUrl, loadGist} from '../web/files/gist.mjs';
+import {validDraft, requestFor} from '../web/notebook/edit-model.mjs';
 
 const id = 'abc123def456';
 const revision = 'a'.repeat(40);
@@ -13,6 +13,18 @@ test('Gist references accept IDs, page URLs and pinned revisions', () => {
   assert.deepEqual(gistReference(`https://gist.github.com/user/${id}#file-notebook-roc`), {id});
   assert.deepEqual(gistReference(`https://gist.github.com/user/${id}/${revision}`), {id, revision});
   for (const value of ['http://gist.github.com/user/'+id, 'https://evil.test/'+id, 'https://gist.github.com/user/'+id+'/extra', '../abc', '', 'https://gist.github.com/user/'+id+'/a/b']) assert.throws(()=>gistReference(value), /Gist URL/);
+});
+
+test('Gist links preserve the revision and entry file without copying unrelated URL data', async () => {
+  const pinned = `https://gist.github.com/user/${id}/${revision}`;
+  const filename = 'café + #2.md';
+  const record = await loadGist(pinned + '?token=secret#file', {fetch:async()=>response({[filename]:'# Heading'})});
+  assert.deepEqual(record.gist, {reference:pinned, filename});
+  const url = new URL(gistShareUrl(record.gist.reference, record.gist.filename));
+  assert.deepEqual([...url.searchParams], [['gist',pinned],['gistFile',filename]]);
+  assert.equal(gistShareUrl(`https://gist.github.com/user/${id}?token=secret`), `https://ageron.github.io/roclet/web/edit.html?gist=${id}`);
+  assert.throws(() => gistShareUrl('https://example.com/'+id), /Gist URL/);
+  assert.throws(() => gistShareUrl(id, 'data.csv'), /filename/);
 });
 
 test('Gist imports carry modules and text attachments into independent paused drafts', async () => {
@@ -51,4 +63,16 @@ test('Gist failures reject incomplete imports and invalid project paths', async 
   await assert.rejects(load({'notebook.roc':'hello','../data.txt':'bad'}), /relative project path/);
   await assert.rejects(load({'notebook.roc':'hello','Main.roc':'bad'}), /reserved/);
   await assert.rejects(load({'notebook.roc':'é'.repeat(128 * 1024 + 1)}), /256 KiB/);
+});
+
+test('the whole manifest resolves an early tie and rejects filename frame injection', async () => {
+  const record = await load({'a.roc':'a','b.roc':'b','notebook.md':'# Main','猫.csv':'hi'});
+  assert.equal(record.source, '# Main');
+  assert.deepEqual(record.files.map(file => file.path), ['a.roc','b.roc']);
+  assert.equal(record.attachments[0].path, '猫.csv');
+  await assert.rejects(load({'a.roc':'a','b\nnotebook.roc':'b'}), /gistFile/);
+  await assert.rejects(load({'notebook.roc':'a'}, {filename:'notebook.roc\nother.roc'}), /gistFile/);
+  assert.throws(() => gistShareUrl(id, 'a\nother.roc'), /filename/);
+  const filename = '猫 + % &gist=evil #.roc';
+  assert.deepEqual([...new URL(gistShareUrl(id, filename)).searchParams], [['gist', id], ['gistFile', filename]]);
 });

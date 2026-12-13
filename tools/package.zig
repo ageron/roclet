@@ -87,6 +87,15 @@ fn archive(gpa: std.mem.Allocator, files: []const File) ![]const u8 {
     try out.writer.writeAll(&end);
     return out.toOwnedSlice();
 }
+/// The Signals build publishes one complete, content-addressed asset set.
+fn siteAssets(gpa: std.mem.Allocator, io: std.Io, root: []const u8, paths: *std.ArrayList([]const u8)) !void {
+    const hash_dir = try @import("site-assets.zig").hashDir(gpa, io, try std.fs.path.join(gpa, &.{ root, "site" }));
+    try paths.append(gpa, "index.html");
+    for ([_][]const u8{ "app.wasm", "environment.mjs", "file-service.mjs", "handoffs.mjs", "runtime.mjs", "startup.mjs", "worker.mjs" }) |name| {
+        try paths.append(gpa, try std.fmt.allocPrint(gpa, "assets/{s}/{s}", .{ hash_dir, name }));
+    }
+}
+
 pub fn main(init: std.process.Init) !void {
     const a = init.arena.allocator();
     const io = init.io;
@@ -95,98 +104,110 @@ pub fn main(init: std.process.Init) !void {
     const root = args[1];
     try write(a, io, root, "web/vendor/md4c.LICENSE.md", try read(a, io, root, "vendor/md4c/LICENSE.md"));
     var paths: std.ArrayList([]const u8) = .empty;
+    try siteAssets(a, io, root, &paths);
     for ([_][]const u8{
-        "index.html",
-        "install.sh",
-        "install.ps1",
-        "web/home.mjs",
-        "web/open-notebook.mjs",
-        "web/gist.mjs",
-        "web/install.html",
-        "web/notebook-search-worker.mjs",
-        "web/home.css",
-        "web/assets/roclet-logo-large.png",
-        "web/assets/favicon.svg",
         "LICENSE",
         "THIRD_PARTY_NOTICES.md",
-        "demos/01-reactivity.roc",
-        "demos/02-coding-puzzle.roc",
-        "web/edit.html",
-        "web/edit.mjs",
-        "web/local-files.mjs",
-        "web/server-project.mjs",
-
-        "web/attachments.mjs",
-        "web/attachment-dialog.mjs",
-        "web/snippets.mjs",
-        "web/snippet-dialog.mjs",
-        "web/notebook-panel.mjs",
-        "web/workbench.mjs",
-        "web/edit-model.mjs",
-        "web/compiler-tools.mjs",
-        "web/edit-store.mjs",
-        "web/edit-cells.mjs",
-        "web/cell-editor.mjs",
-        "web/editor-navigation.mjs",
-        "web/roc-highlighting.mjs",
-        "web/document-session.mjs",
-        "web/format-worker.mjs",
-        "web/markdown-view.mjs",
-        "web/archive.mjs",
-        "web/sharing.mjs",
-        "web/offline.mjs",
-        "web/offline-cache.mjs",
-        "web/offline-runtime.mjs",
-        "web/formats.html",
-        "web/project-files.mjs",
-        "web/workspace.mjs",
-        "web/build-cache.mjs",
-        "web/packages.mjs",
-        "web/package-dialog.mjs",
-        "web/package-download.mjs",
-        "web/package-progress.mjs",
-        "web/package-config.json",
-        "web/vendor/roc-packages/manifest.json",
-        "web/vendor/roc-packages/README.md",
-        "demos/06-meeting-windows.roc",
-        "demos/04-plume-charts.roc",
-        "demos/05-csv-attachments.roc",
-        "demos/data/cafe-sales.csv",
-        "web/formats.mjs",
-        "compiler-adapter/wasm.mjs",
-        "artifacts/roclet.wasm",
         "artifacts/display.json",
         "artifacts/manifest.json",
+        "artifacts/roclet.wasm",
         "compiler-adapter/ROC-LICENSE",
-        "web/vendor/md4c.LICENSE.md",
-        "web/math-view.mjs",
-        "web/vendor/katex/katex.mjs",
-        "web/vendor/katex/katex.css",
-        "web/vendor/katex/LICENSE",
-        "web/vendor/katex/README.md",
-        "web/vendor/katex/lock.json",
-        "web/vendor/editor/lock.json",
-        "web/vendor/editor/README.md",
-        "web/display-view.mjs",
-        "web/plotly-view.mjs",
-        "web/vendor/plotly/plotly.min.js",
-        "web/vendor/plotly/LICENSE",
-        "web/vendor/plotly/README.md",
-        "web/vendor/plotly/lock.json",
-        "web/input-values.mjs",
-        "web/widget-bridge.mjs",
+        "compiler-adapter/wasm.mjs",
+        "demos/01-reactivity.roc",
+        "demos/02-coding-puzzle.roc",
+        "demos/03-rich-outputs.roc",
+        "demos/04-plume-charts.roc",
+        "demos/05-csv-attachments.roc",
+        "demos/06-meeting-windows.roc",
+        "demos/data/cafe-sales.csv",
+        "dependencies/roclet-display-url.txt",
+        "install.ps1",
+        "install.sh",
         "vendor/roclet-display/Display.roc",
         "vendor/roclet-display/Input.roc",
         "vendor/roclet-display/InputValues.roc",
-        "demos/03-rich-outputs.roc",
-        "web/studio.html",
-        "web/assets/roclet-logo.png",
-        "vendor/roclet-display/README.md",
         "vendor/roclet-display/LICENSE",
+        "vendor/roclet-display/README.md",
         "vendor/roclet-display/main.roc",
-        "dependencies/roclet-display-url.txt",
+        "web/assets/favicon.svg",
         "web/assets/roclet-dark.png",
         "web/assets/roclet-light.png",
+        "web/assets/roclet-logo-large.png",
+        "web/assets/roclet-logo.png",
+        "web/compiler/build-cache.mjs",
+        "web/compiler/compiler-service.mjs",
+        "web/compiler/compiler-tools.mjs",
+        "web/compiler/compiler-wire.mjs",
+        "web/compiler/document-session.mjs",
+        "web/compiler/format-worker.mjs",
+        "web/compiler/workspace.mjs",
+        "web/edit.html",
+        "web/edit.mjs",
+        "web/editor.wasm",
+        "web/editor/cell-editor.mjs",
+        "web/editor/editor-navigation.mjs",
+        "web/editor/roc-highlighting.mjs",
+        "web/files/archive.mjs",
+        "web/files/attachment-dialog.mjs",
+        "web/files/attachments.mjs",
+        "web/files/gist.mjs",
+        "web/files/local-files.mjs",
+        "web/files/open-notebook.mjs",
+        "web/files/project-files.mjs",
+        "web/files/server-project.mjs",
+        "web/files/sharing.mjs",
+        "web/formats.html",
+        "web/formats.mjs",
+        "web/guide.mjs",
+        "web/guide.wasm",
+        "web/home.css",
+        "web/install.html",
+        "web/notebook/edit-cells.mjs",
+        "web/notebook/edit-model.mjs",
+        "web/notebook/input-values.mjs",
+        "web/notebook/notebook-panel.mjs",
+        "web/notebook/notebook-search-worker.mjs",
+        "web/notebook/notebook-search.mjs",
+        "web/notebook/snippet-dialog.mjs",
+        "web/notebook/snippets.mjs",
+        "web/notebook/workbench.mjs",
+        "web/package-config.json",
+        "web/packages/package-dialog.mjs",
+        "web/packages/package-download.mjs",
+        "web/packages/package-progress.mjs",
+        "web/packages/packages.mjs",
+        "web/playground.wasm",
+        "web/ports/document-port.mjs",
+        "web/ports/home-ports.mjs",
+        "web/ports/roc.mjs",
+        "web/ports/toolbar-ports.mjs",
+        "web/rendering/display-view.mjs",
+        "web/rendering/markdown-view.mjs",
+        "web/rendering/math-view.mjs",
+        "web/rendering/plotly-view.mjs",
+        "web/rendering/widget-bridge.mjs",
+        "web/shared/ordering.mjs",
+        "web/signals.mjs",
+        "web/storage/edit-store.mjs",
+        "web/storage/offline-cache.mjs",
+        "web/storage/offline-runtime.mjs",
+        "web/storage/offline.mjs",
+        "web/studio.html",
+        "web/studio.wasm",
+        "web/vendor/editor/README.md",
+        "web/vendor/editor/lock.json",
+        "web/vendor/katex/LICENSE",
+        "web/vendor/katex/README.md",
+        "web/vendor/katex/katex.css",
+        "web/vendor/katex/katex.mjs",
+        "web/vendor/katex/lock.json",
+        "web/vendor/md4c.LICENSE.md",
+        "web/vendor/plotly/LICENSE",
+        "web/vendor/plotly/README.md",
+        "web/vendor/plotly/lock.json",
+        "web/vendor/plotly/plotly.min.js",
+        "web/vendor/roc-packages/README.md",
+        "web/vendor/roc-packages/manifest.json",
     }) |path| try paths.append(a, path);
     const lock = try std.json.parseFromSliceLeaky(std.json.Value, a, try read(a, io, root, "web/vendor/editor/lock.json"), .{});
     for (lock.object.get("packages").?.array.items) |package| {
@@ -205,18 +226,20 @@ pub fn main(init: std.process.Init) !void {
     var assets: std.ArrayList(Asset) = .empty;
     var files: std.ArrayList(File) = .empty;
     for (paths.items) |path| {
-        const data = try read(a, io, root, path);
+        const generated = std.mem.eql(u8, path, "index.html") or std.mem.startsWith(u8, path, "assets/");
+        const source = if (generated) try std.fs.path.join(a, &.{ "site/dist", path }) else path;
+        const data = try read(a, io, root, source);
         try files.append(a, .{ .path = path, .data = data });
         try assets.append(a, .{ .path = if (std.mem.startsWith(u8, path, "web/")) path[4..] else try std.mem.concat(a, u8, &.{ "../", path }), .bytes = data.len, .sha256 = try hash(a, data) });
     }
     const release = try json(a, .{ .schema = 1, .version = try hash(a, try json(a, assets.items)), .assets = assets.items });
-    const worker = try std.mem.concat(a, u8, &.{ "import {installOffline} from './offline-runtime.mjs';\ninstallOffline(", release, ");\n" });
+    const worker = try std.mem.concat(a, u8, &.{ "import {installOffline} from './storage/offline-runtime.mjs';\ninstallOffline(", release, ");\n" });
     try write(a, io, root, "web/offline-release.json", release);
     try write(a, io, root, "web/offline-worker.mjs", worker);
     try files.append(a, .{ .path = "web/offline-release.json", .data = release });
     try files.append(a, .{ .path = "web/offline-worker.mjs", .data = worker });
     if (args.len == 3 and std.mem.eql(u8, args[2], "package")) {
-        const instructions = "Roclet offline distribution\n\nLocal projects: ./roclet serve [DIRECTORY|NOTEBOOK.roc|NOTEBOOK.md]\nOpens your browser; Save writes to disk and packages download automatically.\nUse --port PORT or --no-browser if needed. Keep the distribution files together.\n\nServe this directory over HTTPS or localhost. With the included host-platform server:\n  ./roclet-serve serve-static . 4173\nThen open http://127.0.0.1:4173/web/edit.html\nChoose File > Offline & storage > Prepare for offline use before disconnecting.\nNo Node, npm, Python, external CDN or account is required.\n\nHeadless runner (host platform): ./roclet run notebook.roc (or notebook.md).\nJSON stdout uses the same core and evaluation contract as the browser. Exit 1 means diagnostics/failure; 0 means success. Bound execution time in your job supervisor for untrusted/nonterminating programs. Imports remain limited to the pinned adapter capabilities.\nThe native binary is specific to the platform in artifacts/manifest.json.\n\nRoclet is licensed under UPL-1.0. See LICENSE and THIRD_PARTY_NOTICES.md. See docs/installation.md for setup and demos/README.md for examples. Only Chrome has been tested.\n";
+        const instructions = "Roclet offline distribution\n\nLocal projects: ./roclet serve [DIRECTORY|NOTEBOOK.roc|NOTEBOOK.md]\nOpens your browser; Save writes to disk and packages download automatically.\nUse --port PORT or --no-browser if needed. Keep the distribution files together.\n\nServe this directory over HTTPS or localhost. With the included host-platform server:\n  ./roclet-serve serve-static . 4173\nThen open http://127.0.0.1:4173/web/edit.html\nChoose File > Offline & storage > Prepare for offline use before disconnecting.\nNo Node, npm, Python, external CDN or account is required.\n\nHeadless runner (host platform): ./roclet run notebook.roc (or notebook.md).\nJSON stdout uses the same core and evaluation contract as the browser. Exit 1 means diagnostics/failure; 0 means success. Bound execution time in your job supervisor for untrusted/nonterminating programs. Imports remain limited to the pinned adapter capabilities.\nThe native binary is specific to the platform in artifacts/manifest.json.\n\nRoclet is licensed under UPL-1.0. See LICENSE and THIRD_PARTY_NOTICES.md. See docs/installation.md for setup and demos/README.md for examples. Chrome is the primary test browser. Additional automated checks run in headless Firefox and WebKit on Linux.\n";
         try files.append(a, .{ .path = "README.txt", .data = instructions });
         try files.append(a, .{ .path = "roclet-serve", .data = try read(a, io, root, "zig-out/bin/roclet-serve") });
         for ([_][]const u8{ "docs/installation.md", "demos/README.md" }) |path| try files.append(a, .{ .path = path, .data = try read(a, io, root, path) });
