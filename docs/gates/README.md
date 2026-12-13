@@ -1,5 +1,9 @@
 # Notebook integration evidence
 
+For the subsequent JavaScript cleanup, see the
+[matched before and after measurements](cleanup/README.md) and
+[source guide](../architecture/source.md).
+
 This is the review record for [draft PR #15](https://github.com/ageron/roclet/pull/15)
 and the [December handoff](https://gist.github.com/lukewilliamboswell/4b365e5242966eeaa84c58b62b43aeaf#file-03-handoff-md).
 The integration keeps Signals 0.10.1, CodeMirror, IndexedDB v1, full compiler

@@ -168,6 +168,9 @@ code and prose. See [attachments](docs/installation.md#attach-data-files).
 
 ## Architecture
 
+[Where to change Roclet](docs/architecture/source.md) maps the four pages,
+a notebook edit and a compiler request to their source files and tests.
+
 - [Runtime overview](docs/architecture/runtime.svg): browser execution, storage,
   local server, packages, and the optional native runner.
 - [Inside the engine](docs/architecture/engine.svg): document preparation,

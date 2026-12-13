@@ -474,6 +474,12 @@ The runner extracts each baseline to a temporary directory and builds the
 historical editor, Studio and homepage. All three arms share the notebook
 compiler, CodeMirror files, viewport and HTTP server settings.
 
+For a comparison with another Signals build, set `ROCLET_COMPARE_PREVIOUS`
+to its full 40-character Git commit ID. This replaces the `ff07f6d` arm in
+both `compare-editor.mjs` and `compare-compiler-service.mjs`. The worker
+comparison uses the current editor Wasm across all JavaScript adapters, so
+choose a checkpoint with compatible session commands.
+
 Each round uses three fresh Chrome profiles. The runner reverses and rotates
 the order across rounds. It verifies saved text and revision, undo and redo,
 insertion positions, cursor destinations, recovery identity, chart values,
