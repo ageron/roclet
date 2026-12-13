@@ -5,8 +5,13 @@ export const toolbarActions = Object.create(null);
 let previous, send, binding = 0;
 let workspace, left, right;
 const generation = panel => panel?.notebook.captureGuard()?.generation;
-function changed(panel, prior) {
-  return panel !== prior?.panel || generation(panel) !== prior?.generation;
+function samePanel(panel, prior) {
+  return panel === prior.panel && generation(panel) === prior.generation;
+}
+function sameBinding(bench) {
+  return previous && bench.active === bench[previous.active]
+    && !!bench.narrow?.matches === previous.narrow
+    && samePanel(bench.left,left) && samePanel(bench.right,right);
 }
 
 function panelFacts(panel) {
@@ -31,7 +36,7 @@ export function publishToolbar(bench, {engineDetails, serverProject, changingFor
   workspace = bench;
   const active = bench.slotOf(bench.active);
   const narrow = !!bench.narrow?.matches;
-  if (active !== previous?.active || narrow !== previous.narrow || changed(bench.left,left) || changed(bench.right,right)) {
+  if (!sameBinding(bench)) {
     binding++;
     left = {panel:bench.left, generation:generation(bench.left)};
     right = {panel:bench.right, generation:generation(bench.right)};
@@ -67,8 +72,7 @@ export default {
       if (!send || !previous || binding!==previous.binding || slot!==previous.active || notebook!==previous[slot].notebook) return;
       // The Signals observation can lag a tab switch, startup or disposal.
       // Only the live writer may launch work (including native pickers).
-      if (!workspace || workspace.holdScheduling || workspace.disposed || workspace.active !== workspace[slot]) return;
-      if (changed(workspace.left,left) || changed(workspace.right,right)) return;
+      if (!workspace || workspace.holdScheduling || workspace.disposed || !sameBinding(workspace)) return;
       if (workspace.active.notebook.pendingInput && id !== 'activate') return;
       toolbarActions[id](value);
     },

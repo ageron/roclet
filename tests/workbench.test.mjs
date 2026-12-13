@@ -132,9 +132,11 @@ test('two notebooks keep their own workers: stop and document switches stay in t
 
 test('layout URLs name the right slot and leave one-panel URLs alone',()=>{
   const base='https://roclet.test/web/edit.html';
-  assert.deepEqual(parseLayout(`${base}?notebook=A&right=B`),{left:{id:'A',fresh:false,example:null,publication:null},right:{id:'B'}});
+  assert.deepEqual(parseLayout(`${base}?notebook=A&right=B`),{left:{id:'A',fresh:false,file:null,example:null,gist:null,gistFile:null,publication:null},right:{id:'B'}});
   assert.deepEqual(parseLayout(`${base}?example=reactivity&right=example:coding-puzzle`).right,{example:'coding-puzzle'});
   assert.equal(parseLayout(`${base}?example=reactivity&right=example:coding-puzzle`).left.example,'reactivity');
+  const {left} = parseLayout(`${base}?new=1&file=Project%2FNotes.roc&gist=abc&gistFile=A%26B.roc&publication=published.roclet.zip`);
+  assert.deepEqual(left,{id:null,fresh:true,file:'Project/Notes.roc',example:null,gist:'abc',gistFile:'A&B.roc',publication:'published.roclet.zip'});
   assert.deepEqual(parseSlot('new'),{fresh:true});
   assert.match(parseSlot('example:https://evil.invalid/x.roc').error,/Unknown example/);
   assert.equal(parseSlot(''),null);assert.equal(parseLayout(`${base}?notebook=A`).right,null);
@@ -196,6 +198,19 @@ function fakeWorkbench(records) {
     }});
   return {bench,store,history,created,page:bench.page};
 }
+
+test('one layout observation per change refreshes dialogs only for the active panel',async t=>{
+  const {bench}=fakeWorkbench(new Map());
+  t.after(()=>bench.dispose());
+  const left=await bench.addPanel('left'), right=await bench.addPanel('right');
+  const changes=[];
+  bench.onLayout=reason=>changes.push(reason);
+  bench.changed(left,'saved');
+  bench.changed(right,'saved');
+  bench.activate(right);
+  bench.changed(right,'saved');
+  assert.deepEqual(changes,['saved',undefined,'activate','saved']);
+});
 
 test('the workbench opens a second draft, refuses a duplicate and offers a copy',async()=>{
   const a=newDraft('Alpha'),b=newDraft('Beta');a.autoRun=b.autoRun=false;
