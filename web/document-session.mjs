@@ -12,40 +12,6 @@ function prepareCompiler(bytes) {
   }
   return prepared;
 }
-// Owns editing views and the worker, never caches user evaluation results.
-export class DocumentDraft {
-  constructor(source, format = 'roc') { this.open(source, format); }
-  open(source, format) {
-    this.source = source;
-    this.format = format;
-    this.context = null;
-    this.views = new Map([[format, { source, context: null }]]);
-  }
-  edit(source) {
-    this.source = source;
-    this.views = new Map([[this.format, { source, context: this.context }]]);
-  }
-  request(action, target = this.format) {
-    return { operation: 'document', action, format: this.format, target, source: this.source,
-      ...(this.format === 'markdown' && this.context ? { context: this.context } : {}) };
-  }
-  restore(format) {
-    const view = this.views.get(format);
-    if (!view) return false;
-    this.format = format;
-    this.source = view.source;
-    this.context = view.context;
-    return true;
-  }
-  converted(format, result) {
-    if (result.status !== 'ok') return false;
-    this.format = format;
-    this.source = result.source;
-    this.context = { preamble: result.model.preamble, metadata: result.model.metadata };
-    this.views.set(format, { source: this.source, context: this.context });
-    return true;
-  }
-}
 
 // Wire names correspond to Session.event_for and Session.effect_code.
 const event = {
