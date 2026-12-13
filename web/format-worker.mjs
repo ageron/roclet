@@ -13,7 +13,10 @@ function reply(payload) {
 function loadBundle(details) {
   return new Promise(resolve => {
     const token = crypto.randomUUID();
-    active.pending = {url:details.url, token, resolve};
+    // A rejected archive may have partially mutated the compiler. Issue
+    // only a cold continuation. The parent retires us before prompting.
+    if (details.discard) failed = true;
+    else active.pending = {url:details.url, token, resolve};
     reply({packageNeeded:{...details, token}});
   });
 }
@@ -34,7 +37,10 @@ async function initialize({module, compilerDigest}) {
       onDownload:waiting => reply({packageDownloading:waiting}),
       onProgress:details => reply({packageProgress:details}),
     });
-    if (!instance.importCache(await cache.load())) await cache.clear();
+    if (!instance.importCache(await cache.load())) {
+      await cache.clear();
+      throw new Error('Cannot restore compiler cache. Run again to rebuild it.');
+    }
   }
   return instance;
 }
@@ -77,7 +83,8 @@ onmessage = async ({data}) => {
     const result = packages ? await packages.evaluate(transport,request,bundle) : transport(request);
     const workerMs = performance.now() - start;
     if (cache) {
-      try { await cache.save(transport.takeCacheUpdates()); } catch { await cache.clear(); }
+      const updates = transport.takeCacheUpdates();
+      try { await cache.save(updates); } catch { await cache.clear(); }
     }
     reply({result, workerMs, transportMetrics:{
       requestBytes:transport.lastRequestBytes, responseBytes:transport.lastResponseBytes,

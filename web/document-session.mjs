@@ -280,6 +280,7 @@ export class DocumentSession {
         // A file chooser must not monopolize the shared slot. The selected
         // bundle can resume this worker or hydrate its replacement.
         owner.running = false;
+        if (packageNeeded.discard) this.slot.close(this);
         this.slot.release(owner);
         onPackageWaiting?.(true);
         Promise.resolve().then(() => {
