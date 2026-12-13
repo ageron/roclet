@@ -6,11 +6,12 @@ import {createHash} from 'node:crypto';
 import {cpus,platform,release,tmpdir,totalmem} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {baseline,checkpoint} from './comparison-refs.mjs';
 
 const sessions = Number(process.argv[2] ?? 5);
 const rounds = Number(process.argv[3] ?? 20);
 if (![sessions,rounds].every(n=>Number.isInteger(n) && n>=1 && n<=100)) throw Error('Choose 1 to 100 sessions and rounds');
-const baselines = ['8476cc56ea48b160e9b98fbcab7f3e1998a81532','ff07f6d55ae4b712e7d80f24b276ad118cb5bf70'];
+const baselines = [baseline,checkpoint];
 const modes = [...baselines,'panels','single'];
 const git = (...args) => execFileSync('git',args,{maxBuffer:16*1024*1024});
 const temp = await mkdtemp(join(tmpdir(),'roclet-compiler-'));

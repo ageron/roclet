@@ -8,9 +8,8 @@ import {readFileSync,mkdtempSync,rmSync,writeFileSync,readdirSync,mkdirSync} fro
 import {cpus,release,totalmem,tmpdir} from 'node:os';
 import {join,resolve,dirname,delimiter} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {baseline,checkpoint} from './comparison-refs.mjs';
 
-const baseline = '8476cc56ea48b160e9b98fbcab7f3e1998a81532';
-const checkpoint = 'ff07f6d55ae4b712e7d80f24b276ad118cb5bf70';
 const median = values => {
   const sorted = values.toSorted((a,b) => a-b), middle = Math.floor(sorted.length/2);
   return sorted.length % 2 ? sorted[middle] : (sorted[middle-1]+sorted[middle])/2;
