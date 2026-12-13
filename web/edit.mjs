@@ -12,6 +12,7 @@ import { captureExport, exportBundle, importBundle, exportReport, exportSite, do
 import { validDraft, independentCopy } from './edit-model.mjs';
 import { editorFor } from './cell-editor.mjs';
 import { CompilerHighlighter } from './roc-highlighting.mjs';
+import { sha256 } from './offline-cache.mjs';
 import { DraftStore } from './edit-store.mjs';
 import { PackagePrompts } from './package-dialog.mjs';
 import { NotebookPanel, closeMenus, showHelp } from './notebook-panel.mjs';
@@ -470,9 +471,7 @@ async function loadCompiler() {
   const response = await fetch('../artifacts/roclet.wasm');
   if (!response.ok) throw new Error('Build the compiler adapter first.');
   const binary = await response.arrayBuffer();
-  const digest = await crypto.subtle.digest('SHA-256', binary);
-  const hash = [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2,'0')).join('');
-  return {binary, hash};
+  return {binary, hash:await sha256(binary)};
 }
 // A page mounts exactly one writer, even if a second bootstrap runs while
 // the first awaits storage. Reloading is the only controller switch.
@@ -481,41 +480,80 @@ export function startNotebook(drafts) {
   return startup ??= mountNotebook(drafts ?? new DraftStore());
 }
 async function mountNotebook(drafts) {
-const mounting = mountRocEngineApp({
-  root: $('notebook-app'), wasmUrl: new URL('./studio.wasm', import.meta.url), ports:toolbarPorts,
-  onFault: error => dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error})),
-});
-try {
-  const [studio, {binary, hash}, manifest] = await Promise.all([
-    mounting,
-    loadCompiler(),
-    fetch('../artifacts/manifest.json').then(r => r.json()),
-    serverProjectReady,
-  ]);
-  const template = $('notebook-panel-template'), root = clonePanel(template, '');
-  root.dataset.panel = 'left'; root.id = 'left-panel'; $('workbench').append(root);
-  if (hash !== manifest.artifacts['roclet.wasm'].sha256) throw new Error('Compiler artifact does not match its manifest. Rebuild or refresh Roclet.');
-  compilerManifest=manifest;
+  const mounting = mountRocEngineApp({
+    root: $('notebook-app'), wasmUrl: new URL('./studio.wasm', import.meta.url), ports:toolbarPorts,
+    onFault: error => dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error})),
+  });
+  try {
+    const [studio, {binary, hash}, manifest] = await Promise.all([
+      mounting,
+      loadCompiler(),
+      fetch('../artifacts/manifest.json').then(r => r.json()),
+      serverProjectReady,
+    ]);
+    if (hash !== manifest.artifacts['roclet.wasm'].sha256) throw new Error('Compiler artifact does not match its manifest. Rebuild or refresh Roclet.');
+    compilerManifest=manifest;
+    return await openWorkspace(drafts, studio, binary, hash);
+  } catch (error) {
+    // A compiler download can fail before the Signals mount resolves.
+    if (bench) bench.dispose();
+    else void mounting.then(app => app.unmount(), () => {});
+    dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error}));
+  }
+}
+
+async function openWorkspace(drafts, studio, binary, hash) {
   // Shared by every panel: one syntax worker, one package prompt, and the same
   // ArrayBuffer, so every worker reuses one compiled WebAssembly.Module.
   const highlighter=new CompilerHighlighter(binary), prompts=new PackagePrompts();
+  const template = $('notebook-panel-template');
   const createPanel = ({ slot, prefix, store, onActivate, onChange }) => {
-    const panelRoot = slot === 'left' ? root : clonePanel(template, prefix);
+    const panelRoot = clonePanel(template, prefix);
     panelRoot.dataset.panel = slot; panelRoot.id = `${slot}-panel`;
-    if (slot !== 'left') $('workbench').append(panelRoot);
+    $('workbench').append(panelRoot);
     const panel = new NotebookPanel({ root:panelRoot, prefix, bytes:binary, highlighter, store, preferences, onActivate, onChange,
       loadPackage:details=>prompts.request({...details,requester:panel.title}) });
     panel.part('close-panel').onclick = () => closePanel(bench.slotOf(panel));
     panel.download = () => downloadRecovery(panel);
     return panel;
   };
-  bench = new Workbench({ createPanel, store:drafts, narrow:matchMedia('(max-width: 899px)'), onLayout:reflectHeader });
+  const checkDisk = watchDisk();
+  bench = new Workbench({
+    createPanel, store:drafts, narrow:matchMedia('(max-width: 899px)'), onLayout:reflectHeader,
+    onDispose() {
+      $('notebook-app').inert = true;
+      removeEventListener('focus', checkDisk);
+      highlighter.dispose();
+      studio.unmount();
+    },
+  });
   bench.prompts = prompts;
-  // Evaluation and package downloads start only once the page is shown.
   bench.holdScheduling = true;
-  const panel = await bench.addPanel('left'), notebook = panel.notebook;
-  // The left notebook stands for the page in existing tests: disposing it
-  // disposes every panel and the shared highlighter.
+  const panel = await bench.addPanel('left');
+  const { left, right } = parseLayout(location.href);
+  await openInitialNotebook(panel, left);
+  // `right` names the right panel; the most-recent-draft fallback is never used for it.
+  // Parse and render the chosen documents before exposing the editor. A left
+  // panel that cannot be prepared is a startup failure.
+  await panel.reveal({ schedule:false });
+  if (right?.error) panel.notice(`The side panel could not be opened: ${right.error}`);
+  else if (right) await bench.open('right', right, { focus:false });
+  if (right) bench.replaceUrl(bench.panels.length === 2 ? bench.ids() : {});
+  if (bench.disposed) throw new DOMException('Workbench closed', 'AbortError');
+  bind();
+  $('notebook-app').inert = false;
+  document.documentElement.dataset.startup = 'ready';
+  document.documentElement.dataset.ready = 'true';
+  bench.holdScheduling = false;
+  await checkDisk();
+  if (!bench.disposed) {
+    for (const target of bench.panels) target.notebook.resumeScheduling();
+    confirmOfflineBoot(hash);
+  }
+  return bench;
+}
+
+function watchDisk() {
   let checkingDisk=false;
   const checkDisk=async()=>{
     if(!serverProject || checkingDisk || !ready())return;
@@ -537,40 +575,5 @@ try {
     }}catch(error){if (ready() && error.name !== 'AbortError') bench.left.notice(error.message);}finally{checkingDisk=false;}
   };
   addEventListener('focus',checkDisk);
-  notebook.dispose=()=>{
-    if (bench.disposed) return;
-    $('notebook-app').inert=true;
-    removeEventListener('focus',checkDisk);
-    highlighter.dispose();
-    bench.dispose();
-    studio.unmount();
-  };
-  const { left, right } = parseLayout(location.href);
-  await openInitialNotebook(panel, left);
-  // `right` names the right panel; the most-recent-draft fallback is never used for it.
-  // Parse and render the chosen documents before exposing the editor. A left
-  // panel that cannot be prepared is a startup failure.
-  await panel.reveal({ schedule:false });
-  if (right?.error) panel.notice(`The side panel could not be opened: ${right.error}`);
-  else if (right) await bench.open('right', right, { focus:false });
-  if (right) bench.replaceUrl(bench.panels.length === 2 ? bench.ids() : {});
-  if (bench.disposed) throw new DOMException('Workbench closed', 'AbortError');
-  bind();
-  $('notebook-app').inert = false;
-  document.documentElement.dataset.startup = 'ready';
-  document.documentElement.dataset.ready = 'true';
-  bench.holdScheduling = false;
-  await checkDisk();
-  if (!bench.disposed) {
-    for (const target of bench.panels) target.notebook.resumeScheduling();
-    confirmOfflineBoot(hash);
-  }
-  return notebook;
-} catch (error) {
-  // A compiler download can fail before the Signals mount resolves.
-  const dispose = bench?.left?.notebook.dispose;
-  if (dispose) dispose();
-  else void mounting.then(app => app.unmount(), () => {});
-  dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error}));
-}
+  return checkDisk;
 }

@@ -29,7 +29,7 @@ async function fixture({moduleError=false}={}) {
     const script=document.createElement('script');script.type='module';script.textContent=source;document.body.append(script);
   };
   const hidden=()=>window.getComputedStyle(document.getElementById('notebook-app')).visibility==='hidden';
-  const cleanup=()=>{window.__notebook?.dispose();frame.remove();};
+  const cleanup=()=>{window.__bench?.dispose();frame.remove();};
   return {frame,window,document,start,hidden,cleanup};
 }
 
@@ -51,7 +51,7 @@ try {
   initializing.start(`const {startNotebook}=await import('./edit.mjs');
     const opening=startNotebook(window.__testStore);
     window.__sameWriter=opening===startNotebook({list(){throw Error('duplicate writer')}});
-    window.__notebook=await opening;`);
+    window.__bench=await opening;`);
   await until(()=>storageStarted);
   for(const extra of [{key:'s',ctrlKey:true},{key:'f',ctrlKey:true,shiftKey:true}]) {
     initializing.document.body.dispatchEvent(new initializing.window.KeyboardEvent('keydown',{bubbles:true,cancelable:true,...extra}));
@@ -91,7 +91,7 @@ try {
     if(!delayed.hidden() && delayed.document.getElementById('title').value!==selected.title)incorrectReveal=true;
   });
   observer.observe(delayed.document.documentElement,{attributes:true,subtree:true,childList:true});
-  delayed.start("const {startNotebook}=await import('./edit.mjs');window.__notebook=await startNotebook(window.__testStore);");
+  delayed.start("const {startNotebook}=await import('./edit.mjs');window.__bench=await startNotebook(window.__testStore);");
   await until(()=>fetchStarted);
   assert(delayed.hidden());assert.equal(delayed.document.documentElement.dataset.startup,'loading');
   release();
@@ -106,15 +106,15 @@ try {
   assert.equal(delayed.document.documentElement.dataset.startup,'ready');assert(!delayed.hidden());
   assert.equal(delayed.window.getComputedStyle(delayed.document.getElementById('startup')).display,'none');
   delayed.document.getElementById('package-dialog').querySelector('[data-close]').click();
-  await until(()=>delayed.window.__notebook.status.startsWith('Package loading cancelled'));
-  delayed.window.__notebook.setAuto(false);
+  await until(()=>delayed.window.__bench.left.notebook.status.startsWith('Package loading cancelled'));
+  delayed.window.__bench.left.notebook.setAuto(false);
   const title=delayed.document.getElementById('title');title.value='Renamed notebook';title.dispatchEvent(new delayed.window.Event('input'));
   assert.equal(delayed.document.title,'Roclet: Renamed notebook');
   await until(()=>!delayed.document.getElementById('undo').disabled);
   delayed.document.getElementById('undo').click();
   await until(()=>delayed.document.title===`Roclet: ${selected.title}`);
   assert.equal(delayed.document.title,`Roclet: ${selected.title}`);
-  await delayed.window.__notebook.open('# %%\nout_1 = 7\n','Opened notebook.roc');
+  await delayed.window.__bench.left.notebook.open('# %%\nout_1 = 7\n','Opened notebook.roc');
   assert.equal(delayed.document.title,'Roclet: Opened notebook');
   delayed.cleanup();
   report('startup reveals the notebook before evaluation completes or an external package bundle is supplied');
@@ -162,7 +162,7 @@ try {
     };
     const notes=newDraft('Circle notes');notes.autoRun=false;notes.cells=[makeCell('markdown','# Circle notes\n\n$A = \\pi r^2$')];
     math.window.__testStore={list:async()=>[notes],save:async()=>{}};
-    math.start("const {startNotebook}=await import('./edit.mjs');window.__notebook=await startNotebook(window.__testStore);");
+    math.start("const {startNotebook}=await import('./edit.mjs');window.__bench=await startNotebook(window.__testStore);");
     await until(()=>links.length && math.window.__startupParsed);
     await new Promise(resolve=>requestAnimationFrame(resolve));
     assert(math.hidden());assert.equal(math.document.documentElement.dataset.startup,'loading');
@@ -183,5 +183,5 @@ try {
 } catch(error) {
   status.textContent='FAIL';log.textContent+=error.stack??error.message;document.documentElement.dataset.result='fail';
 } finally {
-  for(const frame of frames){frame.contentWindow?.__notebook?.dispose();frame.remove();}
+  for(const frame of frames){frame.contentWindow?.__bench?.dispose();frame.remove();}
 }

@@ -2,13 +2,13 @@
 // engine, in the real editor UI. Panels are found through their roots
 // ([data-panel=left|right]), never through global ids.
 import { editorFor } from '../../web/cell-editor.mjs';
-import { startNotebook, workbench } from '../../web/edit.mjs';
+import { startNotebook } from '../../web/edit.mjs';
 import { DraftStore } from '../../web/edit-store.mjs';
 import { newDraft, makeCell, requestFor, independentCopy } from '../../web/edit-model.mjs';
 import { DocumentSession } from '../../web/document-session.mjs';
 import { assert } from '../harness.mjs';
 const name = `roclet-dual-test-${crypto.randomUUID()}`, store = new DraftStore(name);
-let notebook, bench, log = '', count = 0;
+let bench, log = '', count = 0;
 const post = data => parent.postMessage({rocletDualTest:true,...data},new URL(document.baseURI).origin);
 const report = text => { count++; log += `PASS ${text}\n`; post({status:`${count} checks passed…`,log}); };
 const until = async (predicate, what = 'UI') => { for (let i=0;i<3000;i++) { if (predicate()) return; await new Promise(resolve=>setTimeout(resolve,20)); } throw new Error(`Timed out waiting for ${what}`); };
@@ -80,7 +80,8 @@ WebAssembly.compile = async (...args) => {
   return module;
 };
 try {
-  notebook = await startNotebook(store); bench = workbench(); assert(notebook && bench, 'The editor did not start');
+  bench = await startNotebook(store); assert(bench, 'The editor did not start');
+  const notebook = L();
   clearTimeout(notebook.timer); notebook.setAuto(false);
   watch('left');
   await bench.open('left', {record:alpha()});
@@ -449,11 +450,11 @@ try {
   report('a delayed Studio example cannot edit the selected tab or a same-id replacement');
 
   await Promise.all(bench.panels.map(panel=>panel.notebook.persist()));
-  notebook.dispose(); store.close();
+  bench.dispose(); store.close();
   await new Promise((resolve,reject)=>{const request=indexedDB.deleteDatabase(name); request.onsuccess=resolve;request.onerror=()=>reject(request.error);});
   post({status:`PASS — ${count} side-by-side contracts`,log,result:'pass'});
 } catch (error) { post({status:'FAIL',log:log+(error.stack??error.message),result:'fail'}); }
-finally { notebook?.dispose(); store.close(); WebAssembly.compile = compile; }
+finally { bench?.dispose(); store.close(); WebAssembly.compile = compile; }
 function fixture(notebook, prepare) {
   const draft=structuredClone(notebook.state);
   prepare(draft);

@@ -822,12 +822,13 @@ export class NotebookPanel {
     const pageHide = () => void notebook.flushEdits();
     window.addEventListener('pagehide',pageHide);
     document.addEventListener('visibilitychange',flush);
-    this.disposeEditors = () => {
+    this.dispose = () => {
       window.removeEventListener('pagehide', pageHide);
       document.removeEventListener('visibilitychange', flush);
       cancelAnimationFrame(resultsFrame);
       titleSize.disconnect();
       search.dispose();
+      notebook.dispose();
       sourceEditor.destroy();
       headerEditor.destroy();
       for (const view of cards.values()) {
@@ -849,5 +850,4 @@ export class NotebookPanel {
     for (const name of ['status', 'save-status', 'selection-status']) this.part(name).setAttribute('aria-live', active || !two ? 'polite' : 'off');
   }
   focus() { if (this.notebook.state) this.focusSelection(); else this.part('title').focus(); }
-  dispose() { this.disposeEditors(); Notebook.prototype.dispose.call(this.notebook); }
 }

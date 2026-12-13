@@ -182,10 +182,10 @@ function memoryStore(records=new Map()) {
     async list(){return [...records.values()].map(r=>structuredClone(r));},
     async fork(){const fork=memoryStore(records);fork.conflicts=this.conflicts;return fork;},close(){this.closed=true;}};
 }
-function fakeWorkbench(records) {
+function fakeWorkbench(records, onDispose) {
   const store=memoryStore(records),history={urls:[],replaceState(_,__,url){this.urls.push(url);}};
   const created=[];
-  const bench=new Workbench({store,history,location:{href:'https://roclet.test/web/edit.html'},document:{title:''},
+  const bench=new Workbench({store,history,onDispose,location:{href:'https://roclet.test/web/edit.html'},document:{title:''},
     createPanel:({slot,store,onChange})=>{
       const session={stop(){},invalidate(){},request:async()=>({status:'ok',graph:{},model:{cells:[],diagnostics:[]},evaluation:{status:'ok',values:[],events:[]}})};
       const panel={slot,store,notices:[],disposed:false,focused:0,revealed:[],reveal(options){this.revealed.push(options);},
@@ -198,6 +198,21 @@ function fakeWorkbench(records) {
     }});
   return {bench,store,history,created,page:bench.page};
 }
+
+test('the workspace releases shared resources once, after disposing its panels', async () => {
+  let releases = 0;
+  const {bench, created} = fakeWorkbench(new Map(), () => {
+    assert(created.every(panel => panel.disposed));
+    releases++;
+  });
+  await bench.addPanel('left');
+  await bench.addPanel('right');
+  bench.remove(bench.right);
+  assert.equal(releases, 0);
+  bench.dispose();
+  bench.dispose();
+  assert.equal(releases, 1);
+});
 
 test('one layout observation per change refreshes dialogs only for the active panel',async t=>{
   const {bench}=fakeWorkbench(new Map());

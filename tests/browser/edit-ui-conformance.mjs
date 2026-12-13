@@ -8,7 +8,7 @@ import { makeCell } from '../../web/edit-model.mjs';
 import { CellSelection, insertionIndex, encodeCells, decodeCells, cellMime } from '../../web/edit-cells.mjs';
 import { assert } from '../harness.mjs';
 const name = `roclet-ui-test-${crypto.randomUUID()}`, store = new DraftStore(name);
-let notebook, log = '', count = 0;
+let bench, notebook, log = '', count = 0;
 const report = text => { count++; log += `PASS ${text}\n`; parent.postMessage({rocletUiTest:true,status:`${count} checks passed…`,log},new URL(document.baseURI).origin); };
 const until = async predicate => { for (let i=0;i<500;i++) { if (predicate()) return; await new Promise(resolve=>setTimeout(resolve,20)); } throw new Error('Timed out waiting for UI'); };
 const $ = id => document.getElementById(id);
@@ -46,7 +46,8 @@ try {
   assert.notEqual(decodeCells(encoded)[0].key,decoded[0].key); assert.equal(decodeCells('1 + 2')[0].source,'1 + 2');
   assert.throws(()=>decodeCells('Roclet cells v1\n['),/malformed/); assert.throws(()=>decodeCells('Roclet cells v1\n[{"kind":"generated","source":"","attributes":""}]'),/invalid/); assert.throws(()=>decodeCells('🙂'.repeat(70000)),/256 KiB/);
   report('clipboard preserves source and kinds with fresh keys; malformed, generated and oversized payloads are rejected');
-  notebook=await startNotebook(store); assert(notebook); await until(()=>notebook.result?.evaluation?.values?.length===2);
+  bench = await startNotebook(store); assert(bench);
+  notebook = bench.left.notebook; await until(()=>notebook.result?.evaluation?.values?.length===2);
   $('auto').checked=false; $('auto').dispatchEvent(new Event('change'));
   assertCellNumbers(); assert.match(cards()[1].querySelector('.cell-label').textContent,/^Cell 2 · id=1$/);
   report('cell menus show visible one-based positions and label inferred output IDs separately');
@@ -779,11 +780,11 @@ try {
     report(`Panel with ${count} cells, ${untouched} untouched bytes per neighbor, 64 inserted bytes, ${units} synchronous units read and no unrelated DOM writes`);
   }
 
-  await notebook.persist(); notebook.dispose(); store.close();
+  await notebook.persist(); bench.dispose(); store.close();
   await new Promise((resolve,reject)=>{const request=indexedDB.deleteDatabase(name); request.onsuccess=resolve;request.onerror=()=>reject(request.error);});
   parent.postMessage({rocletUiTest:true,status:`PASS — ${count} Roclet UI contracts`,log,result:'pass'},new URL(document.baseURI).origin);
 } catch(error) { parent.postMessage({rocletUiTest:true,status:'FAIL',log:log+(error.stack??error.message),result:'fail'},new URL(document.baseURI).origin); }
-finally { notebook?.dispose(); store.close(); }
+finally { bench?.dispose(); store.close(); }
 function fixture(notebook, prepare) {
   const draft=structuredClone(notebook.state);
   prepare(draft);

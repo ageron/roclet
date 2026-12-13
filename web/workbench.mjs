@@ -107,8 +107,8 @@ export function engineDetails(result) {
 // panels[1] is the optional right panel), the active panel and the URL. The
 // page supplies createPanel, which builds a NotebookPanel in the DOM.
 export class Workbench {
-  constructor({ createPanel, store, onLayout = () => {}, narrow = null, history = globalThis.history, location = globalThis.location, document: page = globalThis.document, fetch = globalThis.fetch?.bind(globalThis) }) {
-    Object.assign(this, { createPanel, store, onLayout, narrow, history, location, page, fetch });
+  constructor({ createPanel, store, onLayout = () => {}, onDispose, narrow = null, history = globalThis.history, location = globalThis.location, document: page = globalThis.document, fetch = globalThis.fetch?.bind(globalThis) }) {
+    Object.assign(this, { createPanel, store, onLayout, onDispose, narrow, history, location, page, fetch });
     this.panels = []; this.active = null; this.holdScheduling = false;
     this.opening = new Map();
     this.resize = () => this.layout();
@@ -347,6 +347,7 @@ export class Workbench {
     this.disposed = true;
     this.narrow?.removeEventListener?.('change', this.resize);
     for (const panel of this.panels) { panel.dispose(); if (panel.store !== this.store) panel.store.close?.(); }
+    this.onDispose?.();
   }
 }
 
