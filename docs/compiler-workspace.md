@@ -259,8 +259,9 @@ node tools/compare-compiler-service.mjs 5 20 > compiler-service.json
 The comparison uses clean Chrome profiles, reverses build order each session,
 and serves the JS adapters from `8476cc5`, `ff07f6d` and the current checkout
 against the same compiler, editor Wasm and fixtures. Each panel receives one
-cold request followed by twenty changes to an imported module. The left
-panel submits automatic evaluations and the right panel submits manual ones.
+cold request followed by twenty changes. On the left, automatic evaluations
+change a slider input and read an unchanged module. On the right, manual
+evaluations change a separate copy of the module at the same path.
 Times end at complete response delivery and exclude rendering. The byte
 counts cover the Wasm JSON request and response, plus separately mounted file
 data. Wasm capacity is a high-water mark. On Linux the driver also samples

@@ -1,5 +1,6 @@
 import {assert} from '../tests/harness.mjs';
 import {DocumentSession} from './document-session.mjs';
+import {inputModule} from './input-values.mjs';
 import {sha256} from './offline-cache.mjs';
 
 const options = new URLSearchParams(location.search);
@@ -26,6 +27,16 @@ const pair = (x,y) => evaluate(`# %% id=a\nout_a = ${x}\n# %% id=b\nout_b = ${y}
 const imported = n => evaluate('import Fresh\nout_value = Fresh.value', [
   {path:'/workspace/Fresh.roc',source:`Fresh := [].{ value : U64\nvalue = ${n} }`},
 ]);
+const slider = width => ({
+  ...evaluate(`# %% id=slider
+import Fresh
+import Input
+width = Input.slider({ key: "width", label: "Width", min: 0, max: 100, step: 1, default: 5 })
+out_width = width.value
+# %% id=module
+out_value = Fresh.value`,imported(42).files),
+  modules:[inputModule({width})],
+});
 const archive = 'FPCEjLpsoY5fJ6nDBCeJQ1s6aMTQjMWUYAVQu6QdNuzr.tar.zst';
 const packageURL = (prefix='') => new URL('../artifacts/'+prefix+archive,import.meta.url).href;
 const packaged = url => evaluate(`app [] { geom: "${url}" }\n# %% id=package\nimport geom.Geometry\nout_answer = Geometry.answer`);
@@ -50,11 +61,12 @@ async function compare(rounds) {
     const start = performance.now();
     const cold = !docs[panel].worker;
     let dispatch;
-    const answer = await measure(docs[panel],imported(value),{revision:1,queue:panel===0,onDispatch:()=>{dispatch=elapsed(start);}});
+    const answer = await measure(docs[panel],panel ? imported(value) : slider(value),{revision:1,queue:panel===0,onDispatch:()=>{dispatch=elapsed(start);}});
     const roundTripMs = elapsed(start);
     assert.equal(answer.status,'ok');
-    assert.deepEqual(outputs(answer),[String(value)]);
+    assert.deepEqual(outputs(answer),panel ? [String(value)] : [String(value),'42']);
     const {fresh=+cold,switched=0,queueMs=dispatch,memoryBytes,requestBytes,responseBytes,fileBytes} = answer.transportMetrics;
+    if (!panel && !fresh) assert.equal(fileBytes,0);
     samples.push({panel,value,roundTripMs,workerMs:round(answer.workerMs),queueMs:round(queueMs),
       fresh,switched,memoryBytes,requestBytes,responseBytes,fileBytes});
   }
@@ -233,14 +245,17 @@ async function continuations() {
 }
 
 async function pressure() {
-  const doc = open();
-  const first = doc.request(pair(1,2),{queue:true});
+  const doc = open(), other = open();
+  const first = doc.request(slider(1),{queue:true});
+  const manual = other.request(imported(999));
   const rejected = [];
-  for (let i=2;i<32;i++) rejected.push(assert.rejects(doc.request(pair(i,2),{queue:true}),{name:'AbortError'}));
-  const newest = doc.request(pair(32,2),{queue:true});
+  for (let i=2;i<32;i++) rejected.push(assert.rejects(doc.request(slider(i),{queue:true}),{name:'AbortError'}));
+  const newest = doc.request(slider(32),{queue:true});
   await Promise.all(rejected);
   await first.catch(error=>assert.equal(error.name,'AbortError'));
-  assert.deepEqual(outputs(await newest),['32.0','2.0']);
+  assert.deepEqual(outputs(await manual),['999']);
+  assert.deepEqual(outputs(await newest),['32','42']);
+  close(other);
   const worker = doc.worker;
   await doc.request(pair(3,2),{generation:2});
   assert.notEqual(doc.worker,worker);
