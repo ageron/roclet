@@ -161,9 +161,12 @@ reopen to activate it.
 If an offline update fails before the editor confirms its first compiler
 request, the service worker retains the last verified version. Download a
 bundle for any changes first. If the editor paused after a conflicting
-transaction, use **Download pending text** as well. Close all other Roclet
-tabs. On the same origin and under the same deployment prefix, open
-`web/edit.html?controller=previous`. The worker checks the retained assets
+transaction, use **Download pending text** as well. Close **every** Roclet
+tab, including any failed startup or rollback page. Open a fresh tab in
+the same browser profile and visit `web/edit.html?controller=previous`
+on the same origin and under the same deployment prefix. In WebKit,
+retrying in an existing tab can keep the previous page registered as a
+live client and block the switch. The worker checks the retained assets
 and switches the entire editor before loading a draft. The v1 draft store
 and attachment Blobs stay in place.
 

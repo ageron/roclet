@@ -77,15 +77,15 @@ async function checkPeer(page) {
     if(blocked.status()!==503 || !(await page.locator('body').innerText()).includes('Close other Roclet tabs')) {
       throw Error('Rollback was not blocked while another client was open');
     }
-    await page.goto('about:blank');
   } finally {await peer.close();}
 }
 
 async function run(context,[path,probe]) {
-  const page=context.pages()[0]??await context.newPage();
+  let page=context.pages()[0]??await context.newPage();
   const errors=[];
   let timer;
-  page.on('pageerror',error=>errors.push(String(error)));
+  const recordError=error=>errors.push(String(error));
+  page.on('pageerror',recordError);
   try {
     if(probe==='earlyFile') {
       await page.addInitScript(()=>{
@@ -127,12 +127,21 @@ async function run(context,[path,probe]) {
       }
       result={result:'pass',verified:'touch insertion, Unicode input, accessible names, selection and keyboard focus'};
     } else if(probe==='offline') {
+      // A WebKit navigation can leave the outgoing page in clients.matchAll()
+      // without exposing replacesClientId. Close every controlled tab before
+      // opening the bookmark, including the blocked response itself.
+      const freshTab=async()=>{
+        const old=page;
+        page=await context.newPage();
+        page.on('pageerror',recordError);
+        await old.close();
+      };
       result=await checkOffline({
         base:base.href,
-        beforeRollback:()=>checkPeer(page),
+        beforeRollback:async()=>{await checkPeer(page);await freshTab();},
         evaluate:script=>page.evaluate(script),
-        go:url=>page.goto(url,{timeout}),
-        setOffline:offline=>page.context().setOffline(offline),
+        go:url=>url==='about:blank'?freshTab():page.goto(url,{timeout}),
+        setOffline:offline=>context.setOffline(offline),
       });
       result.tabs='v1 conflict, hidden draft and Blob recovery, rollback blocked by a live client';
     } else if(probe) {
