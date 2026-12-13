@@ -112,22 +112,10 @@ async function refreshLibrary() {
 let changingFormat = false;
 function reflectHeader(reason) {
   publishToolbar(bench, { engineDetails: preferences.engineDetails, serverProject, changingFormat });
-  if (!active().notebook.result) $('generated').textContent = '';
+  if (reason && !active().notebook.result) $('generated').textContent = '';
   if (reason === 'saved' || reason === 'activate') void refreshLibrary();
 }
 
-function studioPorts() {
-  toolbarActions.activate = slot => {
-    bench.activate(bench.panel(slot));
-    $(slot + '-tab').focus();
-  };
-  toolbarActions.unavailable = () => {
-    closeMenus();
-    active().notice('Choose a notebook for this panel first, or close it.');
-  };
-  const onLayout = workspace => publishToolbar(workspace, {engineDetails:preferences.engineDetails,serverProject,changingFormat});
-  return {onLayout,ports:toolbarPorts};
-}
 async function openSideDialog() {
   closeMenus();
   const target = active(), check = bench.guard(target);
@@ -204,6 +192,11 @@ async function openLocal(target,handle) {
   }
   await localFiles.open(target.notebook,handle);
 }
+async function installGist(panel, record) {
+  await panel.notebook.replace(record);
+  await panel.notebook.mode('notebook');
+  panel.notice('Opened a copy of the Gist. Press Run to compute results. Copy the original link from File → Export & share.');
+}
 function closePanel(slot) {
   if (!ready()) return;
   const right = bench.right, target = bench.panel(slot);
@@ -212,6 +205,14 @@ function closePanel(slot) {
   void target.perform(() => bench.close(slot));
 }
 function bind() {
+  toolbarActions.activate = slot => {
+    bench.activate(bench.panel(slot));
+    $(slot + '-tab').focus();
+  };
+  toolbarActions.unavailable = () => {
+    closeMenus();
+    active().notice('Choose a notebook for this panel first, or close it.');
+  };
   const snippetDialog=new SnippetDialog();
   toolbarActions['insert-code']=()=>active().insertCell('code');
   toolbarActions['insert-markdown']=()=>active().insertCell('markdown');
@@ -264,11 +265,9 @@ function bind() {
         const record = await loadGist($('gist-url').value, {filename:$('gist-file').value.trim() || undefined});
         if (!pending()) return;
         check();
-        await target.notebook.replace(record);
-        await target.notebook.mode('notebook');
+        await installGist(target, record);
         if (pending()) dialog.close();
         bench.writeUrl();
-        target.notice('Opened a copy of the Gist. Press Run to compute results. Copy the original link from File → Export & share.');
       } catch (error) { if (pending()) $('gist-status').textContent = error.message; }
       finally { if (pending()) button.disabled = false; }
     };
@@ -428,6 +427,45 @@ function bind() {
   }, true);
   window.addEventListener('beforeunload', event => { if (ready() && bench.unsaved()) { event.preventDefault(); event.stopPropagation(); event.returnValue = ''; } });
 }
+// A successful import consumes its launch parameters. Keep unrelated
+// parameters and the fragment intact when restoring the editor URL.
+function consumeLaunch(...names) {
+  const url = new URL(location.href);
+  for (const name of names) url.searchParams.delete(name);
+  history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+async function openInitialNotebook(panel, {id, fresh, file, example, gist, gistFile, publication}) {
+  const {notebook} = panel;
+  await notebook.initialize({id, fresh});
+  if (id || fresh) consumeLaunch('notebook', 'new');
+  if (serverProject && file) {
+    await openLocal(panel, serverProject.handle(file));
+    consumeLaunch('file');
+  }
+  if (example) {
+    try {
+      await bench.load(panel, {example});
+      consumeLaunch('example');
+    } catch (error) { panel.notice(`Example could not be opened: ${error.message}`); }
+  }
+  if (gist) {
+    try {
+      await installGist(panel, await loadGist(gist, {filename:gistFile}));
+      consumeLaunch('gist', 'gistFile');
+    } catch (error) { throw new Error(`Gist could not be opened: ${error.message}`); }
+  }
+  if (publication === 'published.roclet.zip') {
+    // A fixed filename, never an arbitrary URL import. New copies never auto-run.
+    try {
+      const response = await fetch('./published.roclet.zip');
+      if (!response.ok) throw new Error('Publication is missing.');
+      const {record} = await importBundle(await response.arrayBuffer(), compilerManifest);
+      await notebook.replace(record);
+      panel.notice('Opened your own editable copy. Press Run to recompute.');
+      history.replaceState(null, '', location.pathname);
+    } catch (error) { panel.notice(`Publication could not be opened: ${error.message}`); }
+  }
+}
 async function loadCompiler() {
   const response = await fetch('../artifacts/roclet.wasm');
   if (!response.ok) throw new Error('Build the compiler adapter first.');
@@ -443,9 +481,8 @@ export function startNotebook(drafts) {
   return startup ??= mountNotebook(drafts ?? new DraftStore());
 }
 async function mountNotebook(drafts) {
-const {ports, onLayout} = studioPorts();
 const mounting = mountRocEngineApp({
-  root: $('notebook-app'), wasmUrl: new URL('./studio.wasm', import.meta.url), ports,
+  root: $('notebook-app'), wasmUrl: new URL('./studio.wasm', import.meta.url), ports:toolbarPorts,
   onFault: error => dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error})),
 });
 try {
@@ -472,7 +509,7 @@ try {
     panel.download = () => downloadRecovery(panel);
     return panel;
   };
-  bench = new Workbench({ createPanel, store:drafts, narrow:matchMedia('(max-width: 899px)'), onChange:(_,reason)=>reflectHeader(reason), onLayout });
+  bench = new Workbench({ createPanel, store:drafts, narrow:matchMedia('(max-width: 899px)'), onLayout:reflectHeader });
   bench.prompts = prompts;
   // Evaluation and package downloads start only once the page is shown.
   bench.holdScheduling = true;
@@ -508,51 +545,15 @@ try {
     bench.dispose();
     studio.unmount();
   };
-  const layout = parseLayout(location.href);
-  const launch = new URL(location.href);
-  const id = launch.searchParams.get('notebook'), fresh = launch.searchParams.get('new') === '1';
-  await notebook.initialize({id, fresh});
-  if (id || fresh) {launch.searchParams.delete('notebook');launch.searchParams.delete('new');history.replaceState(null,'',launch.pathname+launch.search+launch.hash);}
-  const localPath=launch.searchParams.get('file');
-  if(serverProject && localPath) {
-    await openLocal(panel,serverProject.handle(localPath));
-    const url=new URL(location.href);url.searchParams.delete('file');history.replaceState(null,'',url.pathname+url.search+url.hash);
-  }
-  const example=new URL(location.href).searchParams.get('example');
-  if (example) {
-    clearTimeout(notebook.timer);
-    try {
-      await bench.load(panel,{example});
-      const url=new URL(location.href);url.searchParams.delete('example');history.replaceState(null,'',url.pathname+url.search+url.hash);
-    } catch(error) {panel.notice(`Example could not be opened: ${error.message}`);}
-  }
-  const gist = launch.searchParams.get('gist');
-  if (gist) {
-    clearTimeout(notebook.timer);
-    try {
-      const record = await loadGist(gist, {filename:launch.searchParams.get('gistFile')});
-      await notebook.replace(record);
-      await notebook.mode('notebook');
-      panel.notice('Opened a copy of the Gist. Press Run to compute results. Copy the original link from File → Export & share.');
-      const url = new URL(location.href);
-      url.searchParams.delete('gist'); url.searchParams.delete('gistFile');
-      history.replaceState(null, '', url.pathname + url.search + url.hash);
-    } catch (error) { throw new Error(`Gist could not be opened: ${error.message}`); }
-  }
-  const publication=new URL(location.href).searchParams.get('publication');
-  if(publication==='published.roclet.zip') {
-    // A fixed filename, never an arbitrary URL import; new copies never auto-run.
-    clearTimeout(notebook.timer);
-    try {const response=await fetch('./published.roclet.zip');if(!response.ok) throw new Error('Publication is missing.');const {record}=await importBundle(await response.arrayBuffer(),manifest);await notebook.replace(record);panel.notice('Opened your own editable copy. Press Run to recompute.');history.replaceState(null,'',location.pathname);}
-    catch(error) {panel.notice(`Publication could not be opened: ${error.message}`);}
-  }
+  const { left, right } = parseLayout(location.href);
+  await openInitialNotebook(panel, left);
   // `right` names the right panel; the most-recent-draft fallback is never used for it.
   // Parse and render the chosen documents before exposing the editor. A left
   // panel that cannot be prepared is a startup failure.
   await panel.reveal({ schedule:false });
-  if (layout.right?.error) panel.notice(`The side panel could not be opened: ${layout.right.error}`);
-  else if (layout.right) await bench.open('right', layout.right, { focus:false });
-  if (layout.right) bench.replaceUrl(bench.panels.length === 2 ? bench.ids() : {});
+  if (right?.error) panel.notice(`The side panel could not be opened: ${right.error}`);
+  else if (right) await bench.open('right', right, { focus:false });
+  if (right) bench.replaceUrl(bench.panels.length === 2 ? bench.ids() : {});
   if (bench.disposed) throw new DOMException('Workbench closed', 'AbortError');
   bind();
   $('notebook-app').inert = false;

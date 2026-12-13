@@ -39,7 +39,12 @@ export function parseSlot(value) {
 export function parseLayout(href) {
   const params = new URL(href).searchParams;
   return {
-    left: { id: params.get('notebook'), fresh: params.get('new') === '1', example: params.get('example'), publication: params.get('publication') },
+    left: {
+      id: params.get('notebook'), fresh: params.get('new') === '1',
+      file: params.get('file'), example: params.get('example'),
+      gist: params.get('gist'), gistFile: params.get('gistFile'),
+      publication: params.get('publication'),
+    },
     right: parseSlot(params.get('right')),
   };
 }
@@ -102,8 +107,8 @@ export function engineDetails(result) {
 // panels[1] is the optional right panel), the active panel and the URL. The
 // page supplies createPanel, which builds a NotebookPanel in the DOM.
 export class Workbench {
-  constructor({ createPanel, store, onChange = () => {}, onLayout = () => {}, narrow = null, history = globalThis.history, location = globalThis.location, document: page = globalThis.document, fetch = globalThis.fetch?.bind(globalThis) }) {
-    Object.assign(this, { createPanel, store, onChange, onLayout, narrow, history, location, page, fetch });
+  constructor({ createPanel, store, onLayout = () => {}, narrow = null, history = globalThis.history, location = globalThis.location, document: page = globalThis.document, fetch = globalThis.fetch?.bind(globalThis) }) {
+    Object.assign(this, { createPanel, store, onLayout, narrow, history, location, page, fetch });
     this.panels = []; this.active = null; this.holdScheduling = false;
     this.opening = new Map();
     this.resize = () => this.layout();
@@ -133,16 +138,17 @@ export class Workbench {
   }
   activate(panel) {
     if (!panel || panel === this.active || !this.panels.includes(panel)) return;
-    this.active = panel; this.layout(); this.onChange(panel, 'activate');
+    this.active = panel; this.layout('activate');
   }
   changed(panel, reason) {
     if (this.disposed || !this.panels.includes(panel)) return;
-    this.layout();
+    this.layout(panel === this.active ? reason : undefined);
     if (reason === 'document') this.writeUrl();
-    if (panel === this.active) this.onChange(panel, reason);
   }
-  layout() {
-    const two = this.panels.length === 2, mode = this.mode;
+  // Publish one coherent observation for both panels. Only changes to
+  // the active panel refresh its dialogs.
+  layout(reason) {
+    const mode = this.mode, two = mode !== 'single';
     for (const panel of this.panels) {
       const name = this.slotOf(panel) === 'left' ? 'Left' : 'Right', active = panel === this.active;
       panel.present?.({ two, mode, active,
@@ -150,7 +156,7 @@ export class Workbench {
         titleLabel: two ? `${name} notebook title` : 'Document title' });
     }
     if (this.page) this.page.title = documentTitle(this.panels.filter(panel => panel.notebook.state).map(panel => panel.title));
-    this.onLayout(this);
+    this.onLayout(reason);
   }
   writeUrl() {
     const ids = this.ids();
@@ -179,12 +185,14 @@ export class Workbench {
   async #open(slot, request, id, { focus = true }) {
     let panel = this.panel(slot);
     const created = !panel;
-    if (id != null) {
-      const decision = openDecision(this.ids(), slot, id);
-      if (decision.action === 'noop') { this.activate(panel); return panel; }
-      if (decision.action === 'refuse') { panel ??= await this.addPanel(slot); this.refuse(panel, decision.other); await this.reveal(panel); return panel; }
-    }
+    const decision = openDecision(this.ids(), slot, id);
+    if (decision.action === 'noop') { this.activate(panel); return panel; }
     panel ??= await this.addPanel(slot);
+    if (decision.action === 'refuse') {
+      this.refuse(panel, decision.other);
+      await this.reveal(panel);
+      return panel;
+    }
     try { await this.load(panel, request); }
     catch (error) { if (error.name !== 'AbortError') (panel.report ?? (e => panel.notice(e.message))).call(panel, error); }
     if (!this.panels.includes(panel) || this.disposed) return;
@@ -331,7 +339,7 @@ export class Workbench {
     if (this.active === panel) this.active = this.left;
     panel.dispose(); panel.root?.remove();
     if (panel.store !== this.store) panel.store.close?.();
-    this.layout(); this.onChange(this.active, 'activate');
+    this.layout('activate');
   }
   unsaved() { return this.panels.some(panel => panel.notebook.state && !panel.notebook.savedCurrent); }
   dispose() {

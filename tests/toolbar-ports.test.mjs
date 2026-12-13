@@ -24,6 +24,9 @@ test('a workspace observation is passive and commands cannot cross a changed pan
   publish();
   assert.equal(observations.length,1);
   assert(!JSON.stringify(observations).includes('private'));
+  bench.narrow={matches:true};
+  command({...before,id:'activate',value:'right'});
+  bench.narrow.matches=false;
   bench.holdScheduling=true;
   command({...before,id:'open-local'});
   bench.holdScheduling=false;
