@@ -51,6 +51,27 @@ worker = {
 				if (job.token == 5) low == 100001 and high == 250001 and due == 1 else low == 0 and high == 0 and due == 0
 			},
 		),
+		Model.always(
+			"only an unstarted automatic job can be replaced in place",
+			|job| {
+				waiting = Session.decide(0, job.token, 0, 1)
+				manual = Session.decide(0, job.token, 0, 0)
+				active = Session.decide(0, job.token, 1, 1)
+				if (manual != active or active // 8 == 16) return False
+				if (job.token % 4 == 1) waiting == 16 * 8 + 1 else waiting == active
+			},
+		),
+		Model.always(
+			"the worker watchdog follows the current phase",
+			|job| {
+				watch = Session.decide(33, job.token, 15000, 1)
+				match job.token % 4 {
+					1 => watch == 15000 and Session.decide(33, job.token, 0, 0) == 60000
+					2 => watch == 60000
+					_ => watch == 0
+				}
+			},
+		),
 		Model.step_always(
 			"automatic edits queue, explicit Run replaces",
 			|{ before, event, after }| match event {
