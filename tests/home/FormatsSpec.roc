@@ -64,9 +64,11 @@ views = |source| {
 		crash "Markdown edits must keep context and invalidate the Roc view"
 	}
 	invalid = { ..reply, status: "diagnostic", has_source: False, diagnostics: [{ title: "invalid", message: source }] }
-	failed = Formats.completed(updated, { action: Convert, reply: invalid })
-	if failed.view != updated.view or !failed.output.ends_with("invalid: ${source}") {
-		crash "a failed conversion replaced the editable view"
+	for has_source in [False, True] {
+		failed = Formats.completed(updated, { action: Convert, reply: { ..invalid, has_source } })
+		if failed.view != updated.view or !failed.output.ends_with("invalid: ${source}") {
+			crash "a failed conversion replaced the editable view"
+		}
 	}
 	reopened = Formats.reinterpret(converted, "roc")
 	if reopened.view.context != Plain or reopened.alternate != NoAlternate {

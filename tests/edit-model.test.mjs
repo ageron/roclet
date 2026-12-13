@@ -5,7 +5,7 @@ import {projectFiles} from '../web/project-files.mjs';
 import {bundleFiles,importBundle} from '../web/sharing.mjs';
 import {zip,utf8,text} from '../web/archive.mjs';
 import {sha256} from '../web/offline-cache.mjs';
-import {DocumentDraft,DocumentSession} from '../web/document-session.mjs';
+import {DocumentSession} from '../web/document-session.mjs';
 
 test('project modules preserve raw source editing and undo as one notebook change',()=>{
   const session={invalidate(){},stop(){}};
@@ -66,28 +66,6 @@ test('portable bundles retain project sources once and reject modified members',
     files.set('project/Geometry.roc',utf8('module [area]\narea = 24'));
     await assert.rejects(importBundle(await zip(files).arrayBuffer(),compiler),/integrity/i);
   } finally {globalThis.fetch=originalFetch;}
-});
-
-test('format switching restores exact draft bytes and invalidates the alternate view after edits',()=>{
-  const original='app [main!] {}\r\n\r\n#%%\r\n  1 + 1\r\n';
-  const draft=new DocumentDraft(original);
-  draft.converted('markdown',{status:'ok',source:'```roc\n1 + 1\n```\n',model:{preamble:'app [main!] {}\r\n',metadata:''}});
-  assert.equal(draft.restore('roc'),true);
-  assert.equal(draft.source,original);
-  draft.restore('markdown');
-  draft.edit('```roc\n2 + 2\n```\n');
-  assert.equal(draft.restore('roc'),false);
-  assert.equal(draft.request('run').context.preamble,'app [main!] {}\r\n');
-  draft.open('# New doc','markdown');
-  assert.equal(draft.request('run').context,undefined);
-  assert.equal(draft.restore('roc'),false);
-});
-
-test('an invalid conversion never replaces an editable draft',()=>{
-  const draft=new DocumentDraft('# %%\nx = {');
-  assert.equal(draft.converted('markdown',{status:'diagnostic',source:'different'}),false);
-  assert.equal(draft.source,'# %%\nx = {');
-  assert.equal(draft.format,'roc');
 });
 
 test('document worker survives completed requests but cancellation rejects late results',async()=>{
