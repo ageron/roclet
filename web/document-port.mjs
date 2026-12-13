@@ -1,6 +1,7 @@
 // Browser handles for Document.roc. Keep immutable CodeMirror Text snapshots
 // until a consumer actually needs a v1 string (save, compiler, export).
 import {cells} from './roc.mjs';
+import {trimAttachmentHistory} from './attachments.mjs';
 
 const names = [null, null, 'editorSelection', 'outputs', 'source', 'editorSelection',
   'preamble', 'headerSelection', 'inputValues', 'title', 'cells', 'files',
@@ -107,7 +108,7 @@ export function matchesBase(record, name, base) {
 }
 
 const lengths = new WeakMap();
-export function sourceLength(record, name) {
+function sourceLength(record, name) {
   const getter = Object.getOwnPropertyDescriptor(record,name)?.get;
   return lengths.get(getter) ?? record[name]?.length ?? 0;
 }
@@ -134,4 +135,73 @@ export function editorSnapshot(base, before, doc, changes, positions) {
   const snapshot=Object.freeze({read,words:Object.freeze(words),base,next:{read,doc,index}});
   snapshots.set(snapshot,positions);
   return snapshot;
+}
+
+// Document.revise returns a packed timeline [pastCount, ...past, ...future]
+// with each side newest first. The port keeps only the referenced handles.
+// Each handle owns one immutable record, its widget generation and a lazy
+// estimate of serialized size. Blob contents are accounted for separately.
+const TRIM = 12, HISTORY = 112, REMEMBER = 1, FORGET = 5;
+export class SnapshotHistory {
+  #versions = new Map();
+  #timeline = [0];
+  #handle = 0;
+
+  get count() { return this.#timeline[0]; }
+  get past() {
+    return this.#timeline.slice(1, 1 + this.count).reverse().map(id => this.#versions.get(id).record);
+  }
+  get records() { return Array.from(this.#versions.values(), entry => entry.record); }
+
+  peek(redo) {
+    return this.#versions.get(this.#timeline[redo ? 1 + this.count : 1])?.record;
+  }
+
+  #revise(action, value) {
+    const [selected, ...timeline] = cells([HISTORY, action, value, ...this.#timeline]);
+    const restored = this.#versions.get(selected);
+    this.#timeline = timeline;
+    const live = new Set(timeline.slice(1));
+    for (const id of this.#versions.keys()) if (!live.has(id)) this.#versions.delete(id);
+    return restored;
+  }
+
+  apply(action, record, epoch) {
+    do { this.#handle = (this.#handle + 1) >>> 0 || 1; } while (this.#versions.has(this.#handle));
+    this.#versions.set(this.#handle, {record, epoch});
+    return this.#revise(action, this.#handle);
+  }
+
+  remember(record, epoch) {
+    this.apply(REMEMBER, record, epoch);
+    const sizes = [TRIM];
+    for (let i = this.count; i > 0; i--) {
+      const entry = this.#versions.get(this.#timeline[i]);
+      sizes.push(entry.size ??= historySize(entry.record));
+    }
+    const [drop] = cells(sizes);
+    if (drop) this.#revise(FORGET, drop);
+  }
+
+  trimAttachments(current) {
+    const retained = this.past;
+    trimAttachmentHistory(retained, current);
+    if (retained.length < this.count) this.#revise(FORGET, this.count - retained.length);
+  }
+}
+
+// Bound JSON escaping without materializing CodeMirror trees. Reading
+// descriptors preserves the lazy source fields while metadata is counted.
+function historySize(record) {
+  const metadata = copyRecord(record);
+  let units = sourceLength(record, 'source') + sourceLength(record, 'preamble');
+  delete metadata.source;
+  delete metadata.preamble;
+  metadata.cells = record.cells.map(cell => {
+    units += sourceLength(cell, 'source');
+    const copy = copyRecord(cell);
+    delete copy.source;
+    return copy;
+  });
+  return Math.min(0xffffffff, JSON.stringify(metadata).length + 6 * units + 16 * (metadata.cells.length + 2));
 }
