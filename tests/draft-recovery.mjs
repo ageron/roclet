@@ -71,6 +71,17 @@ export async function draftRecovery(report) {
     assert.equal(await old.get(id), undefined);
     report('lost receipts replay the same immutable save across reopen and refuse mismatches, competing writers and deletion');
 
+    const recent = newDraft('Visible');
+    await old.save(recent);
+    const version = (await old.get(recent.id))._storageVersion;
+    await reopened.removeFromRecents(recent.id);
+    assert.equal((await old.get(recent.id))._storageVersion, version);
+    recent.title = 'Updated by v1';
+    await old.save(recent);
+    assert.equal((await reopened.get(recent.id)).title, recent.title);
+    assert.deepEqual(await old.list(), []);
+    report('removal from recents retains the v1 storage token and survives another tab saving');
+
     const quota = newDraft('Before quota');
     await reopened.save(quota);
     const original = await old.get(quota.id);

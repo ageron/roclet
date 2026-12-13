@@ -45,33 +45,51 @@ async function verifyBlobs(record) {
   }
 }
 
+const defaultDatabase = 'roclet-notebooks-v1';
+
 // Transactional browser recovery with optimistic concurrency: a stale tab cannot
 // overwrite a draft saved by another tab. Export/fork preserves its local edits.
 export class DraftStore {
-  constructor(name = 'roclet-notebooks-v1') { this.name = name; this.defaultName = name === 'roclet-notebooks-v1'; this.versions=new Map(); }
+  #db;
+  #opening;
+  #resolveDefault;
+  #versions = new Map();
+  #unconfirmed = new Map();
+
+  constructor(name = defaultDatabase) {
+    this.name = name;
+    this.#resolveDefault = name === defaultDatabase;
+  }
   async open() {
-    if (!this.opening) this.opening = this.#connect().finally(() => {this.opening = null;});
-    return this.opening;
+    if (this.#db) return this.#db;
+    return this.#opening ??= this.#connect().finally(() => { this.#opening = null; });
   }
   async #connect() {
     // Reuse an existing app database across product renames. Test stores always
     // provide an explicit name. Never move or delete the user's draft records.
-    if (this.defaultName) {
-      this.defaultName = false;
+    if (this.#resolveDefault) {
+      this.#resolveDefault = false;
       const databases = await indexedDB.databases?.().catch(() => []) ?? [];
       if (!databases.some(db => db.name === this.name)) {
         const previous = databases.filter(db => /^roclet-[a-z]+-v1$/.test(db.name));
         if (previous.length === 1) this.name = previous[0].name;
       }
     }
-    if (!this.db) this.db = await new Promise((resolve, reject) => {
+    this.#db = await new Promise((resolve, reject) => {
       const request = indexedDB.open(this.name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore('drafts', { keyPath: 'id' });
-      request.onsuccess = () => {request.result.onversionchange=()=>{request.result.close();this.db=null;};resolve(request.result);};
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          if (this.#db === db) this.#db = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error);
       request.onblocked = () => reject(new Error('Close another Roclet tab to finish opening storage.'));
     });
-    return this.db;
+    return this.#db;
   }
   async transact(mode, operation) {
     const db = await this.open();
@@ -79,23 +97,22 @@ export class DraftStore {
       const transaction = db.transaction('drafts', mode);
       const request = operation(transaction.objectStore('drafts'));
       transaction.oncomplete = () => resolve(request.result);
-      transaction.onerror = () => reject(transaction.error ?? request.error);
+      transaction.onerror = event => reject(event.target.error ?? transaction.error);
       transaction.onabort = () => reject(transaction.error ?? new Error('Draft save was interrupted.'));
     });
   }
-  #unconfirmed = new Map();
 
   // Prepare only when the preceding write has settled. The ticket survives
   // structured cloning and can be retried without the original store instance.
   prepareSave(record) {
     if (this.#unconfirmed.has(record.id)) throw uncertain();
-    const create = !this.versions.has(record.id);
+    const create = !this.#versions.has(record.id);
     const snapshot = structuredClone(payload(record));
     // Keep immutable source handles for deduplication across autosaves.
     snapshot.attachments?.forEach((file,i) => { file.blob = record.attachments[i].blob; });
     return immutable({
       record: snapshot, create,
-      expected: create ? null : this.versions.get(record.id),
+      expected: create ? null : this.#versions.get(record.id),
       next: crypto.randomUUID(),
     });
   }
@@ -131,7 +148,7 @@ export class DraftStore {
     });
     // A replay never writes. Any intervening write still invalidates the next CAS.
     if (duplicate) await verifyBlobs(duplicate);
-    this.versions.set(id, next);
+    this.#versions.set(id, next);
     return {version:next, duplicate:!!duplicate};
   }
 
@@ -149,26 +166,37 @@ export class DraftStore {
       return receipt;
     }
   }
-  async get(id) {const record=await this.transact('readonly',store=>store.get(id));if(record) this.versions.set(id,record._storageVersion??null);return record;}
+  async get(id) {
+    const record = await this.transact('readonly', store => store.get(id));
+    if (record) this.#versions.set(id, record._storageVersion ?? null);
+    return record;
+  }
   async list() {
     const records = await this.transact('readonly', store => store.getAll());
-    for(const record of records) if(!this.versions.has(record.id)) this.versions.set(record.id,record._storageVersion??null);
+    // Listing recents must never advance a writer's expected version.
+    for (const record of records) {
+      if (!this.#versions.has(record.id)) this.#versions.set(record.id, record._storageVersion ?? null);
+    }
     return descendingByNumber(records.filter(record => !record._hiddenFromRecents), record => record.updatedAt);
   }
   // History visibility is separate from draft contents and concurrency tokens.
   // An autosave from an already-open tab must not undo removal from recents.
   async removeFromRecents(id) {
-    const db = await this.open();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction('drafts', 'readwrite'), store = tx.objectStore('drafts'), read = store.get(id);
-      read.onsuccess = () => { if (read.result) store.put({...read.result, _hiddenFromRecents:true}); };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? read.error);
-      tx.onabort = () => reject(tx.error ?? new Error('Could not remove notebook from recent history.'));
+    await this.transact('readwrite', store => {
+      const read = store.get(id);
+      read.onsuccess = () => {
+        if (read.result) store.put({...read.result, _hiddenFromRecents:true});
+      };
+      return read;
     });
   }
   // Another instance on the same database, with its own optimistic-concurrency
   // tokens: each notebook panel saves through its own instance.
-  async fork() { await this.open(); const store = new DraftStore(this.name); store.defaultName = false; return store; }
-  close() { this.db?.close(); this.db = null; }
+  async fork() {
+    await this.open();
+    const store = new DraftStore(this.name);
+    store.#resolveDefault = false;
+    return store;
+  }
+  close() { this.#db?.close(); this.#db = null; }
 }
