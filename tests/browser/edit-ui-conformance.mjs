@@ -392,8 +392,20 @@ try {
   $('find-query').value='beta';$('find-query').dispatchEvent(new Event('input'));
   await until(()=>$('find-results').textContent==='1 of 1');await measure();
   assert.equal(viewAt(0).state.sliceDoc(viewAt(0).state.selection.main.from,viewAt(0).state.selection.main.to),'beta');
+  // A composition can start before the search worker returns. Neither
+  // old offsets nor a new query can authorize a replacement meanwhile.
+  $('find-query').dispatchEvent(new Event('input'));
+  notebook.composition(true);
+  const beforeComposition = notebook.state.revision;
   $('replace-query').value='gamma';$('replace-query').dispatchEvent(new Event('input'));
-  await until(()=>$('find-results').textContent==='1 of 1');$('replace-all').click();
+  assert($('replace-all').disabled);
+  $('replace-all').click();
+  assert.equal(notebook.state.revision, beforeComposition);
+  assert.match(source(inputs()[0]), /beta = 2/);
+  notebook.composition(false);
+  await until(() => $('find-results').textContent === '1 of 1' && !$('replace-all').disabled);
+  report('pending editor input cancels search and replacement resumes on the committed revision');
+  $('replace-all').click();
   await until(()=>$('find-results').textContent==='No matches');assert.match(source(inputs()[0]),/gamma = 2/);
   $('find-close').click();assert($('find-bar').hidden);key('z',{metaKey:true});assert.match(source(inputs()[0]),/beta = 2/);
   key('f',{metaKey:true,shiftKey:true});assert(!$('find-bar').hidden);key('Escape');assert($('find-bar').hidden);
