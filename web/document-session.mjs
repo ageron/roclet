@@ -1,17 +1,7 @@
-import {compilerSlot, disposition} from './compiler-service.mjs';
-import {protocol} from './compiler-wire.mjs';
+import {compilerSlot, disposition, prepareCompiler} from './compiler-service.mjs';
+import {protocol, isCounter} from './compiler-wire.mjs';
 import {session} from './roc.mjs';
-import {fileChanges} from './workspace.mjs';
-import {sha256} from './offline-cache.mjs';
-const compiledModules=new WeakMap();
-function prepareCompiler(bytes) {
-  let prepared=compiledModules.get(bytes);
-  if(!prepared) {
-    prepared=Promise.all([WebAssembly.compile(bytes),sha256(bytes)]).then(([module,compilerDigest])=>({module,compilerDigest}));
-    compiledModules.set(bytes,prepared);
-  }
-  return prepared;
-}
+import {fileChanges,readAttachment} from './workspace.mjs';
 
 // Wire names correspond to Session.event_for and Session.effect_code.
 const event = {
@@ -167,7 +157,7 @@ export class DocumentSession {
       const notebook = options.notebook ?? this.#id;
       const generation = options.generation ?? 0;
       const target = options.revision ?? id;
-      if (![generation,target,this.#epoch].every(n=>Number.isInteger(n) && n>=0 && n<=0xffffffff))
+      if (![generation,target,this.#epoch].every(isCounter))
         throw new Error('Invalid compiler generation or revision');
       if (this.#binding && (notebook !== this.#binding.notebook || generation !== this.#binding.generation))
         this.#retire();
@@ -179,19 +169,16 @@ export class DocumentSession {
       const fresh = !this.worker;
       const worker = this.worker ??= new this.WorkerType(new URL('./format-worker.mjs', import.meta.url), {type:'module'});
       const {files,...request} = owner.request;
-      const message = {request, bundle};
-      if (files || this.files?.size) {
-        const changes = fileChanges(this.files ?? new Map(), files ?? []);
-        owner.files = changes.next;
-        message.workspace = changes.patch;
-      } else owner.files = new Map();
+      const {next,patch,unchecked} = fileChanges(this.files,files ?? [],this.#verified);
+      owner.files = next;
+      const message = {request,bundle,workspace:patch};
       const send = prepared => {
         if (this.#step(event.prepared, owner) !== 'send') return;
         if (fresh) this.#build = prepared.compilerDigest ?? 'inline';
         const ticket = owner.ticket = Object.freeze({
           protocol, session:this.#id, notebook, generation, epoch:this.#epoch, job:id,
           input:id, parent:this.#parent, base:this.#revision, target, build:this.#build,
-          ...(bundle ? {resume:owner.choice.token, packageURL:owner.choice.url} : {}),
+          ...(bundle ? {resume:bundle.token, packageURL:bundle.url} : {}),
         });
         worker.onmessage = ({data}) => {
           if (owner !== this.pending || ticket.epoch !== this.#epoch) return;
@@ -205,18 +192,11 @@ export class DocumentSession {
       };
       worker.onerror = error => { if (worker === this.worker) fail(new Error(error.message)); };
       worker.onmessageerror = () => { if (worker === this.worker) fail(new Error('Unreadable compiler response')); };
-      // The worker checks every put. If a *different* Blob claims the
-      // digest of a resident file, verify it here before omitting the put.
-      const unchecked = files?.filter(file => file.blob instanceof Blob &&
-        this.files?.get(file.path) === 'blob:'+file.sha256 && this.#verified.get(file.blob) !== file.sha256);
       if (fresh && globalThis.Worker && worker instanceof globalThis.Worker) {
         prepareCompiler(this.bytes).then(send).catch(fail);
-      } else if (unchecked?.length) {
-        Promise.all(unchecked.map(async file => {
-          if (await sha256(await file.blob.arrayBuffer()) !== file.sha256)
-            throw new Error('Attachment hash mismatch');
-        })).then(()=>send({})).catch(fail);
-      } else send({bytes:fresh ? this.bytes : undefined});
+      } else if (unchecked.length) {
+        Promise.all(unchecked.map(readAttachment)).then(()=>send({})).catch(fail);
+      } else send({});
     } catch (error) { fail(error); }
   }
 
@@ -226,75 +206,85 @@ export class DocumentSession {
     if (op === event.finished && (!data.result || typeof data.result !== 'object'))
       throw new Error('Invalid compiler result');
     const effect = this.#step(op, owner);
-    const {onPackageWaiting, onPackageProgress, loadPackage} = owner.options;
+    const {onPackageWaiting, onPackageProgress} = owner.options;
     switch (effect) {
       case 'report': return onPackageProgress?.(data.packageProgress);
       case 'pause':
       case 'resume':
         this.#syncTimers(owner);
         return onPackageWaiting?.(this.waiting, {kind:'download'});
-      case 'prompt': {
-        const {packageNeeded} = data, {signal} = owner.controller;
-        const fail = error => this.#fail(owner, error, false);
-        if (!packageNeeded.token || typeof packageNeeded.token !== 'string' || typeof packageNeeded.url !== 'string')
-          throw new Error('Invalid package continuation');
-        (owner.prompts ??= new Set()).add(packageNeeded.token);
-        owner.choice = {token:packageNeeded.token,url:packageNeeded.url};
-        if (!loadPackage) return fail(new Error(`Cannot download Roc package ${packageNeeded.url}: ${packageNeeded.error}`));
-        this.#syncTimers(owner);
-        // A file chooser must not monopolize the shared slot. The selected
-        // bundle can resume this worker or hydrate its replacement.
-        owner.running = false;
-        if (packageNeeded.discard) this.slot.close(this);
-        this.slot.release(owner);
-        onPackageWaiting?.(true);
-        Promise.resolve().then(() => {
-          signal.throwIfAborted();
-          return loadPackage({...packageNeeded, signal});
-        }).then(bytes => {
-          if (signal.aborted) return;
-          if (!(bytes instanceof Uint8Array) || !session(24,Math.min(bytes.length,0xffffffff)))
-            throw new Error('Invalid or oversized package file');
-          const bundle = {from:owner.ticket,url:packageNeeded.url,token:packageNeeded.token,bytes:bytes.slice()};
-          this.slot.admit(this,owner,switched=>{
-            if (this.#step(event.selected, owner) !== 'submit') return;
-            owner.running = true;
-            this.#syncTimers(owner);
-            try { onPackageWaiting?.(false); } catch (error) { return fail(error); }
-            if (signal.aborted) return;
-            if (!this.worker) return this.#start(owner, switched, bundle);
-            try {
-              this.worker.postMessage({ticket:owner.ticket,packageBundle:bundle}, [bundle.bytes.buffer]);
-            } catch(error) { this.#fail(owner,error); }
-          },()=>this.#retire());
-        }).catch(fail);
-        return;
-      }
+      case 'prompt': return this.#prompt(owner, data.packageNeeded);
       case 'reject':
         return this.#terminate(Object.assign(new Error(data.error), {name:data.errorName ?? 'Error',compilerLost:!!data.compilerLost}));
       case 'publish':
       case 'drain':
-        clearTimeout(owner.deadline);
-        this.pending = null;
-        // Drop the dispatch closures (including the immutable request) while
-        // idle. A crash between calls retires only this resident.
-        const worker = this.worker;
-        worker.onmessage = null;
-        worker.onerror = worker.onmessageerror = () => {
-          if (worker === this.worker && !this.pending) this.slot.close(this);
-        };
-        this.files = owner.files;
-        for (const file of owner.request.files ?? []) {
-          if (file.blob instanceof Blob) this.#verified.set(file.blob,file.sha256);
-        }
-        this.#revision = owner.ticket.target;
-        this.#parent = owner.id;
-        this.memoryBytes = data.transportMetrics?.memoryBytes ?? 0;
-        this.slot.release(owner);
-        owner.controller.abort();
-        this.lastDuration = performance.now() - this.started;
-        owner.resolve({...data.result, workerMs:data.workerMs, ...(data.transportMetrics ? {transportMetrics:{...owner.metrics,...data.transportMetrics}} : {})});
+        this.#publish(owner,data);
         if (effect === 'drain') this.#drain(false);
     }
+  }
+
+  #prompt(owner, choice) {
+    const {token,url,discard} = choice;
+    if (!token || typeof token !== 'string' || typeof url !== 'string')
+      throw new Error('Invalid package continuation');
+    (owner.prompts ??= new Set()).add(token);
+    const {loadPackage,onPackageWaiting} = owner.options;
+    const {signal} = owner.controller;
+    const fail = error => this.#fail(owner,error,false);
+    if (!loadPackage) return fail(new Error(`Cannot download Roc package ${url}: ${choice.error}`));
+
+    // A file chooser must not monopolize the shared slot. The selected
+    // bundle can resume this worker or hydrate its replacement.
+    owner.running = false;
+    this.#syncTimers(owner);
+    if (discard) this.slot.close(this);
+    this.slot.release(owner);
+    onPackageWaiting?.(true);
+    Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return loadPackage({...choice,signal});
+    }).then(bytes => {
+      if (signal.aborted) return;
+      if (!(bytes instanceof Uint8Array) || !session(24,Math.min(bytes.length,0xffffffff)))
+        throw new Error('Invalid or oversized package file');
+      const bundle = {from:owner.ticket,url,token,bytes:bytes.slice()};
+      this.slot.admit(this,owner,switched=>this.#resume(owner,switched,bundle),()=>this.#retire());
+    }).catch(fail);
+  }
+
+  #resume(owner, switched, bundle) {
+    if (this.#step(event.selected, owner) !== 'submit') return;
+    owner.running = true;
+    try { owner.options.onPackageWaiting?.(false); }
+    catch (error) { return this.#fail(owner,error,false); }
+    if (owner.controller.signal.aborted) return;
+    if (!this.worker) return this.#start(owner, switched, bundle);
+    this.#syncTimers(owner);
+    try {
+      this.worker.postMessage({ticket:owner.ticket,packageBundle:bundle}, [bundle.bytes.buffer]);
+    } catch(error) { this.#fail(owner,error); }
+  }
+
+  #publish(owner, data) {
+    clearTimeout(owner.deadline);
+    this.pending = null;
+    // Drop the dispatch closures (including the immutable request) while
+    // idle. A crash between calls retires only this resident.
+    const worker = this.worker;
+    worker.onmessage = null;
+    worker.onerror = worker.onmessageerror = () => {
+      if (worker === this.worker && !this.pending) this.slot.close(this);
+    };
+    this.files = owner.files;
+    for (const file of owner.request.files ?? []) {
+      if (file.blob instanceof Blob) this.#verified.set(file.blob,file.sha256);
+    }
+    this.#revision = owner.ticket.target;
+    this.#parent = owner.id;
+    this.memoryBytes = data.transportMetrics?.memoryBytes ?? 0;
+    this.slot.release(owner);
+    owner.controller.abort();
+    this.lastDuration = performance.now() - this.started;
+    owner.resolve({...data.result, workerMs:data.workerMs, ...(data.transportMetrics ? {transportMetrics:{...owner.metrics,...data.transportMetrics}} : {})});
   }
 }

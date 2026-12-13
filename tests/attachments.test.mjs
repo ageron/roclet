@@ -92,7 +92,7 @@ test('unchanged attachment content is not retransmitted; replacement and removal
   assert.deepEqual(fileChanges(first.next,[{...structuredClone(a),path}]).patch,{put:[],drop:[]});
   const b=await attachment(a.path,new Blob(['different']));
   const next=fileChanges(first.next,[{...b,path}]);assert.equal(next.patch.put.length,1);
-  const mounted=[];mountChanges({workspace:true,putFile:(path,bytes)=>mounted.push({path,bytes})},{put:[{path,bytes:new Uint8Array(await b.blob.arrayBuffer())}],drop:[]});
+  const mounted=[];await mountChanges({workspace:true,putFile:(path,bytes)=>mounted.push({path,bytes})},next.patch);
   assert.equal(new TextDecoder().decode(mounted[0].bytes),'different');
   assert.deepEqual(fileChanges(next.next,[]).patch.drop,[path]);
 });

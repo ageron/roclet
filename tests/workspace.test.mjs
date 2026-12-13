@@ -5,7 +5,7 @@ import {fileChanges,mountChanges} from '../web/workspace.mjs';
 import {DocumentSession} from '../web/document-session.mjs';
 import {BrowserPackages} from '../web/packages.mjs';
 
-test('workspace sends only changed modules and removes deleted modules',()=>{
+test('workspace sends only changed modules and removes deleted modules',async()=>{
   const first=fileChanges(new Map(),[{path:'/workspace/Geometry.roc',source:'area = 2'}]);
   assert.equal(first.patch.put.length,1);
   assert.deepEqual(fileChanges(first.next,[{path:'/workspace/Geometry.roc',source:'area = 2'}]).patch,{put:[],drop:[]});
@@ -13,10 +13,25 @@ test('workspace sends only changed modules and removes deleted modules',()=>{
   assert.equal(next.patch.put.length,2);
   assert.deepEqual(fileChanges(next.next,[]).patch.drop,['/workspace/Geometry.roc','/workspace/Other.roc']);
   for(const path of ['/workspace/../escape.roc','/packages/X.roc','Geometry.roc','/workspace/Main.roc','/workspace/main.roc','/workspace//Fresh.roc']) assert.throws(()=>fileChanges(new Map(),[{path,source:''}]));
-  assert.throws(()=>mountChanges({workspace:false},first.patch),/Rebuild/);
-  const text=fileChanges(new Map(),[{path:'/workspace/data/input.txt',source:'plain UTF-8 text'}]),mounted=[];
-  mountChanges({workspace:true,putFile:(path,source)=>mounted.push({path,source})},text.patch);
-  assert.deepEqual(mounted,[{path:'/workspace/data/input.txt',source:'plain UTF-8 text'}]);
+  await assert.rejects(mountChanges({workspace:false},first.patch),/Rebuild/);
+  const text=fileChanges(new Map(),[{path:'/workspace/data/input.txt',source:'plain UTF-8 🍎'}]),mounted=[];
+  const size=await mountChanges({workspace:true,putFile:(path,bytes)=>mounted.push({path,source:new TextDecoder().decode(bytes)})},text.patch);
+  assert.equal(size,16); // 12 ASCII bytes and a four-byte code point.
+  assert.deepEqual(mounted,[{path:'/workspace/data/input.txt',source:'plain UTF-8 🍎'}]);
+});
+
+test('a corrupt last attachment prevents all filesystem mutations',async()=>{
+  const calls=[];
+  const transport={workspace:true,dropFile:path=>calls.push(path),putFile:path=>calls.push(path)};
+  const patch={
+    drop:['/workspace/previous.txt'],
+    put:[
+      {path:'/workspace/updated.txt',source:'new'},
+      {path:'/workspace/bad.bin',blob:new Blob(['wrong']),sha256:'0'.repeat(64)},
+    ],
+  };
+  await assert.rejects(mountChanges(transport,patch),/Attachment hash mismatch/);
+  assert.deepEqual(calls,[]);
 });
 
 test('session mounts unchanged files once and remounts after worker restart',async()=>{

@@ -1,4 +1,5 @@
 import {decodeCacheStream,encodeCacheStream} from './build-cache.mjs';
+import {sha256} from './offline-cache.mjs';
 const encoder=new TextEncoder();
 // Workers must install onmessage synchronously. Load the Roc decisions only
 // once a notebook needs a package, before doing any cache or network work.
@@ -11,7 +12,7 @@ function policy() {
     report:elapsed=>session(32,elapsed),
   }));
 }
-const packageKey=async url=>'/cache/package/'+[...new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(url)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+const packageKey=async url=>'/cache/package/'+await sha256(encoder.encode(url));
 // Only failures to acquire a usable archive can be resolved by a chooser.
 // Exceptions from the compiler itself must escape and retire its worker.
 class BundleError extends Error {}
