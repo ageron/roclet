@@ -85,8 +85,7 @@ export class SnippetDialog {
     // A narrower search can leave the same item selected. Keep its preview
     // and avoid resending the notebook when neither input has changed.
     const state=this.target.notebook.state;
-    if(id && this.selected?.id===id && this.documentId===state.id && this.previewRevision===state.revision)return;
-    this.previewRevision=state.revision;
+    if(id && this.selected?.id===id && this.target.notebook.isRevision(this.stamp))return;
     this.selected=byId.get(id);this.disposePreview();
     this.$('detail').hidden=!this.selected;this.$('insert').disabled=!this.selected;this.$('status').textContent='';
     if(!this.selected)return;
