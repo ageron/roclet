@@ -1,0 +1,4 @@
+; Import library for the Roc link on Windows: only what tools/roc-host.zig uses.
+LIBRARY kernel32.dll
+EXPORTS
+    CreateProcessW

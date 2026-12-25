@@ -17,3 +17,7 @@ artifacts/
 
 # CI compiled engine cache
 .engine-cache/
+
+# Roc build of the server
+/server/site.tar
+/server/platform/targets/

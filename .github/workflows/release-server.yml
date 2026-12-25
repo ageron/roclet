@@ -61,8 +61,45 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  build:
+  roc:
     needs: site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned Zig version
+        id: zig-version
+        run: echo "version=$(jq -er .zigVersion compiler.lock.json)" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ steps.zig-version.outputs.version }}
+      - name: Read pinned Roc version
+        id: roc-version
+        shell: bash
+        run: |
+          echo "tag=$(sed -n 's/.*roc: "\(.*\)".*/\1/p' server/main.roc)" >> "$GITHUB_OUTPUT"
+      - uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55
+        with:
+          version: nightly
+          nightly-tag: ${{ steps.roc-version.outputs.tag }}
+          cache: "false"
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-server-site
+          path: verified-site
+      - name: Bundle the Roc app and platform
+        env:
+          VERSION: ${{ needs.site.outputs.version }}
+        run: python3 tools/release-roc.py --site verified-site/roclet-pages.zip --version "$VERSION" --output release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-roc
+          path: release/*
+          if-no-files-found: error
+          compression-level: 0
+
+  build:
+    needs: [site, roc]
     strategy:
       fail-fast: false
       matrix:
@@ -117,6 +154,23 @@ jobs:
         run: |
           python tools/release-server.py --site verified-site/roclet-pages.zip --binary server-bin/${{ matrix.executable }} --platform ${{ matrix.platform }} --version "$VERSION" --output release
           python tests/test-server-release.py release/roclet-"$VERSION"-${{ matrix.platform }}.*
+      - name: Read pinned Roc version
+        id: roc-version
+        shell: bash
+        run: |
+          echo "tag=$(sed -n 's/.*roc: "\(.*\)".*/\1/p' server/main.roc)" >> "$GITHUB_OUTPUT"
+      - uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55
+        with:
+          version: nightly
+          nightly-tag: ${{ steps.roc-version.outputs.tag }}
+          cache: "false"
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-roc
+          path: roc-bundles
+      - name: Build the Roc app and compare it with the portable server
+        shell: bash
+        run: python tests/test-roc-server.py roc-bundles server-bin/${{ matrix.executable }} verified-site/roclet-pages.zip
       - name: Test Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -148,6 +202,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd release && sha256sum *.tar.gz *.zip > SHA256SUMS)
-          printf 'Roclet server %s\n\nDownload the archive for your OS and architecture, extract it, and run roclet serve (roclet.exe serve on Windows). Keep the web assets beside the executable.\n\nInstallation: https://ageron.github.io/roclet/web/install.html\n\nBuilt from %s. The browser site passed Roclet CI; each server archive was smoke-tested on its platform.\n' "$VERSION" "$GITHUB_SHA" > notes.txt
+          (cd release && sha256sum *.tar.gz *.zip *.tar.zst > SHA256SUMS)
+          printf 'Roclet server %s\n\nDownload the archive for your OS and architecture, extract it, and run roclet serve (roclet.exe serve on Windows). Keep the web assets beside the executable.\n\nInstallation: https://ageron.github.io/roclet/web/install.html\n\nBuilt from %s. The browser site passed Roclet CI; each server archive was smoke-tested on its platform.\n\nThe .tar.zst files are the same server as a Roc app and its platform, for Roc tools.\n' "$VERSION" "$GITHUB_SHA" > notes.txt
           gh release create "server-v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Roclet server $VERSION" --notes-file notes.txt --latest

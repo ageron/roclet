@@ -134,6 +134,9 @@ pub fn build(b: *std.Build) void {
         const tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path(file), .target = host }) });
         unit_step.dependOn(&b.addRunArtifact(tests).step);
     }
+    // tools/release-roc.py builds this library for each Roc target.
+    const roc_host = b.addLibrary(.{ .name = "roclet-roc-host", .root_module = b.createModule(.{ .root_source_file = b.path("tools/roc-host.zig"), .target = host, .optimize = .small }) });
+    unit_step.dependOn(&roc_host.step);
     // In-process tests embed the whole compiler. An LLVM build of each peaks near
     // 13 GiB, so on x86_64 they default to the self-hosted backend (about 3 GiB,
     // under a minute); the shipped engines keep LLVM and the parity suites test them.

@@ -2,7 +2,24 @@
 const std = @import("std");
 const proxy = @import("package-proxy.zig");
 const local = @import("local-project.zig");
-const Context = struct { root: []const u8, cache: proxy.Cache = .{}, proxy_only: bool = false, project: ?local.Project = null, disk_cache: ?[]const u8 = null };
+/// A tar archive of the website, set by tools/roc-host.zig. Used only when no
+/// website files are next to the executable. Null in the plain executable.
+pub var bundled_site: ?[]const u8 = null;
+const Site = std.StringHashMapUnmanaged([]const u8);
+const Context = struct { root: []const u8, site: ?Site = null, cache: proxy.Cache = .{}, proxy_only: bool = false, project: ?local.Project = null, disk_cache: ?[]const u8 = null };
+fn readSite(gpa: std.mem.Allocator, tar: []const u8) !Site {
+    var site: Site = .empty;
+    var reader: std.Io.Reader = .fixed(tar);
+    var name: [std.fs.max_path_bytes]u8 = undefined;
+    var link: [std.fs.max_path_bytes]u8 = undefined;
+    var files: std.tar.Iterator = .init(&reader, .{ .file_name_buffer = &name, .link_name_buffer = &link });
+    while (try files.next()) |file| if (file.kind == .file) {
+        const size = std.math.cast(usize, file.size) orelse return error.InvalidSite;
+        if (size > tar.len - reader.seek) return error.InvalidSite;
+        try site.put(gpa, try gpa.dupe(u8, file.name), tar[reader.seek..][0..size]);
+    };
+    return site;
+}
 fn assetPath(gpa: std.mem.Allocator, target: []const u8) ![]u8 {
     const end = std.mem.findScalar(u8, target, '?') orelse target.len;
     const encoded = target[0..end];
@@ -110,11 +127,15 @@ fn serveOne(io: std.Io, context: *Context, stream: std.Io.net.Stream) !void {
         return request.respond("Method not allowed", .{ .status = .method_not_allowed, .keep_alive = false, .extra_headers = &.{.{ .name = "Allow", .value = "GET, HEAD" }} });
     }
     const relative = assetPath(gpa, request.head.target) catch return request.respond("Not found", .{ .status = .not_found, .keep_alive = false });
+    if (context.site) |site| return respondAsset(&request, relative, site.get(relative) orelse return request.respond("Not found", .{ .status = .not_found, .keep_alive = false }));
     const file = try std.fs.path.join(gpa, &.{ context.root, relative });
     const actual = std.Io.Dir.cwd().realPathFileAlloc(io, file, gpa) catch return request.respond("Not found", .{ .status = .not_found, .keep_alive = false });
     const prefix = try std.mem.concat(gpa, u8, &.{ context.root, std.fs.path.sep_str });
     if (!std.mem.startsWith(u8, actual, prefix)) return request.respond("Not found", .{ .status = .not_found, .keep_alive = false });
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, actual, gpa, .limited(128 * 1024 * 1024)) catch return request.respond("Not found", .{ .status = .not_found, .keep_alive = false });
+    try respondAsset(&request, relative, bytes);
+}
+fn respondAsset(request: *std.http.Server.Request, relative: []const u8, bytes: []const u8) !void {
     try request.respond(bytes, .{ .keep_alive = false, .extra_headers = &.{
         .{ .name = "Content-Type", .value = mime(relative) },
         .{ .name = "Cache-Control", .value = "no-store" },
@@ -195,7 +216,16 @@ pub fn serveStatic(init: std.process.Init, args: []const []const u8) !void {
         } else return error.UnknownOption;
     }
     if (port == 0) return error.InvalidPort;
+    if (!explicit_root) if (bundled_site) |tar| if (!hasSite(init.io, root)) {
+        context.site = try readSite(init.arena.allocator(), tar);
+    };
     try listen(init, &context, bind, port, false);
+}
+fn hasSite(io: std.Io, root: []const u8) bool {
+    var dir = std.Io.Dir.cwd().openDir(io, root, .{}) catch return false;
+    defer dir.close(io);
+    dir.access(io, "web/edit.html", .{}) catch return false;
+    return true;
 }
 fn listen(init: std.process.Init, context: *Context, bind: []const u8, port: u16, browser: bool) !void {
     const address = try std.Io.net.IpAddress.parse(bind, port);
@@ -270,10 +300,14 @@ pub fn serveProject(init: std.process.Init, args: []const []const u8) !void {
         };
     }
     asset_root = try std.Io.Dir.cwd().realPathFileAlloc(io, asset_root, a);
-    try std.Io.Dir.cwd().access(io, try std.fs.path.join(a, &.{ asset_root, "web/edit.html" }), .{});
+    var site: ?Site = null;
+    std.Io.Dir.cwd().access(io, try std.fs.path.join(a, &.{ asset_root, "web/edit.html" }), .{}) catch |err| {
+        if (assets != null) return err;
+        site = try readSite(a, bundled_site orelse return err);
+    };
     var random: [32]u8 = undefined;
     try io.randomSecure(&random);
-    var context: Context = .{ .root = asset_root, .project = .{
+    var context: Context = .{ .root = asset_root, .site = site, .project = .{
         .root = project_root,
         .token = try a.dupe(u8, &std.fmt.bytesToHex(random, .lower)),
         .host = if (public_url) |url| url[8..] else try hostPort(a, bind, port),

@@ -1,0 +1,12 @@
+; Import library for the Roc link on Windows: only what tools/roc-host.zig uses.
+LIBRARY crypt32.dll
+EXPORTS
+    CertAddEncodedCertificateToStore
+    CertCloseStore
+    CertEnumCertificatesInStore
+    CertFreeCertificateChain
+    CertFreeCertificateContext
+    CertGetCertificateChain
+    CertOpenStore
+    CertOpenSystemStoreW
+    CertVerifyCertificateChainPolicy

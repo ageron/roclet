@@ -128,6 +128,26 @@ jobs:
         run: |
           python3 tools/release-server.py --site zig-out/roclet-pages.zip --binary zig-out/bin/roclet-serve --platform linux-x64 --version 0.0.0 --output zig-out/server-release
           python3 tests/test-server-release.py zig-out/server-release/roclet-0.0.0-linux-x64.tar.gz
+      - name: Read pinned Roc version
+        id: roc-version
+        shell: bash
+        run: |
+          echo "tag=$(sed -n 's/.*roc: "\(.*\)".*/\1/p' server/main.roc)" >> "$GITHUB_OUTPUT"
+      - uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55
+        with:
+          version: nightly
+          nightly-tag: ${{ steps.roc-version.outputs.tag }}
+          cache: "false"
+      - name: Bundle the Roc app and platform
+        run: python3 tools/release-roc.py --site zig-out/roclet-pages.zip --version 0.0.1 --output zig-out/roc-bundles
+      - name: Upload Roc bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: roclet-roc-bundles
+          path: zig-out/roc-bundles/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
       - name: Run Chrome conformance tests
         run: |
           node tools/test-browser.mjs
@@ -171,3 +191,54 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+  roc-server:
+    name: Roc build of the server (${{ matrix.runner }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-linux-musl, executable: roclet }
+          - { runner: ubuntu-24.04-arm, target: aarch64-linux-musl, executable: roclet }
+          - { runner: macos-15-intel, target: x86_64-macos, executable: roclet }
+          - { runner: macos-15, target: aarch64-macos, executable: roclet }
+          - { runner: windows-2025, target: x86_64-windows, executable: roclet.exe }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Read pinned Zig version
+        id: zig-version
+        run: echo "version=$(python -c 'import json; print(json.load(open("compiler.lock.json"))["zigVersion"])')" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ steps.zig-version.outputs.version }}
+      - name: Read pinned Roc version
+        id: roc-version
+        shell: bash
+        run: |
+          echo "tag=$(sed -n 's/.*roc: "\(.*\)".*/\1/p' server/main.roc)" >> "$GITHUB_OUTPUT"
+      - uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55
+        with:
+          version: nightly
+          nightly-tag: ${{ steps.roc-version.outputs.tag }}
+          cache: "false"
+      - uses: actions/download-artifact@v4
+        with:
+          name: roclet-site
+          path: site
+      - uses: actions/download-artifact@v4
+        with:
+          name: roclet-roc-bundles
+          path: roc-bundles
+      - name: Compare with the plain executable, built as in a release
+        run: |
+          mkdir -p server-bin
+          zig build-exe tools/serve.zig -O ReleaseSmall -target ${{ matrix.target }} -mcpu=baseline -femit-bin=server-bin/${{ matrix.executable }}
+          python tests/test-roc-server.py roc-bundles server-bin/${{ matrix.executable }} site/roclet-pages.zip

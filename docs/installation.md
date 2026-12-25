@@ -490,3 +490,27 @@ commit. The workflow reuses that run's tested browser site, builds and smoke-tes
 the server on macOS (Apple Silicon and Intel), Linux (ARM64 and x64), and Windows
 (x64), then publishes all archives and `SHA256SUMS` together under `server-vVERSION`.
 It refuses a site from another commit or an unsuccessful CI run.
+
+The release also has the same server as a Roc app, for Roc tools:
+
+| File | Content |
+| --- | --- |
+| `HASH.tar.zst` | The app: [`server/main.roc`](../server/main.roc) and the browser site |
+| `platform-HASH.tar.zst` | Its platform: [`tools/serve.zig`](../tools/serve.zig), compiled for each Roc target |
+
+`HASH` is the content hash that Roc checks after a download. The app only starts
+the platform, which reads the command line and serves as the plain executable
+does. The site is inside the built executable, which uses it when no website
+files are beside it. With [Talon](https://github.com/roc-talon/talon), which
+builds the app with the Roc version pinned in `server/main.roc`, run
+`tln tool install ageron/roclet`.
+
+To make both files from a source checkout, with Zig and the pinned Roc version on
+your PATH:
+
+```sh
+python3 tools/release-roc.py --site zig-out/roclet-pages.zip --version 0.2.0 --output zig-out/roc-bundles
+```
+
+`tests/test-roc-server.py` builds the app from these files and checks that its
+output and HTTP responses equal those of the plain executable.
