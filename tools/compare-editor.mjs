@@ -264,8 +264,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const [id]=readdirSync(join(previous,'site/dist/assets'));
     writeFileSync(join(previous,'web/signals.mjs'),`export {mountRocEngineApp} from '../assets/${id}/runtime.mjs';\n`);
     for(const [name,dir] of Object.entries({previous,roc:root})) {
+      const assetsDir=join(dir,'site/dist/assets');
       builds[name]={editor:digest(join(dir,'web/editor.wasm')),studio:digest(join(dir,'web/studio.wasm')),
-        home:readdirSync(join(dir,'site/dist/assets'))};
+        home:name==='previous'?readdirSync(assetsDir):digest(join(dir,'web/home.wasm'))};
     }
     for (let i=0; i<pairs; i++) {
       const pair = {};

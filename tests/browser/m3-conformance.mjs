@@ -49,7 +49,7 @@ try {
   const site=await exportSite(capture),siteFiles=await unzip(await site.arrayBuffer(),{maxBytes:128*1024*1024});
   assert(siteFiles.has('index.html'));assert(siteFiles.has('artifacts/roclet.wasm'));assert(siteFiles.has('web/published.roclet.zip'));
   const siteRelease=JSON.parse(text(siteFiles.get('web/offline-release.json')));
-  for(const name of ['signals.mjs','studio.wasm','editor.wasm','playground.wasm','guide.wasm','ports/toolbar-ports.mjs','guide.mjs']) {
+  for(const name of ['joy-runtime.mjs','home.wasm','studio.wasm','editor.wasm','playground.wasm','guide.wasm','ports/home-ports.mjs','ports/toolbar-ports.mjs','guide.mjs']) {
     assert(siteRelease.assets.some(asset=>asset.path===name), 'Missing offline site dependency: '+name);
   }
   for(const a of siteRelease.assets) {const path=a.path.startsWith('../')?a.path.slice(3):`web/${a.path}`;assert.equal(await sha256(siteFiles.get(path)),a.sha256);}

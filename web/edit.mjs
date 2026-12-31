@@ -1,5 +1,4 @@
-import {mountRocEngineApp} from './signals.mjs';
-import toolbarPorts, {publishToolbar, toolbarActions} from './ports/toolbar-ports.mjs';
+import {mountStudio, publishToolbar, toolbarActions} from './ports/toolbar-ports.mjs';
 import {files as policy, canExport, extensionFor, diskChange} from './ports/roc.mjs';
 import {gistShareUrl, loadGist} from './files/gist.mjs';
 import {serverProject,serverProjectReady} from './files/server-project.mjs';
@@ -480,9 +479,8 @@ export function startNotebook(drafts) {
   return startup ??= mountNotebook(drafts ?? new DraftStore());
 }
 async function mountNotebook(drafts) {
-  const mounting = mountRocEngineApp({
-    root: $('notebook-app'), wasmUrl: new URL('./studio.wasm', import.meta.url), ports:toolbarPorts,
-    onFault: error => dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error})),
+  const mounting = mountStudio({
+    root: $('notebook-app'), wasmUrl: new URL('./studio.wasm', import.meta.url),
   });
   try {
     const [studio, {binary, hash}, manifest] = await Promise.all([
@@ -495,7 +493,7 @@ async function mountNotebook(drafts) {
     compilerManifest=manifest;
     return await openWorkspace(drafts, studio, binary, hash);
   } catch (error) {
-    // A compiler download can fail before the Signals mount resolves.
+    // A compiler download can fail before the Joy mount resolves.
     if (bench) bench.dispose();
     else void mounting.then(app => app.unmount(), () => {});
     dispatchEvent(new CustomEvent('roclet-startup-error', {detail:error}));

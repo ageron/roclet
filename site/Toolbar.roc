@@ -1,7 +1,10 @@
 import Workbench
-import pf.Engine
-import pf.Html
-import pf.Port
+import html.Html exposing [a, button, details, div, header, img, input, label, nav, p, span, summary, text]
+import html.Attribute as Attr exposing [accept, alt, aria, class, data, disabled, height, hidden, href, id, role, src, type, width]
+import html.Event
+import pf.Effect
+import pf.Sub
+import pf.Wire
 
 Toolbar := [].{
 	Panel : {
@@ -30,19 +33,14 @@ Toolbar := [].{
 	}
 	Action : { id : Str, value : Str }
 	Command : { id : Str, value : Str, slot : Str, notebook : Str, binding : Str }
-	Ports : { workspace : Port.Subscription({}, Workspace), action : Port.Command(Command) }
-	ports : Ports
-	ports = {
-		workspace: Port.subscription({ name: "roclet/studio/workspace", delivery: Latest }),
-		action: Port.command({ name: "roclet/studio/command" }),
-	}
-	registrations = Port.registrations(Toolbar.ports)
 
-	Model : { workspace : Workspace, action : Engine.Outbox(Command) }
-	Ctx : Engine.In(Engine.Root, Model)
-	State : Engine.State(Ctx, Model)
-	Control : Engine.Elem(Ctx)
-	Attribute : Engine.Attr(Ctx)
+	Model : { workspace : Workspace }
+
+	Msg : [
+		WorkspaceUpdated(Try(Workspace, Wire.Problem)),
+		Trigger(Action),
+		TabKey([Left, Right], Attr.KeyEvent),
+	]
 
 	empty : Panel
 	empty = {
@@ -50,470 +48,317 @@ Toolbar := [].{
 		title: "",
 		status: "",
 		save_status: "",
-		busy: False,
+		busy: Bool.False,
 		format: "roc",
 		mode: "notebook",
-		can_undo: False,
-		can_redo: False,
+		can_undo: Bool.False,
+		can_redo: Bool.False,
 	}
 
 	start : Workspace
 	start = {
 		binding: "",
-		left: Toolbar.empty,
-		right: Toolbar.empty,
+		left: empty,
+		right: empty,
 		active: "left",
 		count: 1,
-		narrow: False,
-		engine_details: False,
-		changing_format: False,
+		narrow: Bool.False,
+		engine_details: Bool.False,
+		changing_format: Bool.False,
 		theme: "system",
-		can_open: False,
-		can_save_as: False,
+		can_open: Bool.False,
+		can_save_as: Bool.False,
 	}
 
 	panel : Workspace -> Panel
 	panel = |w| if (w.active == "right") w.right else w.left
 
 	initial : Model
-	initial = {
-		workspace: Toolbar.start,
-		action: Engine.outbox({}),
+	initial = { workspace: start }
+
+	subscriptions : Model -> List(Sub(Msg))
+	subscriptions = |_| [
+		Sub.listen("roclet/studio/workspace", [], |bytes| WorkspaceUpdated(decode_workspace(bytes))),
+	]
+
+	encode_panel : Wire.Writer, Panel -> Wire.Writer
+	encode_panel = |w, p| w
+		.str(p.notebook)
+		.str(p.title)
+		.str(p.status)
+		.str(p.save_status)
+		.bool(p.busy)
+		.str(p.format)
+		.str(p.mode)
+		.bool(p.can_undo)
+		.bool(p.can_redo)
+
+	encode_workspace : Workspace -> List(U8)
+	encode_workspace = |ws| encode_panel(encode_panel(Wire.writer({}).str(ws.binding), ws.left), ws.right)
+		.str(ws.active)
+		.u32(ws.count)
+		.bool(ws.narrow)
+		.bool(ws.engine_details)
+		.bool(ws.changing_format)
+		.str(ws.theme)
+		.bool(ws.can_open)
+		.bool(ws.can_save_as)
+		.done()
+
+	decode_panel : Wire.Reader -> Try((Panel, Wire.Reader), Wire.Problem)
+	decode_panel = |r| {
+		(notebook, r1) = r.str_strict()?
+		(title, r2) = r1.str_strict()?
+		(status, r3) = r2.str_strict()?
+		(save_status, r4) = r3.str_strict()?
+		(busy, r5) = r4.bool()?
+		(format, r6) = r5.str_strict()?
+		(mode, r7) = r6.str_strict()?
+		(can_undo, r8) = r7.bool()?
+		(can_redo, r9) = r8.bool()?
+		Ok(({ notebook, title, status, save_status, busy, format, mode, can_undo, can_redo }, r9))
 	}
 
-	effects : State -> List(Control)
-	effects = |state| [
-		Engine.watch(
-			Engine.const({}),
-			|_| [Toolbar.ports.workspace.ask({})],
-			state.on_result(
-				|current, _, result| match result {
-					Ok(workspace) => { ..current, workspace }
-					Err(_) => current
-				},
-			),
-		),
-		Engine.on_post(state.signal().map(|current| current.action), |job| [Engine.command(Toolbar.ports.action.send(job))], Engine.ignore({})),
-	]
+	decode_workspace : List(U8) -> Try(Workspace, Wire.Problem)
+	decode_workspace = |bytes| {
+		(binding, r1) = Wire.reader(bytes).str_strict()?
+		(left, r2) = decode_panel(r1)?
+		(right, r3) = decode_panel(r2)?
+		(active, r4) = r3.str_strict()?
+		(count, r5) = r4.u32()?
+		(narrow, r6) = r5.bool()?
+		(engine_details, r7) = r6.bool()?
+		(changing_format, r8) = r7.bool()?
+		(theme, r9) = r8.str_strict()?
+		(can_open, r10) = r9.bool()?
+		(can_save_as, r11) = r10.bool()?
+		r11.finish()?
+		Ok({ binding, left, right, active, count, narrow, engine_details, changing_format, theme, can_open, can_save_as })
+	}
+
+	command_effect : Command -> Effect(Msg)
+	command_effect = |cmd| Effect.send(
+		"roclet/studio/command",
+		Wire.writer({}).str(cmd.id).str(cmd.value).str(cmd.slot).str(cmd.notebook).str(cmd.binding).done(),
+	)
 
 	pressed : Bool -> Str
 	pressed = |active| if (active) "true" else "false"
 
 	## Commands name the panel and notebook that rendered the control.
 	## The host checks the binding synchronously before invoking a browser API.
-	dispatch : Model, Action -> Model
-	dispatch = |current, { id, value }| {
+	dispatch : Model, Action -> (Model, List(Effect(Msg)))
+	dispatch = |current, { id: action_id, value }| {
 		w = current.workspace
-		target = Toolbar.panel(w)
+		target = panel(w)
 		notebook = target.notebook
-		page = match id {
-			"activate" | "open-side" | "close-side" | "engine-details" | "shortcuts" | "offline" | "theme" => True
-			_ => False
+		page = match action_id {
+			"activate" | "open-side" | "close-side" | "engine-details" | "shortcuts" | "offline" | "theme" => Bool.True
+			_ => Bool.False
 		}
-		if (id == "activate" and Workbench.layout(w.count, w.narrow) != Tabs) return current
-		if (id == "open-side" and w.count == 2 or id == "close-side" and w.count != 2) return current
-		if (id == "undo" and !target.can_undo or id == "redo" and !target.can_redo) return current
-		if (id == "format" and (w.changing_format or target.format == value)) return current
-		action = if (notebook.is_empty() and !page) "unavailable" else id
-		workspace = if (action == "format") { ..w, changing_format: True } else w
-		{ ..current, workspace, action: current.action.post({ id: action, value, slot: w.active, notebook, binding: w.binding }) }
+		if (action_id == "activate" and Workbench.layout(w.count, w.narrow) != Tabs) return (current, [])
+		if (action_id == "open-side" and w.count == 2 or action_id == "close-side" and w.count != 2) return (current, [])
+		if (action_id == "undo" and !target.can_undo or action_id == "redo" and !target.can_redo) return (current, [])
+		if (action_id == "format" and (w.changing_format or target.format == value)) return (current, [])
+		action = if (notebook.is_empty() and !page) "unavailable" else action_id
+		workspace = if (action == "format") { ..w, changing_format: Bool.True } else w
+		(
+			{ workspace: workspace },
+			[command_effect({ id: action, value, slot: w.active, notebook, binding: w.binding })],
+		)
 	}
-
-	click : State, Action -> Attribute
-	click = |state, action| Engine.on_click(state.update(|current| Toolbar.dispatch(current, action)))
 
 	Button := {
 		id : Str,
 		label : Str,
 		keys : Str ?? "",
-		attrs : List(Attribute) ?? [],
+		attrs : List(Attr.Attribute(Msg)) ?? [],
 	}
 
-	button : State, Button -> Control
-	button = |state, { id, label, keys, attrs }| {
-		content = if (keys.is_empty()) [Engine.text(label)] else [Engine.text("${label} "), Engine.element("kbd", [], [Engine.text(keys)])]
-		Engine.element("button", [Engine.attr("id", id), Toolbar.click(state, { id, value: "" })].concat(attrs), content)
+	action_button : Button -> Html.Html(Msg)
+	action_button = |{ id: btn_id, label: btn_label, keys, attrs }| {
+		content = if (keys.is_empty()) [text(btn_label)] else [text("${btn_label} "), Html.element("kbd", [], [text(keys)])]
+		button([id(btn_id), Event.on_click(Trigger({ id: btn_id, value: "" }))].concat(attrs), content)
 	}
 
-	choice : State,
-	{
-		group : [Format, Theme, InsertCategory],
-		value : Str,
-		label : Str,
-	} -> Control
-	choice = |state, { group, value, label }| {
-		workspace = state.signal().map(|current| current.workspace)
-		attrs = match group {
-			Format => [
-				Engine.attr("data-format", value),
-				Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(Toolbar.panel(w).format == value))),
-				Html.disabled(workspace.map(|w| w.changing_format)),
-			]
-			Theme => [
-				Engine.attr("data-theme", value),
-				Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(w.theme == value))),
-			]
-			InsertCategory => [Engine.attr("data-insert-category", value)]
+	choice : Workspace, [Format, Theme, InsertCategory], Str, Str -> Html.Html(Msg)
+	choice = |w, group, val, btn_label| {
+		(action_id, attrs) = match group {
+			Format => (
+				"format",
+				[
+					data("format", val),
+					aria("pressed", pressed(panel(w).format == val)),
+					disabled(w.changing_format),
+				],
+			)
+			Theme => (
+				"theme",
+				[
+					data("theme", val),
+					aria("pressed", pressed(w.theme == val)),
+				],
+			)
+			InsertCategory => ("insert-category", [data("insert-category", val)])
 		}
-		id = match group {
-			Format => "format"
-			Theme => "theme"
-			InsertCategory => "insert-category"
-		}
-		Engine.element("button", attrs.append(Toolbar.click(state, { id, value })), [Engine.text(label)])
+		button(attrs.append(Event.on_click(Trigger({ id: action_id, value: val }))), [text(btn_label)])
 	}
 
-	choice_group : {
-		id : Str,
-		label : Str,
-		options : List(Control),
-	} -> Control
-	choice_group = |{ id, label, options }| Html.div(
-		"menu-group",
+	choice_group : Str, Str, List(Html.Html(Msg)) -> Html.Html(Msg)
+	choice_group = |group_id, group_label, options| div(
+		[class("menu-group")],
 		[
-			Engine.element("span", [Engine.class("menu-label"), Engine.attr("id", "${id}-label")], [Engine.text(label)]),
-			Engine.element("div", [Engine.attr("id", id), Engine.class("menu-choices"), Engine.attr("role", "group"), Engine.attr("aria-labelledby", "${id}-label")], options),
+			span([class("menu-label"), id("${group_id}-label")], [text(group_label)]),
+			div([id(group_id), class("menu-choices"), role("group"), aria("labelledby", "${group_id}-label")], options),
 		],
 	)
 
-	divider : {} -> Control
-	divider = |_| Engine.element("div", [Engine.class("menu-divider"), Engine.attr("role", "separator")], [])
+	divider : {} -> Html.Html(Msg)
+	divider = |_| div([class("menu-divider"), role("separator")], [])
 
-	menu : State,
-	{
-		id : Str,
-		label : Str,
-		controls : List(Control),
-	} -> Control
-	menu = |state, { id, label, controls }| {
-		workspace = state.signal().map(|current| current.workspace)
-		target = Html.p_s(
-			workspace.map(|w| if (w.count == 2) "For: ${Toolbar.panel(w).title}" else ""),
-			[Engine.class("menu-target"), Html.hidden_s(workspace.map(|w| if (w.count == 2) Shown else Hidden))],
+	menu : Workspace, Str, Str, List(Html.Html(Msg)) -> Html.Html(Msg)
+	menu = |w, menu_id, menu_label, controls| {
+		target = p(
+			[class("menu-target"), hidden(w.count != 2)],
+			[text(if (w.count == 2) "For: ${panel(w).title}" else "")],
 		)
-		Engine.element(
-			"details",
-			[Engine.class("popover"), Engine.attr("id", "${id}-menu")],
+		details(
+			[class("popover"), id("${menu_id}-menu")],
 			[
-				Engine.element("summary", [Engine.attr("aria-label", "${label} menu")], [Engine.text(label)]),
-				Html.div("menu-panel", [target].concat(controls)),
+				summary([aria("label", "${menu_label} menu")], [text(menu_label)]),
+				div([class("menu-panel")], [target].concat(controls)),
 			],
 		)
 	}
 
-	file_menu : State -> Control
-	file_menu = |state| {
-		workspace = state.signal().map(|current| current.workspace)
-		Toolbar.menu(
-			state,
-			{
-				id: "document",
-				label: "File",
-				controls: [
-					Toolbar.button(state, { id: "new", label: "New notebook" }),
-					Toolbar.button(
-						state,
-						{
-							id: "open-local",
-							label: "Open file…",
-							attrs: [Html.hidden_s(workspace.map(|w| if (w.can_open) Shown else Hidden))],
-						},
-					),
-					Engine.element(
-						"label",
-						[Engine.class("file-label")],
-						[
-							Engine.text("Import a copy…"),
-							Engine.element(
-								"input",
-								[
-									Engine.attr("id", "open"),
-									Html.disabled(state.signal().map(|m| Toolbar.panel(m.workspace).notebook.is_empty())),
-									Engine.attr("type", "file"),
-									Engine.attr("accept", ".roc,.md,.roclet.zip,.zip,text/plain,text/markdown,application/zip"),
-									Engine.attr("aria-label", "Open Roclet notebook"),
-								],
-								[],
-							),
-						],
-					),
-					Toolbar.button(state, { id: "recent", label: "Open recent…" }),
-					Toolbar.button(state, { id: "open-gist", label: "Open GitHub Gist…" }),
-					Toolbar.button(state, { id: "rich-example", label: "Rich Outputs and Widgets example" }),
-					Toolbar.divider({}),
-					Toolbar.button(
-						state,
-						{
-							id: "save",
-							label: "Save",
-							keys: "⌘ / Ctrl S",
-						},
-					),
-					Toolbar.button(
-						state,
-						{
-							id: "save-as",
-							label: "Save as…",
-							keys: "⇧ ⌘ / Ctrl S",
-							attrs: [Html.hidden_s(workspace.map(|w| if (w.can_save_as) Shown else Hidden))],
-						},
-					),
-					Toolbar.button(
-						state,
-						{
-							id: "recovery-copy",
-							label: "Save a recovery copy",
-							attrs: [Html.hidden_s(workspace.map(|w| if (Toolbar.panel(w).save_status.starts_with("Not saved")) Shown else Hidden))],
-						},
-					),
-					Toolbar.button(state, { id: "download", label: "Download a copy" }),
-					Toolbar.button(state, { id: "share", label: "Export & share…" }),
-					Toolbar.choice_group({
-						id: "format",
-						label: "File format",
-						options: [
-							Toolbar.choice(
-								state,
-								{
-									group: Format,
-									value: "roc",
-									label: "Roc",
-								},
-							),
-							Toolbar.choice(
-								state,
-								{
-									group: Format,
-									value: "markdown",
-									label: "Markdown",
-								},
-							),
-						],
-					}),
-					Toolbar.divider({}),
-					Toolbar.button(state, { id: "attachments", label: "Attachments…" }),
-					Toolbar.button(state, { id: "project-files", label: "Project files…" }),
-					Toolbar.button(state, { id: "offline", label: "Offline & storage…" }),
-					Engine.element("p", [], [Engine.text("Drafts are saved in this browser. Save writes to your chosen file. Downloads are separate copies.")]),
+	file_menu : Workspace -> Html.Html(Msg)
+	file_menu = |w| menu(
+		w,
+		"document",
+		"File",
+		[
+			action_button({ id: "new", label: "New notebook" }),
+			action_button({ id: "open-local", label: "Open file…", attrs: [hidden(!w.can_open)] }),
+			label(
+				[class("file-label")],
+				[
+					text("Import a copy…"),
+					input([
+						id("open"),
+						disabled(panel(w).notebook.is_empty()),
+						type("file"),
+						accept(".roc,.md,.roclet.zip,.zip,text/plain,text/markdown,application/zip"),
+						aria("label", "Open Roclet notebook"),
+					]),
 				],
-			},
-		)
-	}
-
-	edit_menu : State -> Control
-	edit_menu = |state| Toolbar.menu(
-		state,
-		{
-			id: "edit",
-			label: "Edit",
-			controls: [
-				Toolbar.button(
-					state,
-					{
-						id: "undo",
-						label: "Undo",
-						keys: "⌘ / Ctrl Z",
-						attrs: [Html.disabled(state.signal().map(|current| !Toolbar.panel(current.workspace).can_undo))],
-					},
-				),
-				Toolbar.button(
-					state,
-					{
-						id: "redo",
-						label: "Redo",
-						keys: "⇧ ⌘ / Ctrl Z",
-						attrs: [Html.disabled(state.signal().map(|current| !Toolbar.panel(current.workspace).can_redo))],
-					},
-				),
-				Toolbar.divider({}),
-				Toolbar.button(
-					state,
-					{
-						id: "find",
-						label: "Find & replace",
-						keys: "⌘ / Ctrl F",
-					},
-				),
-			],
-		},
+			),
+			action_button({ id: "recent", label: "Open recent…" }),
+			action_button({ id: "open-gist", label: "Open GitHub Gist…" }),
+			action_button({ id: "rich-example", label: "Rich Outputs and Widgets example" }),
+			divider({}),
+			action_button({ id: "save", label: "Save", keys: "⌘ / Ctrl S" }),
+			action_button({ id: "save-as", label: "Save as…", keys: "⇧ ⌘ / Ctrl S", attrs: [hidden(!w.can_save_as)] }),
+			action_button({ id: "recovery-copy", label: "Save a recovery copy", attrs: [hidden(!panel(w).save_status.starts_with("Not saved"))] }),
+			action_button({ id: "download", label: "Download a copy" }),
+			action_button({ id: "share", label: "Export & share…" }),
+			choice_group(
+				"format",
+				"File format",
+				[
+					choice(w, Format, "roc", "Roc"),
+					choice(w, Format, "markdown", "Markdown"),
+				],
+			),
+			divider({}),
+			action_button({ id: "attachments", label: "Attachments…" }),
+			action_button({ id: "project-files", label: "Project files…" }),
+			action_button({ id: "offline", label: "Offline & storage…" }),
+			p([], [text("Drafts are saved in this browser. Save writes to your chosen file. Downloads are separate copies.")]),
+		],
 	)
 
-	insert_menu : State -> Control
-	insert_menu = |state| Toolbar.menu(
-		state,
-		{
-			id: "insert",
-			label: "Insert",
-			controls: [
-				Toolbar.button(state, { id: "insert-code", label: "Code cell" }),
-				Toolbar.button(state, { id: "insert-markdown", label: "Markdown cell" }),
-				Toolbar.divider({}),
-				Toolbar.choice(
-					state,
-					{
-						group: InsertCategory,
-						value: "widgets",
-						label: "Widget…",
-					},
-				),
-				Toolbar.choice(
-					state,
-					{
-						group: InsertCategory,
-						value: "charts",
-						label: "Chart…",
-					},
-				),
-				Toolbar.choice(
-					state,
-					{
-						group: InsertCategory,
-						value: "outputs",
-						label: "Rich output…",
-					},
-				),
-				Toolbar.choice(
-					state,
-					{
-						group: InsertCategory,
-						value: "code",
-						label: "Code snippet…",
-					},
-				),
-			],
-		},
+	edit_menu : Workspace -> Html.Html(Msg)
+	edit_menu = |w| menu(
+		w,
+		"edit",
+		"Edit",
+		[
+			action_button({ id: "undo", label: "Undo", keys: "⌘ / Ctrl Z", attrs: [disabled(!panel(w).can_undo)] }),
+			action_button({ id: "redo", label: "Redo", keys: "⇧ ⌘ / Ctrl Z", attrs: [disabled(!panel(w).can_redo)] }),
+			divider({}),
+			action_button({ id: "find", label: "Find & replace", keys: "⌘ / Ctrl F" }),
+		],
 	)
 
-	view_menu : State -> Control
-	view_menu = |state| {
-		workspace = state.signal().map(|current| current.workspace)
-		Toolbar.menu(
-			state,
-			{
-				id: "view",
-				label: "View",
-				controls: [
-					Toolbar.button(
-						state,
-						{
-							id: "notebook-view",
-							label: "Notebook view",
-							attrs: [Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(Toolbar.panel(w).mode == "notebook")))],
-						},
-					),
-					Toolbar.button(
-						state,
-						{
-							id: "source-view",
-							label: "Source view",
-							attrs: [Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(Toolbar.panel(w).mode == "source")))],
-						},
-					),
-					Toolbar.button(state, { id: "preview", label: "View runnable Roc" }),
-					Toolbar.divider({}),
-					Toolbar.button(
-						state,
-						{
-							id: "open-side",
-							label: "Open side by side…",
-							attrs: [Html.disabled(workspace.map(|w| w.count == 2))],
-						},
-					),
-					Toolbar.button(
-						state,
-						{
-							id: "close-side",
-							label: "Close side panel",
-							attrs: [Html.hidden_s(workspace.map(|w| if (w.count == 2) Shown else Hidden))],
-						},
-					),
-					Toolbar.button(
-						state,
-						{
-							id: "engine-details",
-							label: "Show engine details",
-							attrs: [Engine.attr_s("aria-pressed", workspace.map(|w| Toolbar.pressed(w.engine_details)))],
-						},
-					),
-					Toolbar.divider({}),
-					Toolbar.choice_group({
-						id: "theme",
-						label: "Theme",
-						options: [
-							Toolbar.choice(
-								state,
-								{
-									group: Theme,
-									value: "system",
-									label: "System",
-								},
-							),
-							Toolbar.choice(
-								state,
-								{
-									group: Theme,
-									value: "light",
-									label: "Light",
-								},
-							),
-							Toolbar.choice(
-								state,
-								{
-									group: Theme,
-									value: "dark",
-									label: "Dark",
-								},
-							),
-						],
-					}),
-				],
-			},
-		)
-	}
+	insert_menu : Workspace -> Html.Html(Msg)
+	insert_menu = |w| menu(
+		w,
+		"insert",
+		"Insert",
+		[
+			action_button({ id: "insert-code", label: "Code cell" }),
+			action_button({ id: "insert-markdown", label: "Markdown cell" }),
+			divider({}),
+			choice(w, InsertCategory, "widgets", "Widget…"),
+			choice(w, InsertCategory, "charts", "Chart…"),
+			choice(w, InsertCategory, "outputs", "Rich output…"),
+			choice(w, InsertCategory, "code", "Code snippet…"),
+		],
+	)
 
-	view : State -> Control
-	view = |state| {
-		logo : Html.Markup(Ctx)
-		logo = "<a class='logo' href='../?home=1' aria-label='Roclet home'><img src='./assets/roclet-logo.png' width='127' height='128' alt=''></a>"
-		brand : Html.Markup(Ctx)
-		brand = "<a class='brand' href='../?home=1'>Roclet</a>"
-		playground : Html.Markup(Ctx)
-		playground = "<a href='./formats.html'>Format playground ↗</a>"
-		Engine.element(
-			"header",
-			[Engine.class("document-bar")],
+	view_menu : Workspace -> Html.Html(Msg)
+	view_menu = |w| menu(
+		w,
+		"view",
+		"View",
+		[
+			action_button({ id: "notebook-view", label: "Notebook view", attrs: [aria("pressed", pressed(panel(w).mode == "notebook"))] }),
+			action_button({ id: "source-view", label: "Source view", attrs: [aria("pressed", pressed(panel(w).mode == "source"))] }),
+			action_button({ id: "preview", label: "View runnable Roc" }),
+			divider({}),
+			action_button({ id: "open-side", label: "Open side by side…", attrs: [disabled(w.count == 2)] }),
+			action_button({ id: "close-side", label: "Close side panel", attrs: [hidden(w.count != 2)] }),
+			action_button({ id: "engine-details", label: "Show engine details", attrs: [aria("pressed", pressed(w.engine_details))] }),
+			divider({}),
+			choice_group(
+				"theme",
+				"Theme",
+				[
+					choice(w, Theme, "system", "System"),
+					choice(w, Theme, "light", "Light"),
+					choice(w, Theme, "dark", "Dark"),
+				],
+			),
+		],
+	)
+
+	view : Model -> Html.Html(Msg)
+	view = |model| {
+		w = model.workspace
+		header(
+			[class("document-bar")],
 			[
-				logo.to_elem(),
-				brand.to_elem(),
-				Engine.element(
-					"nav",
-					[Engine.class("header-menus"), Engine.attr("aria-label", "Notebook menus")],
+				a([class("logo"), href("../?home=1"), aria("label", "Roclet home")], [img([src("./assets/roclet-logo.png"), width(127), height(128), alt("")])]),
+				a([class("brand"), href("../?home=1")], [text("Roclet")]),
+				nav(
+					[class("header-menus"), aria("label", "Notebook menus")],
 					[
-						Toolbar.file_menu(state),
-						Toolbar.edit_menu(state),
-						Toolbar.insert_menu(state),
-						Toolbar.view_menu(state),
-						Toolbar.menu(
-							state,
-							{
-								id: "help",
-								label: "Help",
-								controls: [
-									Toolbar.button(
-										state,
-										{
-											id: "shortcuts",
-											label: "Keyboard shortcuts",
-											keys: "?",
-										},
-									),
-									playground.to_elem(),
-								],
-							},
+						file_menu(w),
+						edit_menu(w),
+						insert_menu(w),
+						view_menu(w),
+						menu(
+							w,
+							"help",
+							"Help",
+							[
+								action_button({ id: "shortcuts", label: "Keyboard shortcuts", keys: "?" }),
+								a([href("./formats.html")], [text("Format playground ↗")]),
+							],
 						),
 					],
 				),
-			].concat(Toolbar.effects(state)),
+			],
 		)
 	}
 }

@@ -25,10 +25,11 @@ compiler reads `import Notebook.Draft` as a type import from `Notebook.roc`.
 | [files](../../web/files) | Local projects, attachments, imports, exports and Gists | Files, Attachments, Routes |
 | [storage](../../web/storage) | Draft persistence, offline installation and recovery | Draft |
 | [rendering](../../web/rendering) | Markdown, math, charts and interactive outputs | Inputs |
-| [ports](../../web/ports) | Signals ports, document handles and calls into editor Wasm | Home, Toolbar, Document, notebook |
+| [ports](../../web/ports) | Joy effects/subscriptions, document handles and calls into editor Wasm | Home, Toolbar, Document, notebook |
 | [shared](../../web/shared) | Stable ordering used across features | |
 
-`zig build package` generates `web/signals.mjs` and `web/offline-worker.mjs`.
+`zig build site` generates `web/joy-runtime.mjs` (the minified Joy runtime plus
+clipboard and DOM features) and `zig build package` generates `web/offline-worker.mjs`.
 The worker stays at the root of `web/` so its scope still covers every page
 under that directory. Its implementation lives in [storage](../../web/storage/offline-runtime.mjs).
 

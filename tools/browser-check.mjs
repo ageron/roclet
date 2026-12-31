@@ -34,7 +34,7 @@ const server=createServer(async(req,res)=>{
     if(!requested.startsWith(sitePrefix)) {res.writeHead(404);res.end();return;}
     const pathname='/'+requested.slice(sitePrefix.length);
     const relative=decodeURIComponent(pathname==='/'?'/index.html':pathname);
-    const signals=relative==='/index.html'||relative.startsWith('/assets/');
+    const signals=relative==='/index.html';
     const editorAsset=args.includes('--editor-assets') && ['/web/editor.wasm','/web/studio.wasm'].includes(relative);
     const editorHome=signals && args.includes('--editor-home');
     const modulePath=/^\/web\/(?!vendor\/|assets\/)(?:[\w-]+\/)?([\w-]+\.mjs)$/.exec(relative);

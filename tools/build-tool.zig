@@ -113,6 +113,24 @@ fn check(gpa: Allocator, io: std.Io, root: []const u8) !void {
         if (!std.mem.eql(u8, entry.value_ptr.object.get("sha256").?.string, &(try artifactHash(io, file)).sha256)) return error.ArtifactHashMismatch;
     }
 }
+fn rocCacheDir(gpa: Allocator, init: std.process.Init) ![]const u8 {
+    if (init.environ_map.get("XDG_CACHE_HOME")) |dir| if (dir.len > 0) return std.fs.path.join(gpa, &.{ dir, "roc/packages" });
+    if (init.environ_map.get("LOCALAPPDATA")) |dir| if (dir.len > 0) return std.fs.path.join(gpa, &.{ dir, "roc/packages" });
+    const home = init.environ_map.get("HOME") orelse return error.MissingHomeDirectory;
+    return std.fs.path.join(gpa, &.{ home, ".cache/roc/packages" });
+}
+
+fn joyBundleHash(main_roc: []const u8) ![]const u8 {
+    const marker = "pf: platform \"";
+    const start = (std.mem.find(u8, main_roc, marker) orelse return error.MissingJoyPlatform) + marker.len;
+    const end = std.mem.findScalarPos(u8, main_roc, start, '"') orelse return error.MissingJoyPlatform;
+    const url = main_roc[start..end];
+    const slash = (std.mem.findScalarLast(u8, url, '/') orelse return error.InvalidJoyPlatformUrl) + 1;
+    const file = url[slash..];
+    if (!std.mem.endsWith(u8, file, ".tar.zst")) return error.InvalidJoyPlatformUrl;
+    return file[0 .. file.len - ".tar.zst".len];
+}
+
 fn buildSite(init: std.process.Init, root: []const u8, compiler: []const u8) !void {
     const gpa = init.arena.allocator();
     const roc = try std.Io.Dir.cwd().realPathFileAlloc(init.io, compiler, gpa);
@@ -123,36 +141,66 @@ fn buildSite(init: std.process.Init, root: []const u8, compiler: []const u8) !vo
     else
         bin;
     try init.environ_map.put("PATH", search);
-    const hashDir = @import("site-assets.zig").hashDir;
     const io = init.io;
-    const home = try path(gpa, root, "site");
-    const prerender = &[_][]const u8{ roc, "signals.roc", "build" };
-    try runSiteCompiler(init, home, prerender);
-    const assets = try hashDir(gpa, io, home);
-    const runtime = try std.fmt.allocPrint(gpa, "export {{mountRocEngineApp}} from '../assets/{s}/runtime.mjs';\n", .{assets});
-    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/signals.mjs"), .data = runtime });
+    const site = try path(gpa, root, "site");
 
-    // Give the Signals prerenderer its own main.roc and index.html for
-    // the guide. Keep its build receipt when relocating the module.
-    const guide = try path(gpa, root, ".zig-cache/roclet-guide");
-    try cwd.createDirPath(io, guide);
-    inline for (.{ "signals.roc", "guide.roc", "guide.html", "Install.roc" }, .{ "signals.roc", "main.roc", "index.html", "Install.roc" }) |src, dest| {
-        try cwd.copyFile(try path(gpa, home, src), cwd, try path(gpa, guide, dest), io, .{});
+    // Compile all four Joy pages. Roc downloads and verifies the pinned Joy
+    // and joy-html bundles on the first build.
+    inline for (.{ "main", "guide", "studio-main", "playground" }, .{ "home", "guide", "studio", "playground" }) |src, dest| {
+        try runSiteCompiler(init, site, &.{ roc, "build", "--target=wasm32", "--opt=size", src ++ ".roc", "--output=../web/" ++ dest ++ ".wasm" });
     }
-    try runSiteCompiler(init, guide, prerender);
-    const guide_assets = try hashDir(gpa, io, guide);
-    const wasm = try std.fmt.allocPrint(gpa, "assets/{s}/app.wasm", .{guide_assets});
-    const dist = try path(gpa, guide, "dist");
-    const html = try read(gpa, io, try path(gpa, dist, "index.html"));
-    if (std.mem.count(u8, html, wasm) != 1) return error.MissingGuideReceipt;
-    const relocated = try std.mem.replaceOwned(u8, gpa, html, wasm, "guide.wasm");
-    try cwd.copyFile(try path(gpa, dist, wasm), cwd, try path(gpa, root, "web/guide.wasm"), io, .{});
-    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/install.html"), .data = relocated });
 
-    // The editor and playground need live browser resources at startup.
-    inline for (.{ "studio-main", "playground" }, .{ "studio", "playground" }) |src, dest| {
-        try runSiteCompiler(init, home, &.{ roc, "build", "--target=wasm32", "--opt=size", src ++ ".roc", "--output=../web/" ++ dest ++ ".wasm" });
+    // Build web/joy-runtime.mjs from the pinned Joy bundle's minified runtime
+    // plus the clipboard and DOM feature modules used by the site apps.
+    const bundle_hash = try joyBundleHash(try read(gpa, io, try path(gpa, site, "main.roc")));
+    const cache = try rocCacheDir(gpa, init);
+    const bundle_dir = try std.fs.path.join(gpa, &.{ cache, bundle_hash });
+    const core_js = try read(gpa, io, try std.fs.path.join(gpa, &.{ bundle_dir, "www/min/runtime.js" }));
+    const clipboard_js = try read(gpa, io, try std.fs.path.join(gpa, &.{ bundle_dir, "www/min/features/clipboard.js" }));
+    const dom_js = try read(gpa, io, try std.fs.path.join(gpa, &.{ bundle_dir, "www/min/features/dom.js" }));
+    const runtime_js = try std.mem.concat(gpa, u8, &.{ core_js, "\n", clipboard_js, "\n", dom_js, "\n" });
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/joy-runtime.mjs"), .data = runtime_js });
+
+    // Prerender Home and Install using Joy's pure modules + joy-html Html.render
+    // so both pages are readable before WebAssembly loads and hydrate cleanly.
+    const prerender = try path(gpa, root, ".zig-cache/roclet-prerender");
+    const pf_dir = try std.fs.path.join(gpa, &.{ prerender, "platform" });
+    try cwd.createDirPath(io, pf_dir);
+    inline for (.{ "Clipboard", "Console", "DOM", "Effect", "Http", "Keyboard", "Lazy", "Media", "Navigation", "Port", "Sub", "Test", "Time", "WebCrypto", "Wire" }) |mod| {
+        try cwd.copyFile(try std.fs.path.join(gpa, &.{ bundle_dir, mod ++ ".roc" }), cwd, try std.fs.path.join(gpa, &.{ pf_dir, mod ++ ".roc" }), io, .{});
     }
+    const pf_main = try read(gpa, io, try std.fs.path.join(gpa, &.{ bundle_dir, "main.roc" }));
+    const html_key = "html: \"";
+    const html_start = (std.mem.find(u8, pf_main, html_key) orelse return error.MissingJoyHtmlPin) + html_key.len;
+    const html_end = std.mem.findScalarPos(u8, pf_main, html_start, '"') orelse return error.MissingJoyHtmlPin;
+    const html_url = pf_main[html_start..html_end];
+    const pkg_header = try std.fmt.allocPrint(gpa, "package [Clipboard, Console, DOM, Effect, Http, Keyboard, Lazy, Media, Navigation, Port, Sub, Test, Time, WebCrypto, Wire] {{ html: \"{s}\" }}\n", .{html_url});
+    try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(gpa, &.{ pf_dir, "main.roc" }), .data = pkg_header });
+    inline for (.{ "prerender.roc", "Home.roc", "Install.roc", "Landing.roc", "Routes.roc" }) |file| {
+        try cwd.copyFile(try path(gpa, site, file), cwd, try std.fs.path.join(gpa, &.{ prerender, file }), io, .{});
+    }
+    const exe_path = try std.fs.path.join(gpa, &.{ prerender, "prerender" });
+    const output_flag = try std.fmt.allocPrint(gpa, "--output={s}", .{exe_path});
+    try runSiteCompiler(init, prerender, &.{ roc, "build", "--opt=dev", "prerender.roc", output_flag });
+    const result = try std.process.run(gpa, io, .{ .argv = &.{exe_path} });
+    if (result.term != .exited or result.term.exited != 0) return error.PrerenderFailed;
+    const rendered = std.mem.trimEnd(u8, result.stdout, "\r\n");
+    const split = "<!--ROCLET_PRERENDER_SPLIT-->";
+    const split_at = std.mem.find(u8, rendered, split) orelse return error.InvalidPrerenderOutput;
+    const home_html = rendered[0..split_at];
+    const install_html = rendered[split_at + split.len ..];
+
+    const marker = "<!--ROCLET_PRERENDER-->";
+    const home_template = try read(gpa, io, try path(gpa, site, "index.html"));
+    if (std.mem.count(u8, home_template, marker) != 1) return error.MissingPrerenderMarker;
+    const home_page = try std.mem.replaceOwned(u8, gpa, home_template, marker, home_html);
+    try cwd.createDirPath(io, try path(gpa, site, "dist"));
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, site, "dist/index.html"), .data = home_page });
+
+    const guide_template = try read(gpa, io, try path(gpa, site, "guide.html"));
+    if (std.mem.count(u8, guide_template, marker) != 1) return error.MissingPrerenderMarker;
+    const guide_page = try std.mem.replaceOwned(u8, gpa, guide_template, marker, install_html);
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/install.html"), .data = guide_page });
 }
 
 fn runSiteCompiler(init: std.process.Init, dir: []const u8, argv: []const []const u8) !void {
@@ -163,7 +211,7 @@ fn runSiteCompiler(init: std.process.Init, dir: []const u8, argv: []const []cons
     });
     const term = try child.wait(init.io);
     // Roc exits with 2 after a successful run with compiler warnings.
-    if (term != .exited or (term.exited != 0 and term.exited != 2)) return error.SignalsBuildFailed;
+    if (term != .exited or (term.exited != 0 and term.exited != 2)) return error.JoyBuildFailed;
 }
 
 pub fn main(init: std.process.Init) !void {

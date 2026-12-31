@@ -113,8 +113,8 @@ fn serveOne(io: std.Io, context: *Context, stream: std.Io.net.Stream) !void {
     const file = try std.fs.path.join(gpa, &.{ context.root, relative });
     const cwd = std.Io.Dir.cwd();
     const actual = cwd.realPathFileAlloc(io, file, gpa) catch found: {
-        // A source checkout serves the generated homepage from the Signals build.
-        if (std.mem.eql(u8, relative, "index.html") or std.mem.startsWith(u8, relative, "assets/")) {
+        // A source checkout serves the generated homepage from the Joy build.
+        if (std.mem.eql(u8, relative, "index.html")) {
             const generated = try std.fs.path.join(gpa, &.{ context.root, "site", "dist", relative });
             if (cwd.realPathFileAlloc(io, generated, gpa)) |path| break :found path else |_| {}
         }

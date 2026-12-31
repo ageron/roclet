@@ -1,13 +1,22 @@
-import pf.Engine
 import Workbench
-import pf.Html
+import html.Html exposing [button, div, main, span, text]
+import html.Attribute as Attr exposing [aria, class, data, hidden, id, role, tabindex]
+import html.Event
+import pf.Effect
+import pf.Sub
 import Toolbar
 import Dialogs
 
-## Tabs and menus observe the same panel facts in a single Signals state.
+## Tabs and menus observe the same panel facts in a single Joy model.
 Studio := [].{
-	State : Toolbar.State
-	Ctx : Toolbar.Ctx
+	Model : Toolbar.Model
+	Msg : Toolbar.Msg
+
+	init : Str -> (Model, List(Effect(Msg)))
+	init = |_| (Toolbar.initial, [])
+
+	subscriptions : Model -> List(Sub(Msg))
+	subscriptions = Toolbar.subscriptions
 
 	summary : Toolbar.Panel -> { title : Str, status : Str, label : Str }
 	summary = |p| {
@@ -29,7 +38,7 @@ Studio := [].{
 		Right => "right"
 	}
 
-	select : Toolbar.Model, Slot -> Toolbar.Model
+	select : Model, Slot -> (Model, List(Effect(Msg)))
 	select = |model, slot| Toolbar.dispatch(model, { id: "activate", value: slot_name(slot) })
 
 	destination : Slot, Str -> Slot
@@ -40,66 +49,71 @@ Studio := [].{
 		_ => slot
 	}
 
-	tab : State, Slot -> Engine.Elem(Ctx)
-	tab = |state, side| {
+	update : Model, Msg -> (Model, List(Effect(Msg)))
+	update = |model, msg| match msg {
+		WorkspaceUpdated(Ok(workspace)) => ({ workspace: workspace }, [])
+		WorkspaceUpdated(Err(_)) => (model, [])
+		Trigger(action) => Toolbar.dispatch(model, action)
+		TabKey(side, event) => {
+			if event.ctrl or event.alt or event.meta or event.shift {
+				return (model, [])
+			}
+			select(model, destination(side, event.key))
+		}
+	}
+
+	tab : Model, Slot -> Html.Html(Msg)
+	tab = |model, side| {
 		slot = slot_name(side)
-		model = state.signal()
-		facts = model.map(|m| Studio.summary(if (side == Left) m.workspace.left else m.workspace.right))
-		selected = model.map(|m| m.workspace.active == slot)
-		name = facts.map(|t| if (t.label.is_empty()) t.title else "${t.title}, ${t.label}")
-		keys = Engine.Keymap.prevent(["Home", "End", "ArrowLeft", "ArrowRight"].map(Engine.Chord.plain))
-		Engine.element(
-			"button",
+		facts = summary(if (side == Left) model.workspace.left else model.workspace.right)
+		selected = model.workspace.active == slot
+		name = if (facts.label.is_empty()) facts.title else "${facts.title}, ${facts.label}"
+		button(
 			[
-				Engine.attr("id", "${slot}-tab"),
-				Engine.attr("role", "tab"),
-				Engine.attr("data-slot", slot),
-				Engine.attr("aria-controls", "${slot}-panel"),
-				Engine.attr_s("aria-selected", selected.map(|active| if (active) "true" else "false")),
-				Engine.attr_s("tabindex", selected.map(|active| if (active) "0" else "-1")),
-				Engine.attr_s("aria-label", name),
-				Engine.attr_s("title", name),
-				Engine.on_click(state.update(|m| Studio.select(m, side))),
-				Engine.on_key({ keymap: Engine.const(keys) }, state.set_value(|m, key| Studio.select(m, Studio.destination(side, key.key)))),
+				id("${slot}-tab"),
+				role("tab"),
+				data("slot", slot),
+				aria("controls", "${slot}-panel"),
+				aria("selected", if (selected) "true" else "false"),
+				tabindex(if (selected) 0 else -1),
+				aria("label", name),
+				Attr.title(name),
+				Event.on_click(Trigger({ id: "activate", value: slot })),
+				Attr.on_key("keydown", ["Home", "End", "ArrowLeft", "ArrowRight"], |event| TabKey(side, event)).prevent_default(),
 			],
 			[
-				Engine.element("span", [Engine.class("tab-dot"), Engine.attr("aria-hidden", "true"), Engine.attr_s("data-state", facts.map(|t| t.status))], []),
-				Engine.element("span", [Engine.class("tab-title")], [Engine.text_s(facts.map(|t| t.title))]),
+				span([class("tab-dot"), aria("hidden", "true"), data("state", facts.status)], []),
+				span([class("tab-title")], [text(facts.title)]),
 			],
 		)
 	}
 
-	view : State -> Engine.Elem(Ctx)
-	view = |state| {
-		model = state.signal()
-		mode = model.map(
-			|m| match Workbench.layout(m.workspace.count, m.workspace.narrow) {
-				Single => "single"
-				Tabs => "tabs"
-				Columns => "columns"
-			},
-		)
-		Html.div(
-			"studio-body",
+	body : Model -> Html.Html(Msg)
+	body = |model| {
+		mode = match Workbench.layout(model.workspace.count, model.workspace.narrow) {
+			Single => "single"
+			Tabs => "tabs"
+			Columns => "columns"
+		}
+		div(
+			[class("studio-body")],
 			[
-				Engine.element(
-					"div",
+				div(
 					[
-						Engine.class("panel-tabs"),
-						Engine.attr("id", "panel-tabs"),
-						Engine.attr("role", "tablist"),
-						Engine.attr("aria-label", "Open notebooks"),
-						Html.hidden_s(mode.map(|layout| if (layout == "tabs") Shown else Hidden)),
+						class("panel-tabs"),
+						id("panel-tabs"),
+						role("tablist"),
+						aria("label", "Open notebooks"),
+						hidden(mode != "tabs"),
 					],
-					[Studio.tab(state, Left), Studio.tab(state, Right)],
+					[tab(model, Left), tab(model, Right)],
 				),
-				Engine.element(
-					"main",
+				main(
 					[
-						Engine.class("workbench"),
-						Engine.attr("id", "workbench"),
-						Engine.attr_s("data-panels", mode.map(|layout| if (layout == "single") "1" else "2")),
-						Engine.attr_s("data-layout", mode),
+						class("workbench"),
+						id("workbench"),
+						data("panels", if (mode == "single") "1" else "2"),
+						data("layout", mode),
 					],
 					[],
 				),
@@ -107,13 +121,8 @@ Studio := [].{
 		)
 	}
 
-	program : Engine.Program({})
-	program = Engine.program(
-		|| Engine.state(
-			Toolbar.initial,
-			|state| Html.div("studio", [Toolbar.view(state), Studio.view(state), Dialogs.view({})]),
-		),
-	).with_ports(Toolbar.registrations)
+	view : Model -> Html.Html(Msg)
+	view = |model| div([class("studio")], [Toolbar.view(model), body(model), Dialogs.view({})])
 }
 
 ## Both horizontal arrows move to the other tab in a two-panel layout.
@@ -125,7 +134,7 @@ expect Studio.destination(Left, "Enter") == Left
 ## A failed save outranks activity, which outranks diagnostics.
 expect {
 	panel = { ..Toolbar.empty, title: "Draft", status: "Needs attention · 1 failed test", save_status: "Saved in this browser" }
-	running = { ..panel, busy: True }
+	running = { ..panel, busy: Bool.True }
 	Studio.summary(panel) == { title: "Draft", status: "attention", label: "needs attention" } and
 		Studio.summary(running) == { title: "Draft", status: "running", label: "running" } and
 			Studio.summary({ ..running, save_status: "Not saved: quota. Download a copy." }) == { title: "Draft", status: "unsaved", label: "not saved" }
@@ -136,5 +145,5 @@ expect {
 	panel = { ..Toolbar.empty, status: "Waiting for package…" }
 	Studio.summary(panel).status == "idle" and
 		Studio.summary({ ..panel, status: "Current · 2 results" }).status == "idle" and
-			Studio.summary({ ..panel, status: "Ready", busy: True }).status == "running"
+			Studio.summary({ ..panel, status: "Ready", busy: Bool.True }).status == "running"
 }

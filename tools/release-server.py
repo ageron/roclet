@@ -21,7 +21,7 @@ def package(site, binary, platform, version, output):
                     raise ValueError(f'Invalid site archive path: {name}')
             archive.extractall(root)
         for required in (
-            'index.html', 'web/signals.mjs', 'web/files/open-notebook.mjs',
+            'index.html', 'web/joy-runtime.mjs', 'web/home.wasm', 'web/ports/home-ports.mjs', 'web/files/open-notebook.mjs',
             'web/install.html', 'web/guide.mjs', 'web/guide.wasm',
             'web/formats.html', 'web/formats.mjs', 'web/playground.wasm',
             'web/edit.html', 'web/edit.mjs', 'web/ports/toolbar-ports.mjs', 'web/studio.wasm',

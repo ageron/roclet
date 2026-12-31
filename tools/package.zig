@@ -87,13 +87,11 @@ fn archive(gpa: std.mem.Allocator, files: []const File) ![]const u8 {
     try out.writer.writeAll(&end);
     return out.toOwnedSlice();
 }
-/// The Signals build publishes one complete, content-addressed asset set.
+/// The Joy build publishes the prerendered homepage as index.html.
 fn siteAssets(gpa: std.mem.Allocator, io: std.Io, root: []const u8, paths: *std.ArrayList([]const u8)) !void {
-    const hash_dir = try @import("site-assets.zig").hashDir(gpa, io, try std.fs.path.join(gpa, &.{ root, "site" }));
+    _ = io;
+    _ = root;
     try paths.append(gpa, "index.html");
-    for ([_][]const u8{ "app.wasm", "environment.mjs", "file-service.mjs", "handoffs.mjs", "runtime.mjs", "startup.mjs", "worker.mjs" }) |name| {
-        try paths.append(gpa, try std.fmt.allocPrint(gpa, "assets/{s}/{s}", .{ hash_dir, name }));
-    }
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -161,7 +159,9 @@ pub fn main(init: std.process.Init) !void {
         "web/guide.mjs",
         "web/guide.wasm",
         "web/home.css",
+        "web/home.wasm",
         "web/install.html",
+        "web/joy-runtime.mjs",
         "web/notebook/edit-cells.mjs",
         "web/notebook/edit-model.mjs",
         "web/notebook/input-values.mjs",
@@ -187,7 +187,6 @@ pub fn main(init: std.process.Init) !void {
         "web/rendering/plotly-view.mjs",
         "web/rendering/widget-bridge.mjs",
         "web/shared/ordering.mjs",
-        "web/signals.mjs",
         "web/storage/edit-store.mjs",
         "web/storage/offline-cache.mjs",
         "web/storage/offline-runtime.mjs",
@@ -226,7 +225,7 @@ pub fn main(init: std.process.Init) !void {
     var assets: std.ArrayList(Asset) = .empty;
     var files: std.ArrayList(File) = .empty;
     for (paths.items) |path| {
-        const generated = std.mem.eql(u8, path, "index.html") or std.mem.startsWith(u8, path, "assets/");
+        const generated = std.mem.eql(u8, path, "index.html");
         const source = if (generated) try std.fs.path.join(a, &.{ "site/dist", path }) else path;
         const data = try read(a, io, root, source);
         try files.append(a, .{ .path = path, .data = data });

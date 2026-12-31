@@ -258,11 +258,12 @@ Open <http://127.0.0.1:4173/web/edit.html>. To choose another port:
 zig build serve -- 4174
 ```
 
-Run `zig build site` to compile all four roc-signals pages with the pinned compiler.
-The homepage and guide are prerendered. Both retain links and instructions while
-WebAssembly loads. The editor and playground mount in the browser.
+Run `zig build site` to compile all four Joy pages with the pinned compiler.
+The homepage and guide are prerendered with `joy-html` and hydrated in the
+browser. Both retain links and instructions while WebAssembly loads. The editor
+and playground mount in the browser.
 
-| URL | Signals entry point | Page module |
+| URL | Joy entry point | Page module |
 | --- | --- | --- |
 | `/` | `site/main.roc` | `Home` |
 | `/web/edit.html` | `site/studio-main.roc` | `Studio`, `Toolbar`, `Dialogs` |
@@ -368,14 +369,15 @@ the four page entry points and `site/notebook.roc`. Put a small `expect`
 with a `##` description next to the rule it checks. Use the roc-star suites
 in `tests/home` for event sequences, generated inputs and scaling checks.
 
-The runner stages the pure modules from the resolved roc-signals release
-so roc-star 0.9.0 drives the same `Home.program` and `Studio.program` as
-the browser. When updating Signals, match the engine URL in
-`tests/home/main.roc` to the platform's engine.
+The runner stages Joy's pure modules from the resolved Joy 0.36.0-rc.1 release
+so roc-star 0.12.1 drives the same `Home`, `Studio` and `Formats` TEA modules
+as the browser, inspecting `Html(msg)` trees with `joy-html`'s `Query` module.
+When updating Joy, match the `joy-html` URL in `tests/home/main.roc` and
+`site/prerender.roc` to the platform's `html` dependency.
 
-The editor tests dispatch menu events through Signals, including repeated
-commands, disabled controls and format changes. The playground tests cover
-exact format round trips, editing after conversion, preview and downloads.
+The editor tests dispatch menu events through `Studio.update`, including
+repeated commands, disabled controls and format changes. The playground tests
+cover exact format round trips, editing after conversion, preview and downloads.
 Tests of the synchronous modules used by `site/notebook.roc` model
 CodeMirror cursor motion, selection, shortcuts and suggestions, notebook
 history, clipboard operations, generated cells, attachments, side-by-side

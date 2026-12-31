@@ -18,13 +18,13 @@ artifacts/
 # CI compiled engine cache
 .engine-cache/
 
-# Signals site build
-/site/.signals/
+# Joy site build
 /site/dist/
 /site/platform/targets/
 /web/editor.wasm
 /web/install.html
+/web/home.wasm
 /web/guide.wasm
-/web/signals.mjs
+/web/joy-runtime.mjs
 /web/studio.wasm
 /web/playground.wasm

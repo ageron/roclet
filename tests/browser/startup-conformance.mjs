@@ -135,7 +135,7 @@ try {
   assert(brokenStudio.hidden());
   assert.match(brokenStudio.document.getElementById('startup-message').textContent,/studio\.wasm.*404/);
   assert(!brokenStudio.document.getElementById('startup-actions').hidden);brokenStudio.cleanup();
-  report('a missing Signals module keeps the notebook inert and exposes the recovery actions');
+  report('a missing Joy module keeps the notebook inert and exposes the recovery actions');
 
   const brokenCompiler=await fixture();
   const original=brokenCompiler.window.fetch.bind(brokenCompiler.window);

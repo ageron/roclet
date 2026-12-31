@@ -1,5 +1,5 @@
 // One coherent observation for the tabs and toolbar. No source, attachments
-// or history contents cross this port. User commands stay synchronous for
+// or history contents cross this boundary. User commands stay synchronous for
 // clipboard and picker activation.
 export const toolbarActions = Object.create(null);
 let previous, send, binding = 0;
@@ -51,7 +51,22 @@ export function publishToolbar(bench, {engineDetails, serverProject, changingFor
     can_save_as:!!(serverProject || window.showSaveFilePicker),
   });
 }
-export default {
+
+function writePanel(w, p) {
+  return w.str(p.notebook).str(p.title).str(p.status).str(p.save_status)
+    .bool(p.busy).str(p.format).str(p.mode).bool(p.can_undo).bool(p.can_redo);
+}
+
+function encodeWorkspace(ws, WireWriter) {
+  const w = new WireWriter().str(ws.binding);
+  writePanel(w, ws.left);
+  writePanel(w, ws.right);
+  return w.str(ws.active).u32(ws.count).bool(ws.narrow)
+    .bool(ws.engine_details).bool(ws.changing_format).str(ws.theme)
+    .bool(ws.can_open).bool(ws.can_save_as);
+}
+
+const ports = {
   'roclet/studio/workspace': {
     subscribe: (_, {emit}) => {
       send=emit;
@@ -70,7 +85,7 @@ export default {
     command: ({id,value,slot,notebook,binding}) => {
       // A delayed DOM event for a replaced tab must never edit its new owner.
       if (!send || !previous || binding!==previous.binding || slot!==previous.active || notebook!==previous[slot].notebook) return;
-      // The Signals observation can lag a tab switch, startup or disposal.
+      // The Joy observation can lag a tab switch, startup or disposal.
       // Only the live writer may launch work (including native pickers).
       if (!workspace || workspace.holdScheduling || workspace.disposed || !sameBinding(workspace)) return;
       if (workspace.active.notebook.pendingInput && id !== 'activate') return;
@@ -78,3 +93,20 @@ export default {
     },
   },
 };
+
+export async function mountStudio({ root, wasmUrl }) {
+  const { defineEffect, defineSubscription, mount, WireWriter } = await import('../joy-runtime.mjs');
+  defineSubscription('roclet/studio/workspace', (_args, _host, emit) =>
+    ports['roclet/studio/workspace'].subscribe({}, { emit: state => emit(encodeWorkspace(state, WireWriter)) }));
+  defineEffect('roclet/studio/command', args => {
+    const id = args.str();
+    const value = args.str();
+    const slot = args.str();
+    const notebook = args.str();
+    const bindingId = args.str();
+    ports['roclet/studio/command'].command({ id, value, slot, notebook, binding: bindingId });
+  });
+  return mount({ wasm: wasmUrl, root, flags: '' });
+}
+
+export default ports;

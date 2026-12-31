@@ -115,7 +115,7 @@ try {
     assert.equal($('panel-tabs').querySelectorAll('[role=tab]').length, 2);
     assert.equal(['left','right'].filter(slot=>visible(root(slot))).length, 1);
     $('left-tab').click();
-    await until(()=>bench.active === bench.left && $('left-tab').tabIndex === 0, 'Signals tab click');
+    await until(()=>bench.active === bench.left && $('left-tab').tabIndex === 0, 'Joy tab click');
     for (const [key, slot] of [['End','right'], ['ArrowRight','left'], ['ArrowLeft','right'], ['Home','left']]) {
       const event = new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true});
       document.activeElement.dispatchEvent(event);
@@ -125,7 +125,7 @@ try {
       assert(bench.active === bench.panel(slot) && visible(root(slot)));
       assert.equal(tab.getAttribute('aria-controls'), root(slot).id);
     }
-    report('Signals tabs activate on click, wrap on arrows, and keep focus and the selected notebook together');
+    report('Joy tabs activate on click, wrap on arrows, and keep focus and the selected notebook together');
   } else {
     assert($('panel-tabs').hidden, 'Tabs shown in the columns layout');
     assert(root('left').getBoundingClientRect().right <= root('right').getBoundingClientRect().left + 1, 'Panels are not side by side');
@@ -196,7 +196,7 @@ try {
   report('D6 dbg and expect results appear only in their own panel and cell; every event is attributed');
 
   assert.equal(compiles, 1, `Expected one compilation, saw ${compiles}`);
-  assert.equal(studioCompiles, 1, 'Both panels must share one Signals application');
+  assert.equal(studioCompiles, 1, 'Both panels must share one Joy application');
   report('D10 both notebook workers and the highlighter share one compiled module');
 
   await L().run(); await R().run();
@@ -331,7 +331,7 @@ try {
   await bench.close('right');
   assert.equal(closingSession.worker, null); assert.equal(bench.panels.length, 1);
   assert.equal(document.querySelectorAll('.notebook-panel').length, 1);
-  await until(()=>$('workbench').dataset.panels === '1', 'single-panel Signals layout');
+  await until(()=>$('workbench').dataset.panels === '1', 'single-panel Joy layout');
   assert.equal($('workbench').dataset.layout, 'single');
   assert($('panel-tabs').hidden);
   assert(!document.getElementById('right-title') && $('title') && $('status') && $('notebook'), 'Legacy ids changed after closing');

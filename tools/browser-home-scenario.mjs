@@ -3,8 +3,8 @@ export default async function ({ evaluate, send }) {
     const html = await (await fetch(location.href)).text();
     const page = new DOMParser().parseFromString(html, 'text/html');
     const hero = page.querySelector('h1');
-    if (!hero?.textContent.includes('Reactive notebooks') || !page.querySelector('[data-roc-frame]')) {
-      throw new Error('Landing content and binding annotations must be present before JavaScript runs');
+    if (!hero?.textContent.includes('Reactive notebooks') || !page.querySelector('#open-notebook')) {
+      throw new Error('Landing content must be present before JavaScript runs');
     }
     const demo = page.querySelector('a[href$="example=reactivity"]');
     if (!demo || !(await fetch(new URL(demo.getAttribute('href'), location.href))).ok) {
@@ -15,7 +15,7 @@ export default async function ({ evaluate, send }) {
         if (document.querySelector('#recent-status')?.textContent.startsWith('No recent')) return;
         await new Promise(resolve => setTimeout(resolve, 20));
       }
-      throw new Error('Signals homepage did not mount');
+      throw new Error('Joy homepage did not mount');
     };
     await load();
   })()`);

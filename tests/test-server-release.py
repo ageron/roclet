@@ -1,7 +1,6 @@
 """Smoke-test the actual extracted release, from an unrelated working directory."""
 from pathlib import Path
 import socket
-import re
 import subprocess
 import sys
 import tempfile
@@ -42,7 +41,7 @@ def check(archive):
                         time.sleep(.1)
                 for path in (
                     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'install.sh', 'install.ps1',
-                    'web/signals.mjs', 'web/files/open-notebook.mjs',
+                    'web/joy-runtime.mjs', 'web/home.wasm', 'web/ports/home-ports.mjs', 'web/files/open-notebook.mjs',
                     'web/install.html', 'web/guide.mjs', 'web/guide.wasm',
                     'web/formats.html', 'web/formats.mjs', 'web/playground.wasm',
                     'web/edit.html', 'web/edit.mjs', 'web/ports/toolbar-ports.mjs', 'web/studio.wasm',
@@ -53,18 +52,9 @@ def check(archive):
                     with urllib.request.urlopen(request, timeout=10) as response:
                         assert response.read() == (root / path).read_bytes(), path
                 landing = (root / 'index.html').read_text(encoding='utf-8')
-                assert 'data-roc-frame' in landing
-                wasm = re.search(r'assets/([a-f0-9]{16})/app\.wasm\?roc-build=([a-f0-9]{16})', landing)
-                assert wasm and wasm[1] == wasm[2]
-                runtime = (root / 'web/signals.mjs').read_text(encoding='utf-8')
-                assert f'../assets/{wasm[1]}/runtime.mjs' in runtime
+                assert 'Reactive notebooks' in landing and 'web/home.wasm' in landing
                 guide = (root / 'web/install.html').read_text(encoding='utf-8')
-                assert 'data-roc-frame' in guide and re.search(r'guide\.wasm\?roc-build=[a-f0-9]{16}', guide)
-                for name in ('app.wasm', 'environment.mjs', 'file-service.mjs', 'handoffs.mjs', 'runtime.mjs', 'startup.mjs', 'worker.mjs'):
-                    path = f'assets/{wasm[1]}/{name}'
-                    request = urllib.request.Request(f'http://127.0.0.1:{port}/{path}', headers=headers)
-                    with urllib.request.urlopen(request, timeout=10) as response:
-                        assert response.read() == (root / path).read_bytes(), path
+                assert 'Install the Roclet server' in guide and 'data-wasm="guide.wasm"' in guide
                 print('Extracted server release serves all required assets.')
             finally:
                 process.terminate()

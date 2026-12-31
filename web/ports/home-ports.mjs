@@ -1,3 +1,4 @@
+import { defineEffect, defineSubscription, mount, WireWriter } from '../joy-runtime.mjs';
 import { byText } from '../shared/ordering.mjs';
 import { DraftStore } from '../storage/edit-store.mjs';
 import { serverProjectReady } from '../files/server-project.mjs';
@@ -17,65 +18,82 @@ const draftSummary = record => {
   };
 };
 
-export default {
-  'roclet/home/list-recents': {
-    call: async () => (await store.list())
+function writeList(writer, items, writeItem) {
+  writer.u32(items.length);
+  for (const item of items) writeItem(writer, item);
+  return writer;
+}
+
+export function registerHomeEffects() {
+  defineEffect('roclet/home/list_recents', async (_args, host) => {
+    const records = (await store.list())
       .filter(record => typeof record?.id === 'string' && typeof record.title === 'string')
-      .map(draftSummary),
-  },
-  'roclet/home/refresh': {
-    subscribe: (_, { emit }) => {
-      const refresh = () => emit({});
-      addEventListener('pageshow', refresh);
-      addEventListener('focus', refresh);
-      return () => {
-        removeEventListener('pageshow', refresh);
-        removeEventListener('focus', refresh);
-      };
-    },
-  },
-  'roclet/home/remove-recent': {
-    call: id => store.removeFromRecents(id),
-  },
-  'roclet/home/open-file': {
-    call: async file => {
-      // The event already captured the File. Reset the picker so the user
-      // can choose the same file again after a failed import.
-      document.getElementById('open-notebook').value = '';
-      try {
-        const { openNotebookFile } = await import('../files/open-notebook.mjs');
-        const id = await openNotebookFile(file, store, async () => {
-          const response = await fetch('artifacts/manifest.json');
-          if (!response.ok) throw new Error('Could not load Roclet’s compiler information. Please try again.');
-          return response.json();
-        });
-        return { Opened: id };
-      } catch (error) {
-        return { OpenFailed: error.message || 'Could not open this notebook.' };
-      }
-    },
-  },
-  'roclet/home/project': {
-    call: async () => {
-      const project = await serverProjectReady;
-      if (!project) return 'NoProject';
-      try {
-        const { paths } = await project.call('list');
-        return { ProjectFiles: {
-          root: project.config.root,
-          entries: byText(paths),
-          initial: project.config.initial ?? '',
-          home: new URL(location.href).searchParams.has('home'),
-        } };
-      } catch (error) {
-        return { ProjectFailed: error.message };
-      }
-    },
-  },
-  'roclet/home/navigate': {
-    command: ({ href, replace }) => {
-      if (replace) location.replace(href);
-      else location.assign(href);
-    },
-  },
-};
+      .map(draftSummary);
+    host.signal.throwIfAborted();
+    return writeList(new WireWriter(), records, (w, r) =>
+      w.str(r.id).str(r.title).bool(r.version_one).bool(r.has_cells).str(r.edited).str(r.date_time));
+  });
+
+  defineSubscription('roclet/home/refresh', (_args, _host, emit) => {
+    const refresh = () => emit(new WireWriter());
+    addEventListener('pageshow', refresh);
+    addEventListener('focus', refresh);
+    return () => {
+      removeEventListener('pageshow', refresh);
+      removeEventListener('focus', refresh);
+    };
+  });
+
+  defineEffect('roclet/home/remove_recent', async args => {
+    await store.removeFromRecents(args.str());
+    return new WireWriter();
+  });
+
+  defineEffect('roclet/home/open_file', async (args, host) => {
+    const fileId = args.u32();
+    const file = host.file(fileId);
+    // The event already captured the File. Reset the picker so the user
+    // can choose the same file again after a failed import.
+    document.getElementById('open-notebook').value = '';
+    try {
+      if (!file) throw new Error('Could not read the selected file.');
+      const { openNotebookFile } = await import('../files/open-notebook.mjs');
+      const id = await openNotebookFile(file, store, async () => {
+        const response = await fetch('artifacts/manifest.json');
+        if (!response.ok) throw new Error('Could not load Roclet’s compiler information. Please try again.');
+        return response.json();
+      });
+      return new WireWriter().u8(0).str(id);
+    } catch (error) {
+      return new WireWriter().u8(1).str(error?.message || 'Could not open this notebook.');
+    } finally {
+      host.releaseFile(fileId);
+    }
+  });
+
+  defineEffect('roclet/home/project', async () => {
+    const project = await serverProjectReady;
+    if (!project) return new WireWriter().u8(0);
+    try {
+      const { paths } = await project.call('list');
+      const entries = byText(paths);
+      const w = new WireWriter().u8(1).str(project.config.root);
+      writeList(w, entries, (out, path) => out.str(path));
+      return w.str(project.config.initial ?? '').bool(new URL(location.href).searchParams.has('home'));
+    } catch (error) {
+      return new WireWriter().u8(2).str(error.message);
+    }
+  });
+
+  defineEffect('roclet/home/navigate', args => {
+    const href = args.str();
+    const replace = args.bool();
+    if (replace) location.replace(href);
+    else location.assign(href);
+  });
+}
+
+export async function mountHome({ root, wasmUrl }) {
+  registerHomeEffects();
+  return mount({ wasm: wasmUrl, root, flags: '', hydrate: root.hasChildNodes() });
+}

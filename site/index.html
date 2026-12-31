@@ -12,11 +12,10 @@
 <link rel="stylesheet" href="web/home.css">
 </head>
 <body>
-<div id="app" data-roc-picture></div>
+<div id="app"><!--ROCLET_PRERENDER--></div>
 <p id="home-startup-error" class="quiet" role="status" hidden></p>
 <script type="module">
-  import { mountRocEngineApp } from "./runtime.mjs";
-  import ports from "./web/ports/home-ports.mjs";
+  import { mountHome } from "./web/ports/home-ports.mjs";
 
   const showError = () => {
     const message = document.getElementById("home-startup-error");
@@ -24,14 +23,12 @@
     message.hidden = false;
   };
   try {
-    await mountRocEngineApp({
-      wasmUrl: "app.wasm",
+    await mountHome({
+      wasmUrl: "web/home.wasm",
       root: document.getElementById("app"),
-      ports,
-      onFault: showError,
     });
-    // The prerendered picker can receive a file before Signals starts listening.
-    // The open-file port clears the input as soon as it handles a selection.
+    // The prerendered picker can receive a file before Joy starts listening.
+    // The open_file effect clears the input as soon as it handles a selection.
     const picker = document.getElementById("open-notebook");
     if (picker.files.length) picker.dispatchEvent(new Event("change", { bubbles: true }));
   } catch (error) {
