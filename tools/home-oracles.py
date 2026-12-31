@@ -1,4 +1,4 @@
-"""Drive the Signals site and synchronous editor with roc-star as the native host."""
+"""Drive the Joy site and synchronous editor with roc-star as the native host."""
 import argparse
 import json
 import os
@@ -42,28 +42,26 @@ def compile_roc(roc, cwd, *args):
 
 
 def build(roc, fuzz):
-    # Roc resolves and verifies the release (including its engine) before we
-    # expose its pure modules as a package. Only one platform can supply main.
+    # Roc resolves and verifies the pinned Joy and joy-html bundles before we
+    # expose Joy's pure modules as a source package for the native roc-star host.
     compile_roc(roc, site, "check", "main.roc")
     bundle = re.search(r'pf: platform ".*/([A-Za-z0-9]+)\.tar\.zst', (site / "main.roc").read_text())[1]
     cache = Path(os.environ.get("XDG_CACHE_HOME") or os.environ.get("LOCALAPPDATA") or Path.home() / ".cache")
     platform = cache / "roc" / "packages" / bundle
-    dependencies = re.search(r'packages (\{.*\})', (platform / "main.roc").read_text())[1]
-    engine = re.search(r'engine: "([^"]+)"', dependencies)[1]
-    if f'engine: "{engine}"' not in (root / "tests/home/main.roc").read_text():
-        raise ValueError("Update the oracle engine pin to match the Signals platform")
+    html_url = re.search(r'html: "([^"]+)"', (platform / "main.roc").read_text())[1]
+    if f'html: "{html_url}"' not in (root / "tests/home/main.roc").read_text():
+        raise ValueError("Update the oracle joy-html pin to match the Joy platform")
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as folder:
         src = Path(folder)
         pf = src / "platform"
         pf.mkdir()
-        shutil.copy(platform / "handoff-icon.png", pf)
         for module in platform.glob("*.roc"):
             if module.name != "main.roc":
                 shutil.copy(module, pf)
         (pf / "main.roc").write_text(
-            "package [Engine, Html, Web, Port, PortJson, ProgramCore, Dom, WebServiceWire] "
-            + dependencies + "\n")
+            "package [Clipboard, Console, DOM, Effect, Http, Keyboard, Lazy, Media, Navigation, Port, Sub, Test, Time, WebCrypto, Wire] "
+            + f'{{ html: "{html_url}" }}\n')
         for module in [*site.glob("[A-Z]*.roc"), *(root / "tests/home").glob("*.roc")]:
             shutil.copy(module, src)
         flags = ["--fuzz"] if fuzz else ["--debug"]

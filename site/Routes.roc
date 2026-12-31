@@ -4,7 +4,16 @@ Routes :: [].{
 	component : Str -> Str
 	component = |value| {
 		bytes = value.to_utf8()
-		var $encoded = List.with_capacity(bytes.len() * 3)
+		var $extra = 0.U64
+		for b in bytes {
+			if !is_plain(b) {
+				$extra = $extra + 2
+			}
+		}
+		if $extra == 0 {
+			return value
+		}
+		var $encoded = List.with_capacity(bytes.len() + $extra)
 		for b in bytes {
 			if is_plain(b) {
 				$encoded = $encoded.append(b)

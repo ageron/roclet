@@ -316,7 +316,7 @@ EditorSpec := [].{
 			test: columns_test,
 			show: Str.inspect,
 		}),
-		Bench.workload({ name: "editor-Columns", cases: sizes, setup: column_workload, run: Editor.columns, max_growth: Linear }),
+		Bench.workload({ name: "editor-Columns", cases: [8192.U64, 16384, 32768, 65536, 131072], setup: column_workload, run: Editor.columns, max_growth: Linear }),
 		Bench.workload({ name: "editor-Home", cases: sizes, setup: |n| " ".repeat(n).concat("x"), run: Editor.indent, max_growth: Linear }),
 		Bench.workload({ name: "editor-Prefix", cases: sizes, setup: |n| "a".repeat(n).concat("!"), run: Editor.prefix, max_growth: Linear }),
 		Bench.workload({ name: "editor-ByteColumn", cases: sizes, setup: |n| "🙂".repeat(n), run: |line| Editor.column(line, { one_based: U32.highest, unit: Utf8Bytes }), max_growth: Linear }),

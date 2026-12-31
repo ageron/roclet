@@ -187,7 +187,7 @@ WorkbenchSpec := [].{
 		Fuzz.target_with({ name: "workbench-files", generator: Fuzz.str, examples: ["", "📝.md", "a/b", "../Main.roc"].map(|s| Fuzz.example({ name: "path-${s.to_utf8().len().to_str()}", revision: "1", make: || s })), test: files, show: Str.inspect }),
 		Fuzz.target_with({ name: "workbench-widgets", generator: Fuzz.list(Fuzz.u8, 80), examples: [Fuzz.example({ name: "input range", revision: "1", make: || [10.U8, 0, 1, 42, 43, 255, 7] })], test: widgets, show: Str.inspect }),
 		Fuzz.target_with({ name: "source-positions", generator: Fuzz.str, examples: [Fuzz.example({ name: "surrogates", revision: "1", make: || "🌍猫" })], test: positions, show: Str.inspect }),
-		Bench.workload({ name: "source-Positions", cases: sizes, setup: |n| "🙂猫 xyz".repeat(n).to_utf8(), run: Source.positions, max_growth: Linear }),
+		Bench.workload({ name: "source-Positions", cases: [2048.U64, 4096, 8192, 16384, 32768], setup: |n| "🙂猫 xyz".repeat(n).to_utf8(), run: Source.positions, max_growth: Linear }),
 		Bench.workload({ name: "workbench-Inputs", cases: sizes, setup: |n| "key=1.0\n".repeat(n).concat("last=2.0"), run: Inputs.source, max_growth: Linear }),
 		Bench.workload({ name: "workbench-Paths", cases: sizes, setup: |n| "dir/".repeat(n).concat("file.roc"), run: Files.is_project_path, max_growth: Linear }),
 	].concat(SearchSpec.suite)

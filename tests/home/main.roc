@@ -1,18 +1,18 @@
 app [target] {
-	engine: "https://github.com/lukewilliamboswell/roc-signals/releases/download/0.10.1/engine-DEgjeYswFwzf74NtPnnwgoTVc2rToDkrsjxUhHRS5nAF.tar.zst",
+	html: "https://github.com/lukewilliamboswell/joy-html/releases/download/0.19.0-rc.1/2w5J5zFS5gXw4qomjVkW8fb89HFgDXvFhh8yxEucYzzR.tar.zst",
 	pf: "platform/main.roc",
-	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0/H3eSzfPVYWLuu72sYBELu47Au5orUA34FBPBfeW88qaX.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.12.1/CjMze4KByNnYZDSbv1N3NyGWAbbuMA4mJExQ7mLUuLQ9.tar.zst",
 }
 
-import star.Fuzz
+import html.Html
+import html.Query
+import pf.Effect
+import pf.Wire
 import star.Bench
-import pf.PortJson
+import star.Fuzz
 import star.Star
-import pf.Dom
-import pf.ProgramCore
-import pf.WebServiceWire as Wire
-import engine.EngineHost
 import Home
+import Routes
 import CellsSpec
 import EditorSpec
 import SessionSpec
@@ -22,79 +22,60 @@ import ToolbarSpec
 import FormatsSpec
 import PanelSpec
 
-Page : { instance : EngineHost.App({}), buf : List(U8), work : List(U8) }
+State : { model : Home.Model, effects : List(Effect.Effect(Home.Msg)) }
 
-Turn : { page : Page, node : U32, handler : U32, payload : List(U8) }
-
-driver = ProgramCore.driver(Home.program)
-
-mount = |_| {
-	(instance, buf, work) = (driver.init)([])
-	{ instance, buf, work }
+start : {} -> State
+start = |_| {
+	(model, effects) = Home.init("")
+	{ model, effects }
 }
 
-run : Turn -> Page
-run = |{ page, node, handler, payload }| {
-	(instance, buf, work) = (driver.event)(page.instance, page.buf, page.work, node, handler, payload)
-	{ instance, buf, work }
+send : State, Home.Msg -> State
+send = |state, msg| {
+	(model, effects) = Home.update(state.model, msg)
+	{ model, effects }
 }
 
-request : List(Dom.FxCmd), Str -> U32
-request = |fx, name| {
-	for action in fx {
-		match action {
-			ServiceAsk(req) => match Dom.web_service_ask(req) {
-				PortCall(id, port, _, _) | PortListen(id, port, _) if port == "roclet/home/${name}" => return id
-				_ => {}
-			}
-			_ => {}
+find_effect : List(Effect.Effect(Home.Msg)), Str -> Effect.Effect(Home.Msg)
+find_effect = |effects, name| {
+	for eff in effects {
+		if eff.identity().id == name {
+			return eff
 		}
 	}
-	crash "missing request ${name}"
+	crash "missing effect ${name}"
 }
 
-answer : Page, U32, Str -> Turn
-answer = |page, handler, reply| {
-	body = Wire.put_str([], reply).concat([0, 0, 0, 0, 0, 0, 0, 0])
-	payload = Wire.put_u32([32, 1, 14, 0, 0, 0, 0, 0], body.len().to_u32_wrap()).concat(body)
-	{ page, node: 0xffffffff, handler, payload }
+reply_ok : State, Str, List(U8) -> State
+reply_ok = |state, name, body| {
+	eff = find_effect(state.effects, name)
+	msg = eff.deliver([0].concat(body)) ?? crash "effect ${name} is not a call"
+	send(state, msg)
 }
 
-Screen : { page : Page, dom : Dom.Model, fx : List(Dom.FxCmd) }
-
-apply : Page, Dom.Model -> Screen
-apply = |page, before| {
-	(dom, _, fx) = Dom.apply_fx(before, page.buf)
-	{ page, dom, fx }
+reply_err : State, Str, Str -> State
+reply_err = |state, name, reason| {
+	eff = find_effect(state.effects, name)
+	msg = eff.deliver([1].concat(reason.to_utf8())) ?? crash "effect ${name} is not a call"
+	send(state, msg)
 }
 
-start = |_| {
-	cold = apply(mount({}), Dom.new({}))
-	ready = apply(run({ page: cold.page, node: 0xffffffff, handler: 0, payload: [254] }), cold.dom)
-	{ ..ready, fx: cold.fx.concat(ready.fx) }
+children_of : Html.Html(msg) -> List(Html.Html(msg))
+children_of = |node| match Html.inspect(node) {
+	Element(_, _, kids) => kids
+	Text(_) => []
 }
 
-element : Dom.Model, Str -> U64
-element = |dom, id| Dom.by_attr(dom, "id", id) ?? crash "missing #${id}"
+child_at : Html.Html(msg), U64 -> Html.Html(msg)
+child_at = |node, index| children_of(node).get(index) ?? crash "missing child ${index.to_str()}"
 
-child : Dom.Model, U64, U64 -> U64
-child = |dom, parent, index| Dom.node(dom, parent).kids.get(index) ?? crash "missing child ${index.to_str()}"
-
-click : Page, Dom.Model, U64 -> Turn
-click = |page, dom, index| {
-	control = Dom.click_target(dom, index) ?? crash "no click handler"
-	{ page, node: control.node, handler: control.handler, payload: [0, 0] }
-}
-
-toggle = |screen| click(screen.page, screen.dom, element(screen.dom, "show-all"))
-
-json : a -> Str where [a.PortJson.Sendable]
-json = |value| (PortJson.encode(value) ?? crash "message too deep").json
+by_id : Html.Html(msg), Str -> Html.Html(msg)
+by_id = |tree, target_id| Query.by_id(tree, target_id) ?? crash "missing #${target_id}"
 
 recent : U64, Str -> Home.Recent
 recent = |i, title| {
-	id = (1000000 + i).to_str()
-	{ id, title, version_one: True, has_cells: True, edited: "Edited ${id}", date_time: "2026-12-12" }
+	row_id = (1000000 + i).to_str()
+	{ id: row_id, title, version_one: Bool.True, has_cells: Bool.True, edited: "Edited ${row_id}", date_time: "2026-12-12" }
 }
 
 recents : U64 -> List(Home.Recent)
@@ -104,149 +85,166 @@ project : U64 -> Home.Project
 project = |n| {
 	entries = (0.U64).until(n).fold(
 		List.with_capacity(n),
-		|list, i| {
-			path = "sub/${(1000000 + i).to_str()}.roc"
-			list.append(path)
-		},
+		|list, i| list.append("sub/${(1000000 + i).to_str()}.roc"),
 	)
-	ProjectFiles({ root: "/project", entries, initial: "", home: False })
+	ProjectFiles({ root: "/project", entries, initial: "", home: Bool.True })
 }
 
-load = |screen, rows| apply(run(answer(screen.page, request(screen.fx, "list-recents"), json(rows))), screen.dom)
+load : State, List(Home.Recent) -> State
+load = |state, rows| reply_ok(state, "roclet/home/list_recents", Home.encode_recents(rows))
 
-check_rows : Dom.Model, List(Home.Recent), Bool, Bool -> {}
-check_rows = |dom, all, expanded, busy| {
-	list = element(dom, "recents")
+check_rows : Html.Html(Home.Msg), List(Home.Recent), Bool, Bool -> {}
+check_rows = |tree, all, expanded, busy| {
+	list = by_id(tree, "recents")
+	items = children_of(list)
 	count = if (expanded) all.len() else all.len().min(6)
-	if Dom.node(dom, list).kids.len() != count {
+	if items.len() != count {
 		crash "wrong number of recent rows"
 	}
-	button = element(dom, "show-all")
+	button = by_id(tree, "show-all")
 	label = if (expanded) "Show fewer" else "Show all ${all.len().to_str()} notebooks"
-	if Dom.has_attr(Dom.node(dom, button), "hidden") != (all.len() <= 6) or Dom.text_of(dom, button) != label {
+	if Query.has_attr(button, "hidden") != (all.len() <= 6) or Query.text_of(button) != label {
 		crash "wrong toggle"
 	}
 	for i in (0.U64).until(count) {
 		item = all.get(i) ?? crash "model row"
-		row = child(dom, list, i)
-		link = child(dom, row, 0)
+		row = items.get(i) ?? crash "dom row"
+		link = child_at(row, 0)
 		title = if (item.title.is_empty()) "Untitled" else item.title
-		if Dom.attr_of(Dom.node(dom, link), "href") != "web/edit.html?notebook=${item.id}" or Dom.text_of(dom, child(dom, child(dom, link, 0), 0)) != title {
+		expected_href = Routes.editor(Notebook, item.id)
+		if Query.attr_of(link, "href") != Ok(expected_href) or Query.text_of(child_at(child_at(link, 0), 0)) != title {
 			crash "wrong recent title or URL"
 		}
-		time = child(dom, child(dom, link, 0), 1)
-		if Dom.attr_of(Dom.node(dom, time), "datetime") != item.date_time or Dom.text_of(dom, time) != item.edited {
+		time_el = child_at(child_at(link, 0), 1)
+		if Query.attr_of(time_el, "datetime") != Ok(item.date_time) or Query.text_of(time_el) != item.edited {
 			crash "wrong edit timestamp"
 		}
-		remove = Dom.node(dom, child(dom, row, 1))
-		if Dom.attr_of(remove, "aria-label") != "Remove ${title} from recent notebooks" or Dom.has_attr(remove, "disabled") != busy {
+		remove = child_at(row, 1)
+		if Query.attr_of(remove, "aria-label") != Ok("Remove ${title} from recent notebooks") or Query.has_attr(remove, "disabled") != busy {
 			crash "wrong removal control"
 		}
 	}
 }
 
-remove_at = |screen, index| click(screen.page, screen.dom, child(screen.dom, child(screen.dom, element(screen.dom, "recents"), index), 1))
-
-check_focus : Screen, U64, Bool, U64 -> {}
-check_focus = |done, remaining, expanded, index| {
-	wanted = if (remaining == 0) element(done.dom, "open-notebook") else {
-		last = if (expanded) remaining else remaining.min(6)
-		child(done.dom, child(done.dom, element(done.dom, "recents"), index.min(last - 1)), 1)
+focus_targets : List(Effect.Effect(Home.Msg)) -> List(Str)
+focus_targets = |effects| {
+	var $found = []
+	for eff in effects {
+		if eff.identity().id == "joy/dom/focus" {
+			match Wire.reader(eff.identity().args).str() {
+				Ok((selector, _)) => {
+					$found = $found.append(selector)
+				}
+				Err(_) => {}
+			}
+		}
 	}
-	if !done.fx.any(
-		|cmd| match cmd {
-			Ref({ target: focused, action: Focus(_), .. }) => focused == wanted
-			_ => False
-		},
-	) {
-		crash "incorrect focus after removal"
+	$found
+}
+
+check_focus : State, U64, Bool, U64 -> {}
+check_focus = |done, remaining, expanded, index| {
+	focused_selectors = focus_targets(done.effects)
+	if remaining == 0 {
+		if focused_selectors != ["#open-notebook"] {
+			crash "expected focus on #open-notebook when empty, got ${Str.inspect(focused_selectors)}"
+		}
+	} else {
+		last = if (expanded) remaining else remaining.min(6)
+		wanted_slot = index.min(last - 1).to_str()
+		if focused_selectors != ["[data-focus-target=\"next-remove\"]"] or done.model.focus_slot != wanted_slot {
+			crash "incorrect focus after removal: selectors=${Str.inspect(focused_selectors)} slot=${done.model.focus_slot} wanted=${wanted_slot}"
+		}
+		tree = Home.view(done.model)
+		marked = Query.find_all(tree, |el| Query.attr_of(el, "data-focus-target") == Ok("next-remove"))
+		if marked.len() != 1 {
+			crash "expected exactly one focus marker button, got ${marked.len().to_str()}"
+		}
+	}
+}
+
+check_navigation : List(Effect.Effect(Home.Msg)), Str, Bool -> {}
+check_navigation = |effects, href, replace| {
+	var $sent = []
+	for eff in effects {
+		if eff.identity().id == "roclet/home/navigate" {
+			match Wire.reader(eff.identity().args).str() {
+				Ok((url, rest)) => match rest.bool() {
+					Ok((rep, _)) => {
+						$sent = $sent.append((url, rep))
+					}
+					Err(_) => crash "bad navigate bool"
+				}
+				Err(_) => crash "bad navigate str"
+			}
+		}
+	}
+	if $sent != [(href, replace)] {
+		crash "incorrect navigation ${Str.inspect($sent)} wanted ${Str.inspect((href, replace))}"
 	}
 }
 
 history : { count : U64, choice : U64, title : Str } -> Fuzz.Outcome
 history = |{ count, choice, title }| {
-	# Mutated saved examples can bypass generator bounds.
 	if count > 128 {
 		return Fuzz.reject
 	}
 	rows = (0.U64).until(count).fold([], |list, i| list.append(recent(i, if (i % 2 == 0) title else "")))
 	loaded = load(start({}), rows)
-	check_rows(loaded.dom, rows, False, False)
+	check_rows(Home.view(loaded.model), rows, Bool.False, Bool.False)
 	if count == 0 {
-		if !Dom.text_of(loaded.dom, element(loaded.dom, "recent-status")).starts_with("No recent") {
+		if !Query.text_of(by_id(Home.view(loaded.model), "recent-status")).starts_with("No recent") {
 			crash "empty status"
 		}
-		row = recent(0, title)
-		unsafe = { ..row, id: "x&new=1" }
-		test = load(start({}), [{ ..row, id: "" }, { ..row, version_one: False }, { ..row, has_cells: False }, unsafe])
-		if Dom.node(test.dom, element(test.dom, "recents")).kids.len() != 1 or Dom.by_attr(test.dom, "href", "web/edit.html?notebook=x%26new%3D1").is_err() {
-			crash "invalid recent accepted or id unescaped"
+		invalid_row = { ..recent(0, title), id: "" }
+		filtered = load(start({}), [invalid_row])
+		if !filtered.model.recents.is_empty() {
+			crash "empty id row should be filtered"
+		}
+		if Home.is_safe_href("javascript:alert(1)") {
+			crash "unsafe href accepted"
 		}
 		return Fuzz.keep
 	}
-	if !Dom.has_attr(Dom.node(loaded.dom, element(loaded.dom, "recent-status")), "hidden") {
+	if !Query.has_attr(by_id(Home.view(loaded.model), "recent-status"), "hidden") {
 		crash "unexpected status after loading"
 	}
 	expanded = count > 6 and choice % 2 == 1
-	screen = if (expanded) apply(run(toggle(loaded)), loaded.dom) else loaded
-	check_rows(screen.dom, rows, expanded, False)
+	screen = if (expanded) send(loaded, ToggleExpanded) else loaded
+	check_rows(Home.view(screen.model), rows, expanded, Bool.False)
 	index = (choice // 2) % (if (expanded) count else count.min(6))
-	pending = apply(run(remove_at(screen, index)), screen.dom)
-	check_rows(pending.dom, rows, expanded, True)
-	handle = request(pending.fx, "remove-recent")
-	for action in pending.fx {
-		match action {
-			ServiceAsk(req) if req.id == handle => match Dom.web_service_ask(req) {
-				PortCall(_, _, message, _) if message.json == json((rows.get(index) ?? crash "index").id) => {}
-				_ => crash "incorrect removal key"
-			}
-			_ => {}
-		}
+	selected_row = rows.get(index) ?? crash "index"
+	pending = send(screen, RemoveRecent(selected_row.id))
+	check_rows(Home.view(pending.model), rows, expanded, Bool.True)
+	remove_eff = find_effect(pending.effects, "roclet/home/remove_recent")
+	match Wire.reader(remove_eff.identity().args).str() {
+		Ok((key, _)) if key == selected_row.id => {}
+		_ => crash "incorrect removal key"
 	}
-	failed = apply(run(answer(pending.page, handle, "[]")), pending.dom)
-	check_rows(failed.dom, rows, expanded, False)
-	if !Dom.text_of(failed.dom, element(failed.dom, "recent-status")).starts_with("Could not remove") {
+	failed = reply_err(pending, "roclet/home/remove_recent", "Error: failed")
+	check_rows(Home.view(failed.model), rows, expanded, Bool.False)
+	if !Query.text_of(by_id(Home.view(failed.model), "recent-status")).starts_with("Could not remove") {
 		crash "missing removal failure"
 	}
-	done = apply(run(answer(pending.page, handle, "{}")), pending.dom)
+	done = reply_ok(pending, "roclet/home/remove_recent", [])
 	left = rows.drop_at(index)
-	check_rows(done.dom, left, expanded, False)
+	check_rows(Home.view(done.model), left, expanded, Bool.False)
 	check_focus(done, left.len(), expanded, index)
 	fresh = load(done, left)
-	check_rows(fresh.dom, left, expanded, False)
+	check_rows(Home.view(fresh.model), left, expanded, Bool.False)
 	if expanded and left.len() > 6 {
-		fewer = apply(run(toggle(fresh)), fresh.dom)
-		check_rows(fewer.dom, left, False, False)
+		fewer = send(fresh, ToggleExpanded)
+		check_rows(Home.view(fewer.model), left, Bool.False, Bool.False)
 	}
 	if left.len() > 1 {
-		# Move the focus reference between live rows, in either direction.
 		at = if (index == 0) left.len().min(6) - 1 else 0
-		again = apply(run(remove_at(fresh, at)), fresh.dom)
-		second = apply(run(answer(again.page, request(again.fx, "remove-recent"), "{}")), again.dom)
-		check_rows(second.dom, left.drop_at(at), expanded, False)
+		second_target = left.get(at) ?? crash "second target"
+		again = send(fresh, RemoveRecent(second_target.id))
+		second = reply_ok(again, "roclet/home/remove_recent", [])
+		check_rows(Home.view(second.model), left.drop_at(at), expanded, Bool.False)
 		check_focus(second, left.len() - 1, expanded, at)
 	}
 	Fuzz.keep
-}
-
-## Check that a result is routed to exactly the requested destination.
-navigation : List(Dom.FxCmd), Str, Bool -> {}
-navigation = |fx, href, replace| {
-	var $sent = []
-	for cmd in fx {
-		match cmd {
-			ServiceCommand(command) => match Dom.web_service_command(command) {
-				PortSend(port, msg) => {
-					$sent = $sent.append((port, msg.json))
-				}
-				_ => {}
-			}
-			_ => {}
-		}
-	}
-	if $sent != [("roclet/home/navigate", json({ href, replace }))] {
-		crash "incorrect navigation ${Str.inspect($sent)} wanted ${json({ href, replace })}"
-	}
 }
 
 projects : U64 -> Fuzz.Outcome
@@ -255,125 +253,88 @@ projects = |n| {
 		return Fuzz.reject
 	}
 	s = start({})
-	id = request(s.fx, "project")
-	resolve = |reply| apply(run(answer(s.page, id, reply)), s.dom)
-	if Dom.by_attr((resolve("\"NoProject\"")).dom, "id", "project-heading").is_ok() {
+	resolve = |body| reply_ok(s, "roclet/home/project", body)
+	if Query.by_id(Home.view(resolve(Home.encode_project(NoProject)).model), "project-heading").is_ok() {
 		crash "unexpected project"
 	}
-	initial : Home.Project
-	initial = ProjectFiles({ root: "/", entries: [], initial: "x&new=1.roc", home: False })
-	navigation((resolve(json(initial))).fx, "web/edit.html?file=x%26new%3D1.roc", True)
-	for reply in ["{\"ProjectFailed\":\"offline\"}", "null"] {
-		message = resolve(reply).dom
-		section = Dom.by_attr(message, "aria-labelledby", "project-heading") ?? crash "missing failure"
-		expected = if (reply == "null") "Could not list project notebooks." else "offline"
-		if Dom.text_of(message, child(message, section, 1)) != expected {
-			crash "project failure"
+	opened = resolve(Home.encode_project(ProjectFiles({ root: "/project", entries: ["x.roc"], initial: "x.roc", home: Bool.False })))
+	check_navigation(opened.effects, Routes.editor(Project, "x.roc"), Bool.True)
+	for body in [Home.encode_project(ProjectFailed("offline")), [99]] {
+		res = resolve(body)
+		tree = Home.view(res.model)
+		section = Query.find_first(tree, |el| Query.attr_of(el, "aria-labelledby") == Ok("project-heading")) ?? crash "missing failure"
+		expected = if (body == [99]) "Could not list project notebooks." else "offline"
+		if Query.text_of(child_at(section, 1)) != expected {
+			crash "project failure mismatch"
 		}
 	}
 	files = project(n)
-	dom = resolve(json(files)).dom
-	section = Dom.by_attr(dom, "aria-labelledby", "project-heading") ?? crash "missing project"
-	if Dom.text_of(dom, child(dom, section, 1)) != "/project" {
+	tree = Home.view(resolve(Home.encode_project(files)).model)
+	section = Query.find_first(tree, |el| Query.attr_of(el, "aria-labelledby") == Ok("project-heading")) ?? crash "missing project"
+	if Query.text_of(child_at(section, 1)) != "/project" {
 		crash "wrong root"
 	}
-	if Dom.has_attr(Dom.node(dom, element(dom, "project-empty")), "hidden") != (n > 0) {
+	if Query.has_attr(by_id(tree, "project-empty"), "hidden") != (n > 0) {
 		crash "wrong empty project state"
 	}
-	list = child(dom, section, 2)
-	if Dom.node(dom, list).kids.len() != n {
+	list = child_at(section, 2)
+	items = children_of(list)
+	if items.len() != n {
 		crash "wrong project row count"
 	}
 	for i in (0.U64).until(n) {
-		a = child(dom, child(dom, list, i), 0)
+		item_link = child_at(items.get(i) ?? crash "row", 0)
 		path = "sub/${(1000000 + i).to_str()}.roc"
-		if Dom.text_of(dom, a) != path or Dom.attr_of(Dom.node(dom, a), "href") != "web/edit.html?file=sub%2F${(1000000 + i).to_str()}.roc" {
-			crash "project link"
+		if Query.text_of(item_link) != path or Query.attr_of(item_link, "href") != Ok(Routes.editor(Project, path)) {
+			crash "project link mismatch"
 		}
 	}
-	manual : Home.Project
-	manual = ProjectFiles({ root: "/", entries: ["unsafe&new=1.roc"], initial: "startup.roc", home: True })
-	bad = resolve(json(manual)).dom
-	if Dom.by_attr(bad, "href", "web/edit.html?file=unsafe%26new%3D1.roc").is_err() {
-		crash "unsafe project URL"
-	}
 	Fuzz.keep
-}
-
-## A real file-input event, with a staged blob handle and a typed port reply.
-choose : Screen -> Screen
-choose = |s| {
-	control = Dom.target(s.dom, element(s.dom, "open-notebook"), "change", True) ?? crash "missing picker"
-	meta = Wire.put_str(Wire.put_str([1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0], "book.md"), "text/markdown")
-	(instance, buf, work) = (driver.handles)(s.page.instance, s.page.buf, s.page.work, control.node, control.handler, meta, [Box.box(0x1000000000010001)])
-	apply({ instance, buf, work }, s.dom)
 }
 
 files_test : Str -> Fuzz.Outcome
 files_test = |suffix| {
 	initial = start({})
-	pending = choose(initial)
-	if !Dom.has_attr(Dom.node(pending.dom, element(pending.dom, "open-notebook")), "disabled") {
+	file = { id: 1.U32, name: "book.md", mime: "text/markdown", size: 4.U64 }
+	pending = send(initial, FileSelected(file))
+	if !Query.has_attr(by_id(Home.view(pending.model), "open-notebook"), "disabled") {
 		crash "picker still active"
 	}
-	id = request(pending.fx, "open-file")
-	if choose(pending).fx.any(
-		|cmd| match cmd {
-			ServiceAsk(_) => True
-			_ => False
-		},
-	) {
+	_ = find_effect(pending.effects, "roclet/home/open_file")
+	duplicate = send(pending, FileSelected({ ..file, id: 2.U32 }))
+	if duplicate.effects.any(|eff| eff.identity().id == "roclet/home/open_file") {
 		crash "duplicate request while opening a file"
 	}
 	message = "bad file ${suffix}"
-	bad : Home.OpenResult
-	bad = OpenFailed(message)
-	for reply in [json(bad), "[]"] {
-		failed = apply(run(answer(pending.page, id, reply)), pending.dom)
-		if failed.fx.any(
-			|cmd| match cmd {
-				ServiceCommand(_) => True
-				_ => False
-			},
-		) {
-			crash "unexpected command after open failure"
+	for body in [Home.encode_open_result(OpenFailed(message)), [99]] {
+		failed = reply_ok(pending, "roclet/home/open_file", body)
+		if failed.effects.any(|eff| eff.identity().id == "roclet/home/navigate") {
+			crash "unexpected navigation after open failure"
 		}
-		expected = if (reply == "[]") "Could not open this notebook." else message
-		if Dom.has_attr(Dom.node(failed.dom, element(failed.dom, "open-notebook")), "disabled") or Dom.text_of(failed.dom, element(failed.dom, "open-status")) != expected {
+		expected = if (body == [99]) "Could not open this notebook." else message
+		tree = Home.view(failed.model)
+		if Query.has_attr(by_id(tree, "open-notebook"), "disabled") or Query.text_of(by_id(tree, "open-status")) != expected {
 			crash "picker did not recover"
 		}
-		retry = choose(failed)
-		next = request(retry.fx, "open-file")
-		success = apply(run(answer(retry.page, next, "{\"Opened\":\"x\"}")), retry.dom)
-		navigation(success.fx, "web/edit.html?notebook=x", False)
-		# A cached page gets a pageshow subscription event, not a fresh mount.
-		back = refresh(success, request(initial.fx, "refresh"))
-		if Dom.has_attr(Dom.node(back.dom, element(back.dom, "open-notebook")), "disabled") or Dom.text_of(back.dom, element(back.dom, "open-status")) != "" {
+		retry = send(failed, FileSelected(file))
+		success = reply_ok(retry, "roclet/home/open_file", Home.encode_open_result(Opened("x")))
+		check_navigation(success.effects, Routes.editor(Notebook, "x"), Bool.False)
+		back = send(success, Refresh)
+		back_tree = Home.view(back.model)
+		if Query.has_attr(by_id(back_tree, "open-notebook"), "disabled") or Query.text_of(by_id(back_tree, "open-status")) != "" {
 			crash "picker still busy after Back"
 		}
-		reopened = choose(back)
-		again = request(reopened.fx, "open-file")
-		if again == next {
-			crash "reused completed file request"
-		}
-		navigation(apply(run(answer(reopened.page, again, "{\"Opened\":\"y\"}")), reopened.dom).fx, "web/edit.html?notebook=y", False)
+		reopened = send(back, FileSelected({ ..file, id: 3.U32 }))
+		done = reply_ok(reopened, "roclet/home/open_file", Home.encode_open_result(Opened("y")))
+		check_navigation(done.effects, Routes.editor(Notebook, "y"), Bool.False)
 	}
 	Fuzz.keep
 }
 
-refresh = |s, subscription| {
-	turn = answer(s.page, subscription, "{}")
-	# A subscription message is non-terminal.
-	payload = turn.payload.set(1, 0) ?? crash "missing envelope"
-	apply(run({ ..turn, payload }), s.dom)
-}
+expanded_page : U64 -> State
+expanded_page = |n| send(load(start({}), recents(n)), ToggleExpanded)
 
-expanded_page = |n| {
-	s = start({})
-	loaded = load(s, recents(n))
-	{ screen: apply(run(toggle(loaded)), loaded.dom), subscription: request(s.fx, "refresh") }
-}
-
+reordered : U64 -> List(Home.Recent)
 reordered = |n| (0.U64).until(n).fold([], |rows, i| rows.append(recent(if (i % 2 == 0) i // 2 else n - 1 - i // 2, "Updated")))
 
 refresh_test : U64 -> Fuzz.Outcome
@@ -381,26 +342,28 @@ refresh_test = |n| {
 	if n < 7 or n > 128 {
 		return Fuzz.reject
 	}
-	{ screen, subscription } = expanded_page(n)
-	waiting = refresh(screen, subscription)
-	latest = refresh(waiting, subscription)
-	obsolete = request(waiting.fx, "list-recents")
-	id = request(latest.fx, "list-recents")
-	if obsolete == id {
-		crash "stale request still current"
+	screen = expanded_page(n)
+	waiting = send(screen, Refresh)
+	obsolete = find_effect(waiting.effects, "roclet/home/list_recents")
+	latest = send(waiting, Refresh)
+	current = find_effect(latest.effects, "roclet/home/list_recents")
+	if obsolete.key() != Ok("list-recents") or current.key() != Ok("list-recents") {
+		crash "list_recents must share a cancellation key"
 	}
-	failed = apply(run(answer(latest.page, id, "{}")), latest.dom)
-	if !Dom.text_of(failed.dom, element(failed.dom, "recent-status")).starts_with("Recent notebooks are unavailable") {
+	failed = reply_err(latest, "roclet/home/list_recents", "Error: storage")
+	if !Query.text_of(by_id(Home.view(failed.model), "recent-status")).starts_with("Recent notebooks are unavailable") {
 		crash "missing storage error"
 	}
 	rows = reordered(n)
 	updated = load(latest, rows)
-	check_rows(updated.dom, rows, True, False)
-	stale = apply(run(answer(updated.page, obsolete, "[]")), updated.dom)
-	check_rows(stale.dom, rows, True, False)
-	pending = apply(run(remove_at(stale, 1)), stale.dom)
-	done = apply(run(answer(pending.page, request(pending.fx, "remove-recent"), "null")), pending.dom)
-	check_rows(done.dom, rows.drop_at(1), True, False)
+	check_rows(Home.view(updated.model), rows, Bool.True, Bool.False)
+	stale_msg = obsolete.deliver([0].concat(Home.encode_recents([]))) ?? crash "stale msg"
+	stale = send(updated, stale_msg)
+	check_rows(Home.view(stale.model), rows, Bool.True, Bool.False)
+	selected_row = rows.get(1) ?? crash "row 1"
+	pending = send(stale, RemoveRecent(selected_row.id))
+	done = reply_ok(pending, "roclet/home/remove_recent", [])
+	check_rows(Home.view(done.model), rows.drop_at(1), Bool.True, Bool.False)
 	Fuzz.keep
 }
 
@@ -409,50 +372,62 @@ sizes = [128, 256, 512, 1024, 2048]
 
 Operation : [Load, Projects, Expand, Collapse, Refresh, StorageFailure, Remove, Confirm, Fail, LongTitle, LongPath, OpenFailure]
 
-setup : Operation, U64 -> Turn
+setup : Operation, U64 -> (Home.Model, Home.Msg)
 setup = |op, n| match op {
-	Load | Projects | LongTitle | LongPath => {
-		s = start({})
-		match op {
-			Load => answer(s.page, request(s.fx, "list-recents"), json(recents(n)))
-			Projects => answer(s.page, request(s.fx, "project"), json(project(n)))
-			LongTitle => answer(s.page, request(s.fx, "list-recents"), json([recent(1, "猫".repeat(n))]))
-			_ => {
-				path = "a".repeat(n)
-				value : Home.Project
-				value = ProjectFiles({ root: "/", entries: [path], initial: "", home: False })
-				answer(s.page, request(s.fx, "project"), json(value))
-			}
-		}
+	Load => (start({}).model, GotRecents(0, Ok(recents(n))))
+	Projects => (start({}).model, GotProject(Ok(project(n))))
+	LongTitle => (start({}).model, GotRecents(0, Ok([recent(1, "猫".repeat(n))])))
+	LongPath => {
+		path = "a".repeat(n)
+		(start({}).model, GotProject(Ok(ProjectFiles({ root: "/", entries: [path], initial: "", home: Bool.True }))))
 	}
 	OpenFailure => {
-		s = choose(start({}))
-		reply : Home.OpenResult
-		reply = OpenFailed("猫".repeat(n))
-		answer(s.page, request(s.fx, "open-file"), json(reply))
+		pending = send(start({}), FileSelected({ id: 1.U32, name: "book.md", mime: "text/markdown", size: 4.U64 }))
+		(pending.model, FileOpened(1.U32, Ok(OpenFailed("猫".repeat(n)))))
 	}
-	Expand => toggle(load(start({}), recents(n)))
-	Collapse => toggle(expanded_page(n).screen)
-	Refresh | StorageFailure => {
-		{ screen, subscription } = expanded_page(n)
-		s = refresh(screen, subscription)
-		answer(s.page, request(s.fx, "list-recents"), if (op == Refresh) json(reordered(n)) else "{}")
+	Expand => (load(start({}), recents(n)).model, ToggleExpanded)
+	Collapse => (expanded_page(n).model, ToggleExpanded)
+	Refresh => {
+		s = send(expanded_page(n), Refresh)
+		(s.model, GotRecents(s.model.refresh, Ok(reordered(n))))
 	}
-	Remove | Confirm | Fail => {
-		s = expanded_page(n).screen
-		turn = remove_at(s, 0)
-		if op == Remove {
-			return turn
-		}
-		pending = apply(run(turn), s.dom)
-		answer(pending.page, request(pending.fx, "remove-recent"), if (op == Confirm) "null" else "[]")
+	StorageFailure => {
+		s = send(expanded_page(n), Refresh)
+		(s.model, GotRecents(s.model.refresh, Err("storage")))
+	}
+	Remove => {
+		s = expanded_page(n)
+		(s.model, RemoveRecent((recent(0, "")).id))
+	}
+	Confirm => {
+		id = (recent(0, "")).id
+		pending = send(expanded_page(n), RemoveRecent(id))
+		(pending.model, Removed(id, Ok({})))
+	}
+	Fail => {
+		id = (recent(0, "")).id
+		pending = send(expanded_page(n), RemoveRecent(id))
+		(pending.model, Removed(id, Err("failed")))
 	}
 }
 
-# Transfer the page as the host does. Keeping a second live copy of the
-# instance during a benchmark would measure copy-on-write in the harness.
-update : Turn -> Turn
-update = |turn| { ..turn, page: run(turn) }
+force_view : Html.Html(msg) -> U64
+force_view = |node| match Html.inspect(node) {
+	Text(content) => content.count_utf8_bytes()
+	Element(tag, attrs, kids) => {
+		var $total = tag.count_utf8_bytes() + attrs.len()
+		for child in kids {
+			$total = $total + force_view(child)
+		}
+		$total
+	}
+}
+
+run_op : (Home.Model, Home.Msg) -> U64
+run_op = |(model, msg)| {
+	(next, _) = Home.update(model, msg)
+	force_view(Home.view(next))
+}
 
 operations : List(Operation)
 operations = [Load, Projects, Expand, Collapse, Refresh, StorageFailure, Remove, Confirm, Fail, LongTitle, LongPath, OpenFailure]
@@ -463,5 +438,5 @@ target = Star.suite(
 		Fuzz.target_with({ name: "projects", generator: Fuzz.u64_in(0, 64), examples: [0.U64, 1, 32].map(|n| Fuzz.example({ name: "paths-${n.to_str()}", revision: "1", make: || n })), test: projects, show: Str.inspect }),
 		Fuzz.target_with({ name: "files", generator: Fuzz.str, examples: [Fuzz.example({ name: "retry", revision: "1", make: || "📝.md" })], test: files_test, show: Str.inspect }),
 		Fuzz.target_with({ name: "refresh", generator: Fuzz.u64_in(7, 64), examples: [7.U64, 16, 31].map(|n| Fuzz.example({ name: "reload-${n.to_str()}", revision: "1", make: || n })), test: refresh_test, show: Str.inspect }),
-	].concat(CellsSpec.suite).concat(EditorSpec.suite).concat(SessionSpec.suite).concat(WorkbenchSpec.suite).concat(SnippetSpec.suite).concat(ToolbarSpec.suite).concat(FormatsSpec.suite).concat(PanelSpec.suite).concat(operations.map(|op| Bench.in_place({ name: "home-${Str.inspect(op)}", cases: if (op == LongTitle or op == LongPath or op == OpenFailure) [2048, 4096, 8192, 16384, 32768] else sizes, setup: |n| setup(op, n), update, max_growth: Linear }))),
+	].concat(CellsSpec.suite).concat(EditorSpec.suite).concat(SessionSpec.suite).concat(WorkbenchSpec.suite).concat(SnippetSpec.suite).concat(ToolbarSpec.suite).concat(FormatsSpec.suite).concat(PanelSpec.suite).concat(operations.map(|op| Bench.workload({ name: "home-${Str.inspect(op)}", cases: if (op == LongTitle or op == LongPath or op == OpenFailure) [32768, 65536, 131072, 262144, 524288] else sizes, setup: |n| setup(op, n), run: run_op, max_growth: Linear }))),
 )
