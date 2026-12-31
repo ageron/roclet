@@ -1,8 +1,8 @@
 {
   "protocol": 1,
   "compilerRepository": "https://github.com/roc-lang/roc",
-  "compilerCommit": "f7bef6b38f23797eb34b291ced98af71ea37dd3b",
-  "zigVersion": "0.17.0",
+  "compilerCommit": "c54e76d9e563e87b2673ea54ab228789b11792eb",
+  "zigVersion": "0.17.1",
   "nativeOptimize": "ReleaseFast",
   "wasmOptimize": "ReleaseFast"
 }

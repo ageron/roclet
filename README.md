@@ -124,7 +124,7 @@ with a small notebook that reproduces it, your browser version, and what you exp
 
 ## Build it yourself
 
-You'll need Zig 0.17.0, Git, tar, and a checkout of the Roc compiler. There is no
+You'll need Zig 0.17.1, Git, tar, and a checkout of the Roc compiler. There is no
 Node.js or npm requirement.
 
 ```sh

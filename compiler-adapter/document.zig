@@ -724,7 +724,7 @@ fn dependencyGraph(a: A, checked: *const notebook.Checked, app_header: []const u
     workspace.hashField(&context, "roclet-context-v2");
     // The target-independent compiler identity: native and WASM engines must
     // agree on every graph, and the compatibility id hashes target and mode.
-    workspace.hashField(&context, &@import("build_options").compiler_artifact_hash);
+    workspace.hashField(&context, &@import("compiler_identity").compiler_artifact_hash);
     for ((try syntax.roc(a, app_header)).tokens) |token| {
         workspace.hashField(&context, token.tag);
         workspace.hashField(&context, app_header[@intCast(token.start)..@intCast(token.end)]);
