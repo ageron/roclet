@@ -94,6 +94,7 @@ pub const State = struct {
         gpa.destroy(self);
     }
     fn reportCache(self: *State, stats: *engine.RequestStats) void {
+        if (comptime !compile.CacheManager.tracks_stats) return;
         const now = if (self.build) |b| if (b.cache_manager) |cache| cache.getStats() else compile.CacheStats{} else compile.CacheStats{};
         inline for (@typeInfo(compile.CacheStats).@"struct".field_names) |name| @field(stats.cache, name) += @field(now, name) - @field(self.cache_reported, name);
         self.cache_reported = now;

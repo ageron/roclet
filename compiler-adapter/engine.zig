@@ -213,7 +213,7 @@ pub fn hostRocTarget() RocTarget {
 
 /// Decode the embedded builtins before the first compilation (WASM only).
 pub fn prepareBuiltins() !void {
-    if (comptime @import("builtin").cpu.arch == .wasm32) try @import("compiled_builtins").decompress();
+    if (comptime @import("builtin").cpu.arch == .wasm32) @import("compiled_builtins").decompress();
 }
 
 fn countNewlines(bytes: []const u8) u32 {
@@ -350,8 +350,10 @@ pub fn runEcho(opts: RunOptions) RunEchoError!u8 {
     cache.storage = .core_ctx;
     build_env.setCacheManager(cache);
     defer {
-        const cache_stats = cache.getStats();
-        inline for (@typeInfo(compile.CacheStats).@"struct".field_names) |field| @field(opts.stats.cache, field) += @field(cache_stats, field);
+        if (comptime compile.CacheManager.tracks_stats) {
+            const cache_stats = cache.getStats();
+            inline for (@typeInfo(compile.CacheStats).@"struct".field_names) |field| @field(opts.stats.cache, field) += @field(cache_stats, field);
+        }
     }
     const runtime_target: lir.CheckedPipeline.TargetConfig = .{ .target_usize = opts.target_usize };
     if (!opts.check_only) build_env.setRuntimeLowering(.{ .target = runtime_target });
@@ -414,7 +416,7 @@ pub fn runEcho(opts: RunOptions) RunEchoError!u8 {
     };
     defer allocator.free(relation_views);
 
-    const lir_roots = lir.CheckedPipeline.selectPlatformEntrypointRoots(allocator, root_artifact.root_requests.runtime_requests.items()) catch |err| {
+    const lir_roots = lir.CheckedPipeline.selectPlatformEntrypointRoots(allocator, root_artifact.root_requests.runtimeRequests()) catch |err| {
         diag.step("selectPlatformEntrypointRoots", err);
         return err;
     };

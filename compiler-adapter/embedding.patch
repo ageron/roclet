@@ -1,8 +1,8 @@
 diff --git a/build.zig b/build.zig
-index 8629215..18e6141 100755
+index c07c1fd..532f52a 100755
 --- a/build.zig
 +++ b/build.zig
-@@ -3039,6 +3039,7 @@ pub fn build(b: *std.Build) void {
+@@ -3307,6 +3307,7 @@ pub fn build(b: *std.Build) void {
      }
      roc_exe.root_module.addImport("compiler_version", compiler_version_module);
      const fixture_roc = executableRuntimePath(b, roc_exe, strip_macho_exports_tool);
@@ -10,7 +10,7 @@ index 8629215..18e6141 100755
      const fixture_options = b.addOptions();
      // Zig resolves this path against the build runner's directory. Tests run
      // in prepared fixture roots, so they also need the absolute build root.
-@@ -7765,7 +7766,7 @@ fn addStaticBinaryenOptionsToModule(mod: *std.Build.Module) void {
+@@ -8577,7 +8578,7 @@ fn addStaticBinaryenOptionsToModule(mod: *std.Build.Module) void {
          .search_strategy = .mode_first,
      };
      mod.addCSourceFile(.{
@@ -20,10 +20,10 @@ index 8629215..18e6141 100755
      });
      mod.linkSystemLibrary("binaryen", link_static);
 diff --git a/design.md b/design.md
-index 5d7437d..19e6f5b 100644
+index 99eae78..dc7739f 100644
 --- a/design.md
 +++ b/design.md
-@@ -2443,6 +2443,13 @@ behaves in any module.
+@@ -2717,6 +2717,13 @@ behaves in any module.
  
  ### Compile-Time Evaluation And Static Storage
  
@@ -37,7 +37,7 @@ index 5d7437d..19e6f5b 100644
  Frontend task completion and checked-value completion are distinct boundaries.
  The frontend prepares immutable checked types, bodies, binding identities, and
  selected root requests before evaluating those roots. Importers may consume
-@@ -2973,6 +2980,18 @@ the continuation reads, so target LIR lowering selects run/omit per consumer
+@@ -3261,6 +3268,18 @@ the continuation reads, so target LIR lowering selects run/omit per consumer
  without any merge. Checked loop mutation and state merge plans likewise
  never look inside expect bodies, so both expect modes read the same plans.
  
@@ -56,7 +56,7 @@ index 5d7437d..19e6f5b 100644
  Compile-time evaluation is a function of the checked program alone. Every
  command that finalizes checking specializes the same roots, every checked
  module's compile-time requests plus the platform entrypoints of the
-@@ -3848,6 +3867,12 @@ capacity, while `release_excess_capacity` rebuilds for the live item count.
+@@ -4115,6 +4134,12 @@ allocating, as `List.clear` does.
  
  ## Source Parsing Boundary
  
@@ -69,11 +69,28 @@ index 5d7437d..19e6f5b 100644
  Parsing is a token-first stage. Tokenization produces the only cursor input for
  the parser, and the parser walks that token buffer directly. The parser does not
  use recursive grammar functions, and it does not keep source substrings as an
+diff --git a/src/check/checked_artifact.zig b/src/check/checked_artifact.zig
+index 1429625..8e0e4b7 100644
+--- a/src/check/checked_artifact.zig
++++ b/src/check/checked_artifact.zig
+@@ -31200,6 +31200,12 @@ fn completeConstantReadersWithWriter(
+     candidates: []const u32,
+     scope: *const ConstLookupScope,
+ ) Allocator.Error!void {
++    // Stored images always use 64-bit words. ValueFormImage.copyStored
++    // relocates their pointers and reads the result as native Roc values.
++    // On wasm32 that reads capacity as length and misaddresses nested
++    // allocations. Keep constant readers on the ordinary evaluator there.
++    if (@sizeOf(usize) != const_store.image_word_size) return;
++
+     const State = enum(u8) { other, written, pending };
+     const states = try allocator.alloc(State, roots.len);
+     defer allocator.free(states);
 diff --git a/src/compile/cache_manager.zig b/src/compile/cache_manager.zig
-index f5f68af..45a8b81 100644
+index 6c5bfe8..e9e8b5e 100644
 --- a/src/compile/cache_manager.zig
 +++ b/src/compile/cache_manager.zig
-@@ -21,6 +21,9 @@ const artifacts = @import("artifact_store.zig");
+@@ -23,6 +23,9 @@ const artifacts = @import("artifact_store.zig");
  /// Public `CacheManager` declaration.
  pub const CacheManager = struct {
      config: CacheConfig,
@@ -82,8 +99,8 @@ index f5f68af..45a8b81 100644
 +    storage: enum { native, core_ctx } = .native,
      roc_ctx: CoreCtx = undefined,
      allocator: Allocator,
-     stats: CacheStats,
-@@ -155,6 +158,27 @@ pub const CacheManager = struct {
+     /// Per-cache counters that only tests read. Release compilers neither
+@@ -171,6 +174,27 @@ pub const CacheManager = struct {
          return .{ .allocator = allocator, .io = self.roc_ctx.std_io, .root = try std.fs.path.join(allocator, &.{ root, artifacts.format_directory }) };
      }
  
@@ -111,7 +128,7 @@ index f5f68af..45a8b81 100644
      fn familyFor(kind: Kind) artifacts.Family {
          return switch (kind) {
              .checked => .checked,
-@@ -208,8 +232,28 @@ pub const CacheManager = struct {
+@@ -224,8 +248,28 @@ pub const CacheManager = struct {
      };
  
      fn storeEntry(self: *Self, allocator: Allocator, kind: Kind, family: artifacts.Family, key: [32]u8, source: EntrySource, size: usize, scope: []const u8, name: []const u8) void {
@@ -141,7 +158,7 @@ index f5f68af..45a8b81 100644
          const store = self.storeHandle() orelse {
              self.recordStoreFailureFor(kind);
              return;
-@@ -220,7 +264,6 @@ pub const CacheManager = struct {
+@@ -236,7 +280,6 @@ pub const CacheManager = struct {
              return;
          };
          defer stage.deinit();
@@ -149,7 +166,7 @@ index f5f68af..45a8b81 100644
          const result = if (family.framed())
              self.roc_ctx.writeFileStream(stage.path, .{ .context = &framed, .write = FramedEntry.write })
          else switch (source) {
-@@ -270,8 +313,14 @@ pub const CacheManager = struct {
+@@ -286,8 +329,14 @@ pub const CacheManager = struct {
      /// discarded and missed.
      pub fn loadFamilyBytes(self: *Self, family: artifacts.Family, key: [32]u8, scope: []const u8) ?LoadedBytes {
          std.debug.assert(family.framed());
@@ -165,7 +182,7 @@ index f5f68af..45a8b81 100644
          const store = self.storeHandle() orelse {
              self.recordMissFor(.checked);
              return null;
-@@ -330,6 +379,12 @@ pub const CacheManager = struct {
+@@ -347,6 +396,12 @@ pub const CacheManager = struct {
      ) void {
          self.recordInvalidationFor(kind);
          self.verboseLog(self.allocator, "Discarding corrupt {s} cache entry {s}: " ++ reason ++ "\n", .{ @tagName(family), std.fmt.bytesToHex(key, .lower) } ++ args);
@@ -178,7 +195,7 @@ index f5f68af..45a8b81 100644
          if (comptime threading.is_freestanding) return;
          const store = self.storeHandle() orelse return;
          store.discard(identity(family, key, scope), stamp);
-@@ -407,8 +462,15 @@ pub const CacheManager = struct {
+@@ -424,8 +479,15 @@ pub const CacheManager = struct {
      }
  
      fn mapFamily(self: *Self, allocator: Allocator, kind: Kind, family: artifacts.Family, key: [32]u8, scope: []const u8) ?CacheModule.CacheData {
@@ -196,10 +213,10 @@ index f5f68af..45a8b81 100644
              self.recordMissFor(kind);
              return null;
 diff --git a/src/compile/compile_build.zig b/src/compile/compile_build.zig
-index 08c099a..700c3c4 100644
+index e22f260..3b54636 100644
 --- a/src/compile/compile_build.zig
 +++ b/src/compile/compile_build.zig
-@@ -34,6 +34,20 @@ pub const RuntimeLoweringConfig = struct {
+@@ -35,6 +35,20 @@ pub const RuntimeLoweringConfig = struct {
      include_internal_static_data: bool = false,
  };
  
@@ -220,7 +237,7 @@ index 08c099a..700c3c4 100644
  /// The underlying system I/O type, derived from CoreCtx to avoid
  /// referencing the raw Zig I/O type directly (which is banned in core modules).
  const Report = reporting.Report;
-@@ -208,6 +222,9 @@ pub const PostCheckPublicationMode = enum {
+@@ -204,6 +218,9 @@ pub const PostCheckPublicationMode = enum {
  // This module is designed to be integrated at the compile layer to avoid base<->compile circular dependencies.
  /// Main workspace-level build orchestrator that coordinates multiple packages
  pub const BuildEnv = struct {
@@ -230,16 +247,16 @@ index 08c099a..700c3c4 100644
      gpa: Allocator,
      mode: Mode,
      max_threads: usize,
-@@ -976,6 +993,8 @@ pub const BuildEnv = struct {
-         coord.setWatchInputTracking(self.track_watch_inputs);
+@@ -1059,6 +1076,8 @@ pub const BuildEnv = struct {
+         coord.record_derived_needs = self.record_derived_needs;
          coord.cancel_request = self.cancel_request;
          coord.runtime_lowering = self.runtime_lowering;
 +        coord.compile_time_event_callback = self.compile_time_event_callback;
 +        coord.compile_time_root_event_callback = self.compile_time_root_event_callback;
          coord.debug_observer = self.debug_observer;
          coord.compile_time_program_observer = self.compile_time_program_observer;
-         coord.setDetailedLoweringTiming(self.detailed_lowering_timing);
-@@ -1013,6 +1032,13 @@ pub const BuildEnv = struct {
+         coord.platform_checked_observer = self.platform_checked_observer;
+@@ -1103,6 +1122,13 @@ pub const BuildEnv = struct {
          return if (session.completed) |*completed| completed else null;
      }
  
@@ -253,8 +270,8 @@ index 08c099a..700c3c4 100644
      /// Reuse compilation workers for post-check lowering after checking finishes.
      ///
      /// Embeddings without a coordinator retain sequential post-check lowering.
-@@ -1391,6 +1417,13 @@ pub const BuildEnv = struct {
-         try self.finishCheckedProgram();
+@@ -1549,6 +1575,13 @@ pub const BuildEnv = struct {
+         }
      }
  
 +    /// Publish frontend reports for an embedding that stops after a failed
@@ -268,10 +285,10 @@ index 08c099a..700c3c4 100644
          const coord = self.coordinator orelse
              base.invariant("build env invariant violated: checked program finished before coordinator initialization", .{});
 diff --git a/src/compile/coordinator.zig b/src/compile/coordinator.zig
-index f8a23ae..318b967 100644
+index a8e1df2..1ab6f3e 100644
 --- a/src/compile/coordinator.zig
 +++ b/src/compile/coordinator.zig
-@@ -2287,6 +2287,10 @@ const BoxyObjects = struct {
+@@ -2353,6 +2353,10 @@ pub const PlatformCheckedObserver = struct {
  
  /// Coordinator manages all compilation state and coordinates workers
  pub const Coordinator = struct {
@@ -282,16 +299,16 @@ index f8a23ae..318b967 100644
      gpa: Allocator,
      mode: Mode,
      max_threads: usize,
-@@ -4132,6 +4136,8 @@ pub const Coordinator = struct {
-         // Explicit tests retain check-like validation of every initializer.
-         options.validate_every_comptime_root = explicit_runtime;
+@@ -4219,6 +4223,8 @@ pub const Coordinator = struct {
+             }
+         }
          options.discovery_roots = .{ .requests = discovery_requests.items, .source_modules = discovery_sources.items };
 +        options.module_event_callback = self.compile_time_event_callback;
 +        options.module_root_event_callback = self.compile_time_root_event_callback;
          options.defer_debug_replay = !replay_cached_debug;
          options.debug_observer = self.debug_observer;
          options.compile_time_program_observer = self.compile_time_program_observer;
-@@ -4637,7 +4643,7 @@ pub const Coordinator = struct {
+@@ -4725,7 +4731,7 @@ pub const Coordinator = struct {
                  );
                  defer rb.deinit();
                  for (state.problems.problems.items) |problem| {
@@ -300,7 +317,7 @@ index f8a23ae..318b967 100644
                  }
              }
              while (self.modules.pop()) |mod| {
-@@ -4656,7 +4662,7 @@ pub const Coordinator = struct {
+@@ -4744,7 +4750,7 @@ pub const Coordinator = struct {
                  );
                  defer rb.deinit();
                  for (state.problems.problems.items) |problem| {
@@ -309,7 +326,7 @@ index f8a23ae..318b967 100644
                  }
              }
          }
-@@ -4671,6 +4677,15 @@ pub const Coordinator = struct {
+@@ -4759,6 +4765,15 @@ pub const Coordinator = struct {
          }
      };
  
@@ -325,7 +342,7 @@ index f8a23ae..318b967 100644
      /// A finalized module's checked entry, written by a worker after commit.
      const PendingStore = struct {
          coordinator: *Coordinator,
-@@ -4743,8 +4758,9 @@ pub const Coordinator = struct {
+@@ -4832,8 +4847,9 @@ pub const Coordinator = struct {
          );
          defer rb.deinit();
          const problems = state.problems.problems.items;
@@ -336,7 +353,7 @@ index f8a23ae..318b967 100644
          }
          if (artifact.hasUnboundPlatformRequirements()) {
              var diagnostics = try CheckedArtifact.EvaluationDiagnostics.fromStore(artifact.canonical_names.allocator, &state.problems);
-@@ -4767,7 +4783,12 @@ pub const Coordinator = struct {
+@@ -4856,7 +4872,12 @@ pub const Coordinator = struct {
          const evaluation_reported = state.problems.problems.items.len != checking_count;
          const reproducible = !state.problems.unreproducible_reports and
              !(evaluation_reported and hasUnevaluatedRequestsUnderAnyStrategy(artifact));
@@ -351,7 +368,7 @@ index f8a23ae..318b967 100644
                  .{}
              else
 diff --git a/src/eval/compile_time_finalization.zig b/src/eval/compile_time_finalization.zig
-index 85ad616..cbbf5bc 100644
+index 61060e7..cc2a199 100644
 --- a/src/eval/compile_time_finalization.zig
 +++ b/src/eval/compile_time_finalization.zig
 @@ -56,6 +56,21 @@ pub const DebugObserver = struct {
@@ -376,7 +393,7 @@ index 85ad616..cbbf5bc 100644
  /// Reads each compile-time program once it is lowered, before it runs: each
  /// `.boxy` program and each stage of a Solved program's evaluation.
  /// Instrumentation that measures the programs compile-time evaluation
-@@ -94,6 +109,10 @@ pub const Options = struct {
+@@ -90,6 +105,10 @@ pub const Options = struct {
      event_callback: ?EventCallback = null,
      debug_observer: ?DebugObserver = null,
      compile_time_program_observer: ?CompileTimeProgramObserver = null,
@@ -387,7 +404,7 @@ index 85ad616..cbbf5bc 100644
      debug_events: ?*DebugEvents = null,
      /// Artifact copies store results independently; shared slots publish once.
      publish_shared_slots: bool = true,
-@@ -212,6 +231,7 @@ const DebugEvents = struct {
+@@ -207,6 +226,7 @@ const DebugEvents = struct {
      const Event = struct {
          module: checked.ModuleId,
          root: checked.ComptimeRootId,
@@ -395,7 +412,7 @@ index 85ad616..cbbf5bc 100644
          sequence: usize,
          is_repl: bool,
          message: []const u8,
-@@ -240,7 +260,7 @@ const DebugEvents = struct {
+@@ -235,7 +255,7 @@ const DebugEvents = struct {
          const owned = try self.allocator.dupe(u8, message);
          errdefer self.allocator.free(owned);
          if (fresh) try self.fresh_roots.ensureUnusedCapacity(self.allocator, 1);
@@ -404,7 +421,7 @@ index 85ad616..cbbf5bc 100644
          if (fresh) self.fresh_roots.putAssumeCapacity(.{ .module = module.bytes, .root = root.id }, {});
      }
  
-@@ -312,7 +332,16 @@ const DebugEvents = struct {
+@@ -306,7 +326,16 @@ const DebugEvents = struct {
  
      fn replay(self: *DebugEvents, options: Options) Allocator.Error!void {
          std.mem.sort(Event, self.events.items, {}, lessThan);
@@ -422,7 +439,7 @@ index 85ad616..cbbf5bc 100644
      }
  };
  
-@@ -1099,6 +1128,8 @@ pub fn finalizeProgram(
+@@ -1110,6 +1139,8 @@ pub fn finalizeProgram(
          quiet_options.stderr = null;
          quiet_options.debug_observer = null;
          quiet_options.event_callback = null;
@@ -431,7 +448,7 @@ index 85ad616..cbbf5bc 100644
          quiet_options.keep_artifacts = false;
          quiet_options.unfinalized_reports = if (options.unfinalized_reports != null) quiet_unfinalized.reports() else null;
          var quiet_events = DebugEvents{ .allocator = allocator };
-@@ -5723,7 +5754,7 @@ fn evalInterpreterLiteralRoot(
+@@ -5728,7 +5759,7 @@ fn evalInterpreterLiteralRoot(
      // A failure that read a member of its group not yet evaluated
      // (`Options.retry`) leaves the root for the group to run again.
      if (failure) |failed| if (options.retry) |retry| if (retry.holds(failed.meaning)) return false;
@@ -440,7 +457,7 @@ index 85ad616..cbbf5bc 100644
      for (interpreter.getExpectFailures()) |expect_failure| {
          try reportLiteralRootExpectFailure(owners, lowered, plan, expect_failure.message, expect_failure.region, expect_failure.loc);
      }
-@@ -5779,7 +5810,7 @@ fn evalDevLiteralRoot(
+@@ -5784,7 +5815,7 @@ fn evalDevLiteralRoot(
      // (`Options.retry`) leaves the root for the group to run again.
      if (failure) |failed| if (options.retry) |retry| if (retry.holds(failed.meaning)) return false;
      for (host.events.items) |event| switch (event) {
@@ -449,7 +466,7 @@ index 85ad616..cbbf5bc 100644
          .expect_failed => |expect_failure| {
              const failed_at = native.failedAt(expect_failure.point);
              try reportLiteralRootExpectFailure(owners, lowered, plan, expect_failure.message, failed_at.region, failed_at.loc);
-@@ -7769,11 +7800,34 @@ fn reportsObservations(root: checked.CompileTimeRoot) bool {
+@@ -7814,11 +7845,34 @@ fn reportsObservations(root: checked.CompileTimeRoot) bool {
  
  fn reportDebugMessage(allocator: Allocator, options: Options, module: checked.ModuleId, root: checked.CompileTimeRoot, message: []const u8) Allocator.Error!void {
      if (options.debug_events) |events| return events.append(module, root, message);
@@ -484,7 +501,7 @@ index 85ad616..cbbf5bc 100644
      if (is_repl) {
          if (options.event_callback) |callback| callback.notify(callback.context, .{ .dbg = message });
      }
-@@ -7784,6 +7838,60 @@ fn emitDebugMessage(allocator: Allocator, options: Options, is_repl: bool, messa
+@@ -7829,6 +7883,60 @@ fn emitDebugMessage(allocator: Allocator, options: Options, is_repl: bool, messa
      }
  }
  
@@ -546,10 +563,10 @@ index 85ad616..cbbf5bc 100644
  pub fn failedAtCheckedError(meaning: ?lir.LIR.FailureMeaning) bool {
      return if (meaning) |known| known == .checked_error else false;
 diff --git a/src/eval/host_trampoline.S b/src/eval/host_trampoline.S
-index 41af0c5..39172a5 100644
+index f1cd663..588cd65 100644
 --- a/src/eval/host_trampoline.S
 +++ b/src/eval/host_trampoline.S
-@@ -159,3 +159,10 @@ _rocCallTrampoline:
+@@ -235,3 +235,10 @@ TRAMPOLINE:
  #endif
  
  #endif
@@ -561,7 +578,7 @@ index 41af0c5..39172a5 100644
 +.int8 0
 +#endif
 diff --git a/src/parse/Parser.zig b/src/parse/Parser.zig
-index 9a4c4b6..0396165 100644
+index 683010c..73c7337 100644
 --- a/src/parse/Parser.zig
 +++ b/src/parse/Parser.zig
 @@ -30,6 +30,8 @@ pub const Parser = @This();
@@ -573,7 +590,7 @@ index 9a4c4b6..0396165 100644
  tok_buf: TokenizedBuffer,
  store: NodeStore,
  decl_index: DeclIndex,
-@@ -1044,7 +1046,10 @@ pub fn runFile(self: *Parser) std.mem.Allocator.Error!void {
+@@ -1193,7 +1195,10 @@ pub fn runFile(self: *Parser) std.mem.Allocator.Error!void {
      const scratch_top = self.store.scratchTop(AST.Statement);
  
      while (self.peek() != .EndOfFile) {
@@ -586,10 +603,10 @@ index 9a4c4b6..0396165 100644
      }
  
 diff --git a/src/parse/mod.zig b/src/parse/mod.zig
-index 03e1caf..3e6ceae 100644
+index cdfb1b4..7a3d6ff 100644
 --- a/src/parse/mod.zig
 +++ b/src/parse/mod.zig
-@@ -96,6 +96,36 @@ fn fileRootNode(parser: *Parser) Allocator.Error!u32 {
+@@ -99,6 +99,36 @@ fn fileRootNode(parser: *Parser) Allocator.Error!u32 {
      return 0;
  }
  
@@ -626,19 +643,3 @@ index 03e1caf..3e6ceae 100644
  fn exprRootNode(parser: *Parser) Allocator.Error!u32 {
      const id = try parser.runExpr();
      return @backingInt(id);
-diff --git a/src/check/checked_artifact.zig b/src/check/checked_artifact.zig
---- a/src/check/checked_artifact.zig
-+++ b/src/check/checked_artifact.zig
-@@ -27102,6 +27102,12 @@
-     candidates: []const u32,
-     scope: *const ConstLookupScope,
- ) Allocator.Error!void {
-+    // Stored images always use 64-bit words. ValueFormImage.copyStored
-+    // relocates their pointers and reads the result as native Roc values.
-+    // On wasm32 that reads capacity as length and misaddresses nested
-+    // allocations. Keep constant readers on the ordinary evaluator there.
-+    if (@sizeOf(usize) != const_store.image_word_size) return;
-+
-     const State = enum(u8) { other, written, pending };
-     const states = try allocator.alloc(State, roots.len);
-     defer allocator.free(states);
