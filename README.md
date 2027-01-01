@@ -139,7 +139,7 @@ zig build serve
 
 Open <http://127.0.0.1:4173/web/edit.html>.
 The homepage, notebook editor, format playground and installation guide use
-Joy 0.36.0-rc.1 and joy-html 0.19.0-rc.1. Run `zig build site` to build them all. For changes only to
+Joy 0.36.0-rc.2 and joy-html 0.19.0-rc.3. Run `zig build site` to build them all. For changes only to
 the synchronous Roc module used by CodeMirror, run `zig build editor`.
 Run `zig build test-site` for
 [roc-star correctness and scaling checks](docs/installation.md#homepage-and-editor-checks).

@@ -369,7 +369,7 @@ the four page entry points and `site/notebook.roc`. Put a small `expect`
 with a `##` description next to the rule it checks. Use the roc-star suites
 in `tests/home` for event sequences, generated inputs and scaling checks.
 
-The runner stages Joy's pure modules from the resolved Joy 0.36.0-rc.1 release
+The runner stages Joy's pure modules from the resolved Joy 0.36.0-rc.2 release
 so roc-star 0.12.1 drives the same `Home`, `Studio` and `Formats` TEA modules
 as the browser, inspecting `Html(msg)` trees with `joy-html`'s `Query` module.
 When updating Joy, match the `joy-html` URL in `tests/home/main.roc` and
