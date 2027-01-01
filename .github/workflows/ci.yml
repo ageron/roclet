@@ -82,6 +82,16 @@ jobs:
           git -C "$RUNNER_TEMP/roc" remote add origin "$(jq -r .compilerRepository compiler.lock.json)"
           git -C "$RUNNER_TEMP/roc" fetch --depth=1 origin "$(jq -r .compilerCommit compiler.lock.json)"
           sh tools/prepare-compiler.sh "$RUNNER_TEMP/roc"
+      - name: Configure swap on cache miss
+        if: steps.engines.outputs.cache-hit != 'true'
+        run: |
+          free -h
+          swapon --show || true
+          sudo fallocate -l 16G /swapfile-roclet
+          sudo chmod 600 /swapfile-roclet
+          sudo mkswap /swapfile-roclet
+          sudo swapon /swapfile-roclet
+          free -h
       - name: Build engines on cache miss (ReleaseFast)
         if: steps.engines.outputs.cache-hit != 'true'
         run: |
@@ -103,6 +113,8 @@ jobs:
       - name: Summarize native build and test timings
         if: ${{ always() }}
         run: |
+          free -h || true
+          sudo dmesg -T | grep -iE 'oom|killed|out of memory|swap' | tail -n 30 || true
           if [ -f "$RUNNER_TEMP/roclet-native-tests.log" ]; then
             {
               echo '### Native build and test timings'
