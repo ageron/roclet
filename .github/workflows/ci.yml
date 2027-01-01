@@ -35,7 +35,8 @@ jobs:
   verify:
     name: Build, test, and package
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # A cold run builds both LLVM ReleaseFast engines sequentially (~50m on Roc c54e76d).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Report initial disk space
