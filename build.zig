@@ -122,6 +122,9 @@ pub fn build(b: *std.Build) void {
 
     const workspace_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("compiler-adapter/workspace.zig"), .target = host, .optimize = .safe, .link_libc = true }) });
     inline for (.{ "ctx", "unbundle", "build_options" }) |module| workspace_tests.root_module.addImport(module, roc.module(module));
+    workspace_tests.root_module.addImport("compiler_identity", roc.module("compile").import_table.get("compiler_identity").?);
+    const host_zstd = roc.builder.dependency("zstd", .{ .target = host, .optimize = .safe });
+    workspace_tests.root_module.linkLibrary(host_zstd.artifact("zstd"));
     const workspace_run = b.addRunArtifact(workspace_tests);
     b.step("test-workspace", "Verify compiler artifact persistence and package extraction").dependOn(&workspace_run.step);
     const fixture_tool = b.addExecutable(.{ .name = "roclet-package-fixture", .root_module = b.createModule(.{ .root_source_file = b.path("tools/package-fixture.zig"), .target = host, .optimize = .small }) });
@@ -256,9 +259,15 @@ fn adapterModule(b: *std.Build, roc: *std.Build.Dependency, options: *std.Build.
         .link_libc = target.result.os.tag != .freestanding,
     });
     inline for (.{ "compile", "lir", "eval", "check", "base", "ctx", "builtins", "roc_target", "build_options", "can", "collections", "reporting", "parse", "unbundle" }) |name| module.addImport(name, roc.module(name));
+    module.addImport("compiler_identity", roc.module("compile").import_table.get("compiler_identity").?);
     const compiled_builtins = roc.module("eval").import_table.get("compiled_builtins").?;
     module.addImport("compiled_builtins", compiled_builtins);
-    if (target.result.cpu.arch == .wasm32) module.addImport("compressed_builtins", compressedBuiltins(b, roc, compiled_builtins));
+    if (target.result.cpu.arch == .wasm32) {
+        module.addImport("compressed_builtins", compressedBuiltins(b, roc, compiled_builtins));
+    } else {
+        const zstd = roc.builder.dependency("zstd", .{ .target = target, .optimize = optimize });
+        module.linkLibrary(zstd.artifact("zstd"));
+    }
     module.addCSourceFile(.{ .file = b.path("vendor/md4c/md4c.c"), .flags = &.{ "-std=c99", "-O2" } });
     module.addIncludePath(b.path("vendor/md4c"));
     module.addImport("roclet_options", options);

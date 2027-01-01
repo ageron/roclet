@@ -217,7 +217,7 @@ for public-domain and private-network setup, including certificate trust.
 
 ## Build from source
 
-Install **Zig 0.17.0**, Git, and tar. Clone this Roclet repository, then obtain a
+Install **Zig 0.17.1**, Git, and tar. Clone this Roclet repository, then obtain a
 Roc compiler checkout:
 
 ```sh
