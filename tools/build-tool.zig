@@ -2,7 +2,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const cwd = std.Io.Dir.cwd();
-const inputs = [_][]const u8{ "build.zig", "build.zig.zon", "tools/prepare-compiler.sh", "tools/compress-builtins.zig", "compiler-adapter/embedding.patch", "compiler-adapter/engine.zig", "compiler-adapter/notebook.zig", "compiler-adapter/analysis.zig", "compiler-adapter/script.zig", "compiler-adapter/engine_state.zig", "compiler-adapter/display.zig", "compiler-adapter/image.zig", "compiler-adapter/workspace.zig", "compiler-adapter/platform.zig", "compiler-adapter/platform/main.roc", "compiler-adapter/platform/Echo.roc", "tools/build-tool.zig", "compiler.lock.json", "compiler-adapter/bridge.zig", "compiler-adapter/native.zig", "compiler-adapter/syntax.zig", "compiler-adapter/document.zig", "compiler-adapter/document_frontend.zig", "vendor/md4c/md4c.c", "vendor/md4c/md4c.h", "vendor/md4c/roclet-md.h" };
+const inputs = [_][]const u8{ "build.zig", "build.zig.zon", "tools/prepare-compiler.sh", "tools/compress-builtins.zig", "compiler-adapter/embedding.patch", "compiler-adapter/engine.zig", "compiler-adapter/notebook.zig", "compiler-adapter/analysis.zig", "compiler-adapter/script.zig", "compiler-adapter/engine_state.zig", "compiler-adapter/display.zig", "compiler-adapter/image.zig", "compiler-adapter/workspace.zig", "compiler-adapter/platform.zig", "compiler-adapter/platform/main.roc", "compiler-adapter/platform/Echo.roc", "tools/build-tool.zig", "compiler.lock.json", "compiler-adapter/bridge.zig", "compiler-adapter/native.zig", "compiler-adapter/syntax.zig", "compiler-adapter/document.zig", "compiler-adapter/baseline.zig", "compiler-adapter/document_frontend.zig", "vendor/md4c/md4c.c", "vendor/md4c/md4c.h", "vendor/md4c/roclet-md.h" };
 const runtime_inputs = [_][]const u8{ "vendor/roclet-display/Display.roc", "vendor/roclet-display/Input.roc", "vendor/roclet-display/InputValues.roc", "dependencies/roclet-display-url.txt" };
 const Lock = struct { protocol: u32, compilerRepository: []const u8, compilerCommit: []const u8, zigVersion: []const u8, nativeOptimize: []const u8, wasmOptimize: []const u8 };
 fn path(gpa: Allocator, root: []const u8, relative: []const u8) ![]const u8 {
@@ -113,11 +113,116 @@ fn check(gpa: Allocator, io: std.Io, root: []const u8) !void {
         if (!std.mem.eql(u8, entry.value_ptr.object.get("sha256").?.string, &(try artifactHash(io, file)).sha256)) return error.ArtifactHashMismatch;
     }
 }
+fn rocCacheDir(gpa: Allocator, init: std.process.Init) ![]const u8 {
+    if (init.environ_map.get("XDG_CACHE_HOME")) |dir| if (dir.len > 0) return std.fs.path.join(gpa, &.{ dir, "roc/packages" });
+    if (init.environ_map.get("LOCALAPPDATA")) |dir| if (dir.len > 0) return std.fs.path.join(gpa, &.{ dir, "roc/packages" });
+    const home = init.environ_map.get("HOME") orelse return error.MissingHomeDirectory;
+    return std.fs.path.join(gpa, &.{ home, ".cache/roc/packages" });
+}
+
+fn joyBundleHash(main_roc: []const u8) ![]const u8 {
+    const marker = "pf: platform \"";
+    const start = (std.mem.find(u8, main_roc, marker) orelse return error.MissingJoyPlatform) + marker.len;
+    const end = std.mem.findScalarPos(u8, main_roc, start, '"') orelse return error.MissingJoyPlatform;
+    const url = main_roc[start..end];
+    const slash = (std.mem.findScalarLast(u8, url, '/') orelse return error.InvalidJoyPlatformUrl) + 1;
+    const file = url[slash..];
+    if (!std.mem.endsWith(u8, file, ".tar.zst")) return error.InvalidJoyPlatformUrl;
+    return file[0 .. file.len - ".tar.zst".len];
+}
+
+fn buildSite(init: std.process.Init, root: []const u8, compiler: []const u8) !void {
+    const gpa = init.arena.allocator();
+    const roc = try std.Io.Dir.cwd().realPathFileAlloc(init.io, compiler, gpa);
+    const bin = std.fs.path.dirname(roc) orelse return error.ExpectedRocCompilerPath;
+    // The tool starts child builds by looking up `roc` on PATH.
+    const search = if (init.environ_map.get("PATH")) |inherited|
+        try std.fmt.allocPrint(gpa, "{s}{c}{s}", .{ bin, std.fs.path.delimiter, inherited })
+    else
+        bin;
+    try init.environ_map.put("PATH", search);
+    const io = init.io;
+    const site = try path(gpa, root, "site");
+
+    // Compile all four Joy pages. Roc downloads and verifies the pinned Joy
+    // and joy-html bundles on the first build.
+    inline for (.{ "main", "guide", "studio-main", "playground" }, .{ "home", "guide", "studio", "playground" }) |src, dest| {
+        try runSiteCompiler(init, site, &.{ roc, "build", "--target=wasm32", "--opt=size", src ++ ".roc", "--output=../web/" ++ dest ++ ".wasm" });
+    }
+
+    // Build web/joy-runtime.mjs from the pinned Joy bundle's minified runtime
+    // plus the clipboard and DOM feature modules used by the site apps.
+    const bundle_hash = try joyBundleHash(try read(gpa, io, try path(gpa, site, "main.roc")));
+    const cache = try rocCacheDir(gpa, init);
+    const bundle_dir = try std.fs.path.join(gpa, &.{ cache, bundle_hash });
+    const core_js = try read(gpa, io, try std.fs.path.join(gpa, &.{ bundle_dir, "www/min/runtime.js" }));
+    const clipboard_js = try read(gpa, io, try std.fs.path.join(gpa, &.{ bundle_dir, "www/min/features/clipboard.js" }));
+    const dom_js = try read(gpa, io, try std.fs.path.join(gpa, &.{ bundle_dir, "www/min/features/dom.js" }));
+    const runtime_js = try std.mem.concat(gpa, u8, &.{ core_js, "\n", clipboard_js, "\n", dom_js, "\n" });
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/joy-runtime.mjs"), .data = runtime_js });
+
+    // Prerender Home and Install using Joy's pure modules + joy-html Html.render
+    // so both pages are readable before WebAssembly loads and hydrate cleanly.
+    const prerender = try path(gpa, root, ".zig-cache/roclet-prerender");
+    const pf_dir = try std.fs.path.join(gpa, &.{ prerender, "platform" });
+    try cwd.createDirPath(io, pf_dir);
+    inline for (.{ "Clipboard", "Console", "DOM", "Effect", "Http", "Keyboard", "Lazy", "Media", "Navigation", "Port", "Sub", "Test", "Time", "WebCrypto", "Wire" }) |mod| {
+        try cwd.copyFile(try std.fs.path.join(gpa, &.{ bundle_dir, mod ++ ".roc" }), cwd, try std.fs.path.join(gpa, &.{ pf_dir, mod ++ ".roc" }), io, .{});
+    }
+    const pf_main = try read(gpa, io, try std.fs.path.join(gpa, &.{ bundle_dir, "main.roc" }));
+    const html_key = "html: \"";
+    const html_start = (std.mem.find(u8, pf_main, html_key) orelse return error.MissingJoyHtmlPin) + html_key.len;
+    const html_end = std.mem.findScalarPos(u8, pf_main, html_start, '"') orelse return error.MissingJoyHtmlPin;
+    const html_url = pf_main[html_start..html_end];
+    const pkg_header = try std.fmt.allocPrint(gpa, "package [Clipboard, Console, DOM, Effect, Http, Keyboard, Lazy, Media, Navigation, Port, Sub, Test, Time, WebCrypto, Wire] {{ html: \"{s}\" }}\n", .{html_url});
+    try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(gpa, &.{ pf_dir, "main.roc" }), .data = pkg_header });
+    inline for (.{ "prerender.roc", "Home.roc", "Install.roc", "Landing.roc", "Routes.roc" }) |file| {
+        try cwd.copyFile(try path(gpa, site, file), cwd, try std.fs.path.join(gpa, &.{ prerender, file }), io, .{});
+    }
+    const exe_path = try std.fs.path.join(gpa, &.{ prerender, "prerender" });
+    const output_flag = try std.fmt.allocPrint(gpa, "--output={s}", .{exe_path});
+    try runSiteCompiler(init, prerender, &.{ roc, "build", "--opt=dev", "prerender.roc", output_flag });
+    const result = try std.process.run(gpa, io, .{ .argv = &.{exe_path} });
+    if (result.term != .exited or result.term.exited != 0) return error.PrerenderFailed;
+    const rendered = std.mem.trimEnd(u8, result.stdout, "\r\n");
+    const split = "<!--ROCLET_PRERENDER_SPLIT-->";
+    const split_at = std.mem.find(u8, rendered, split) orelse return error.InvalidPrerenderOutput;
+    const home_html = rendered[0..split_at];
+    const install_html = rendered[split_at + split.len ..];
+
+    const marker = "<!--ROCLET_PRERENDER-->";
+    const home_template = try read(gpa, io, try path(gpa, site, "index.html"));
+    if (std.mem.count(u8, home_template, marker) != 1) return error.MissingPrerenderMarker;
+    const home_page = try std.mem.replaceOwned(u8, gpa, home_template, marker, home_html);
+    try cwd.createDirPath(io, try path(gpa, site, "dist"));
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, site, "dist/index.html"), .data = home_page });
+
+    const guide_template = try read(gpa, io, try path(gpa, site, "guide.html"));
+    if (std.mem.count(u8, guide_template, marker) != 1) return error.MissingPrerenderMarker;
+    const guide_page = try std.mem.replaceOwned(u8, gpa, guide_template, marker, install_html);
+    try cwd.writeFile(io, .{ .sub_path = try path(gpa, root, "web/install.html"), .data = guide_page });
+}
+
+fn runSiteCompiler(init: std.process.Init, dir: []const u8, argv: []const []const u8) !void {
+    var child = try std.process.spawn(init.io, .{
+        .argv = argv,
+        .cwd = .{ .path = dir },
+        .environ_map = init.environ_map,
+    });
+    const term = try child.wait(init.io);
+    // Roc exits with 2 after a successful run with compiler warnings.
+    if (term != .exited or (term.exited != 0 and term.exited != 2)) return error.JoyBuildFailed;
+}
+
 pub fn main(init: std.process.Init) !void {
     const gpa = init.arena.allocator();
     const args = try init.minimal.args.toSlice(gpa);
     if (args.len < 3) return error.InvalidArguments;
     const root = args[2];
+    if (std.mem.eql(u8, args[1], "site")) {
+        if (args.len != 4) return error.ExpectedRocCompilerPath;
+        return buildSite(init, root, args[3]);
+    }
     const lock = try std.json.parseFromSliceLeaky(Lock, gpa, try read(gpa, init.io, try path(gpa, root, "compiler.lock.json")), .{});
     if (std.mem.eql(u8, args[1], "assets")) return runtimeAssets(gpa, init.io, root);
     if (std.mem.eql(u8, args[1], "publish")) return publish(gpa, init.io, root, lock, args[3..]);

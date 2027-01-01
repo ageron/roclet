@@ -17,8 +17,8 @@ async function probe() {
   const bytes=await fetch('/artifacts/roclet.wasm').then(r=>r.arrayBuffer());
   const workerSource=`
     import {createWasmTransport} from ${module('/compiler-adapter/wasm.mjs')};
-    import {BrowserPackages} from ${module('/web/packages.mjs')};
-    import {BuildCache} from ${module('/web/build-cache.mjs')};
+    import {BrowserPackages} from ${module('/web/packages/packages.mjs')};
+    import {BuildCache} from ${module('/web/compiler/build-cache.mjs')};
     let release;const gate=new Promise(resolve=>{release=resolve;});
     onmessage=async({data})=>{
       if(data.release){release();return;}

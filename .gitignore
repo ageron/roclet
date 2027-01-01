@@ -17,3 +17,14 @@ artifacts/
 
 # CI compiled engine cache
 .engine-cache/
+
+# Joy site build
+/site/dist/
+/site/platform/targets/
+/web/editor.wasm
+/web/install.html
+/web/home.wasm
+/web/guide.wasm
+/web/joy-runtime.mjs
+/web/studio.wasm
+/web/playground.wasm

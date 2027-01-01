@@ -1,7 +1,6 @@
 """Smoke-test the actual extracted release, from an unrelated working directory."""
 from pathlib import Path
 import socket
-import re
 import subprocess
 import sys
 import tempfile
@@ -40,10 +39,22 @@ def check(archive):
                             log.seek(0)
                             raise RuntimeError(log.read().decode(errors='replace'))
                         time.sleep(.1)
-                for path in ('install.sh', 'install.ps1', 'web/install.html', 'web/edit.html', 'web/open-notebook.mjs', 'artifacts/manifest.json', 'artifacts/roclet.wasm', 'artifacts/display.json'):
+                for path in (
+                    'LICENSE', 'THIRD_PARTY_NOTICES.md', 'install.sh', 'install.ps1',
+                    'web/joy-runtime.mjs', 'web/home.wasm', 'web/ports/home-ports.mjs', 'web/files/open-notebook.mjs',
+                    'web/install.html', 'web/guide.mjs', 'web/guide.wasm',
+                    'web/formats.html', 'web/formats.mjs', 'web/playground.wasm',
+                    'web/edit.html', 'web/edit.mjs', 'web/ports/toolbar-ports.mjs', 'web/studio.wasm',
+                    'web/ports/roc.mjs', 'web/editor.wasm',
+                    'artifacts/manifest.json', 'artifacts/roclet.wasm', 'artifacts/display.json',
+                ):
                     request = urllib.request.Request(f'http://127.0.0.1:{port}/{path}', headers=headers)
                     with urllib.request.urlopen(request, timeout=10) as response:
                         assert response.read() == (root / path).read_bytes(), path
+                landing = (root / 'index.html').read_text(encoding='utf-8')
+                assert 'Reactive notebooks' in landing and 'web/home.wasm' in landing
+                guide = (root / 'web/install.html').read_text(encoding='utf-8')
+                assert 'Install the Roclet server' in guide and 'data-wasm="guide.wasm"' in guide
                 print('Extracted server release serves all required assets.')
             finally:
                 process.terminate()

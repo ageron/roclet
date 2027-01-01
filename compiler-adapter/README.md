@@ -223,13 +223,13 @@ artifact identities and serialized payloads use the workspace's atomic byte
 writes. This supports both native and WASM engines without opening Roc's native
 artifact catalog; the workspace owns persistence and eviction.
 
-`web/build-cache.mjs` persists artifacts in IndexedDB with per-entry SHA-256
+`web/compiler/build-cache.mjs` persists artifacts in IndexedDB with per-entry SHA-256
 verification and recency eviction. Compiler artifacts and verified package
 archives each have a separate 32 MiB / 512-entry bound across namespaces, so
 compiler revision churn cannot evict source archives. Unavailable browser
 storage does not prevent compilation. Compiler artifacts are distinct from saved
 output snapshots: restoring an output does not count as a compiler-cache hit.
-`web/workspace-conformance.mjs` verifies that importing actual emitted artifacts
+`tests/browser/workspace-conformance.mjs` verifies that importing actual emitted artifacts
 into a fresh WASM instance reduces misses, alongside module invalidation,
 corruption recovery, and offline verified-package restoration.
 The live virtual compiler-artifact store has its own 24 MiB / 512-entry LRU

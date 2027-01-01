@@ -10,7 +10,7 @@
   ]);
   assert(config.endpoint,'Configure a public fetcher endpoint for this probe');
   assert(!mirror.packages.some(entry=>entry.url===url),'The test package must remain outside the static mirror');
-  const {DocumentSession}=await import('/web/document-session.mjs');
+  const {DocumentSession}=await import('/web/compiler/document-session.mjs');
   const session=new DocumentSession(bytes),waiting=[],progress=[];
   const source=`app [] { crc: "${url}" }\n\nimport crc.Crc32\nout_ok = Crc32.checksum("123456789".to_utf8()) == 0xCBF43926\n`;
   const request={operation:'document',action:'evaluate',format:'roc',source};
@@ -24,7 +24,7 @@
     check(await session.request(edited,options));
     session.stop();check(await session.request(edited,options));
     const [{createWasmTransport},{BuildCache,compilerNamespace},{BrowserPackages}]=await Promise.all([
-      import('/compiler-adapter/wasm.mjs'),import('/web/build-cache.mjs'),import('/web/packages.mjs'),
+      import('/compiler-adapter/wasm.mjs'),import('/web/compiler/build-cache.mjs'),import('/web/packages/packages.mjs'),
     ]);
     const raw=await createWasmTransport(bytes),namespace=await compilerNamespace(bytes,raw.cacheIdentity());
     const packages=new BrowserPackages(new BuildCache(namespace+':packages'),{fetch:()=>{throw Error('Package networking disabled');}});

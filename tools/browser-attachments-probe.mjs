@@ -7,7 +7,7 @@
   const until=async(predicate,label)=>{for(let i=0;i<900;i++){if(predicate())return;await pause(50);}throw Error(`Timed out: ${label}; ${$('status').textContent}; ${$('attachment-status').textContent}`);};
   await until(()=>document.documentElement.dataset.ready==='true','editor startup');
   const {workbench}=await import('/web/edit.mjs'),bench=workbench(),notebook=bench.active.notebook;
-  const {captureExport,exportBundle,importBundle,exportReport}=await import('/web/sharing.mjs');
+  const {captureExport,exportBundle,importBundle,exportReport}=await import('/web/files/sharing.mjs');
   const manifest=await fetch('/artifacts/manifest.json').then(response=>response.json());
   const reports=[];
   const textValue=text=>'['+[...new TextEncoder().encode(text)].join(', ')+']';
@@ -20,7 +20,7 @@
     assert(files.length===1 && files[0].path==='data/cafe-sales.csv','Direct demo launch did not load its CSV attachment');
     const original=await fetch('/demos/data/cafe-sales.csv').then(response=>response.text());
     assert(await files[0].blob.text()===original,'Direct demo launch changed the CSV bytes');
-    const {DocumentSession}=await import('/web/document-session.mjs');
+    const {DocumentSession}=await import('/web/compiler/document-session.mjs');
     const session=new DocumentSession(await fetch('/artifacts/roclet.wasm').then(response=>response.arrayBuffer()));
     try {
       const result=await session.request({operation:'document',action:'evaluate',format:'roc',source:'app [] {}\n# %%\nimport "data/cafe-sales.csv" as csv : Str\nout_bytes = Str.to_utf8(csv)',files:files.map(file=>({...file,path:`/workspace/${file.path}`}))});
@@ -32,9 +32,9 @@
     assert(stored.attachments.length===1 && await stored.attachments[0].blob.text()===original,'Direct demo launch did not persist its CSV attachment');
     return {result:'pass',checks:['direct CSV demo URL loads, mounts and persists its attachment before evaluation']};
   }
-  notebook.state.autoRun=false;
+  notebook.setAuto(false);
   const source='app [main!] {}\n# %%\nimport "data/values.csv" as csv : Str\nout_text = Str.to_utf8(csv)\n# %%\nimport "data/raw.bin" as bytes : List(U8)\nout_bytes = bytes\n# %%\nout_constant = 7\n';
-  await notebook.open(source,'Attachment checks.roc');notebook.state.autoRun=false;
+  await notebook.open(source,'Attachment checks.roc');notebook.setAuto(false);
   const open=async()=>{$('document-menu').open=true;$('attachments').click();await until(()=>$('attachments-dialog').open,'attachments dialog');};
   const close=()=>$('attachments-dialog').close();
   const select=async path=>{
@@ -114,7 +114,7 @@
   reports.push('duplicate protection, stable replacement paths, removal diagnostics, rename and undo');
 
   await notebook.persist();
-  const {DraftStore}=await import('/web/edit-store.mjs'),store=new DraftStore();
+  const {DraftStore}=await import('/web/storage/edit-store.mjs'),store=new DraftStore();
   const saved=await store.get(notebook.state.id);store.close();
   assert(saved.attachments.length===2 && saved.attachments.every(file=>file.blob instanceof Blob),'Browser persistence lost attachment blobs');
   assert(await saved.attachments.find(file=>file.path==='data/values.csv').blob.text()===original,'Persisted UTF-8 changed');
@@ -136,15 +136,15 @@
   reports.push('IndexedDB Blob persistence, bundle import through File menu, compiler restart');
 
   if(new URL(location.href).searchParams.has('parser-demo')) {
-    const [{createWasmTransport},{BuildCache,compilerNamespace},{BrowserPackages}]=await Promise.all([import('/compiler-adapter/wasm.mjs'),import('/web/build-cache.mjs'),import('/web/packages.mjs')]);
+    const [{createWasmTransport},{BuildCache,compilerNamespace},{BrowserPackages}]=await Promise.all([import('/compiler-adapter/wasm.mjs'),import('/web/compiler/build-cache.mjs'),import('/web/packages/packages.mjs')]);
     const bytes=await fetch('/artifacts/roclet.wasm').then(response=>response.arrayBuffer()),raw=await createWasmTransport(bytes);
     const ns=await compilerNamespace(bytes,raw.cacheIdentity());
-    const {configuredPackageFetch}=await import('/web/package-download.mjs');
+    const {configuredPackageFetch}=await import('/web/packages/package-download.mjs');
     const packages=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:await configuredPackageFetch()});
     const packageSource=await fetch('/fixtures/documents/roc-parser-package.roc').then(response=>response.text());
     const primed=await packages.evaluate(raw,{operation:'document',action:'evaluate',format:'roc',source:packageSource});
     assert(primed.status==='ok',JSON.stringify(primed));
-    await bench.load(bench.active,{example:'csv-attachments'});notebook.state.autoRun=false;
+    await bench.load(bench.active,{example:'csv-attachments'});notebook.setAuto(false);
     result=await notebook.run();assert(result.status==='ok',JSON.stringify(result));
     assert(value('out_revenue').includes('15420'),'CSV demo did not calculate the expected revenue');
     assert(notebook.result.evaluation.values.find(value=>value.root==='out_rows').display.rows.some(row=>row[0]==='Tea, Earl Grey'),'Quoted CSV field was not decoded');
@@ -157,5 +157,42 @@
   await open();await select(notebook.state.attachments[0].path);
   const overflow=$('attachments-dialog').scrollWidth>$('attachments-dialog').clientWidth+1;
   assert(!overflow,'Attachments dialog overflows horizontally');
+  close();
+
+  // A single-file download cannot recover a browser-only project module.
+  // Drive the real switch warning and verify the contents of its recovery ZIP.
+  await notebook.open('# Project recovery', 'Recovery.md');
+  notebook.setAuto(false);
+  await notebook.persist();
+  const originalSave = notebook.store.save, click = HTMLAnchorElement.prototype.click;
+  const downloads = [];
+  const module = 'module [x]\nx = 42';
+  try {
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({name:this.download, bytes:fetch(this.href).then(r => r.arrayBuffer())});
+    };
+    notebook.store.save = async () => { throw new Error('No space left'); };
+    notebook.setProjectFile('Util.roc', module);
+    await until(() => notebook.saveStatus.startsWith('Not saved'), 'storage failure');
+    $('download').click();
+    await until(() => downloads.length === 1, 'source download');
+    assert(downloads[0].name.endsWith('.md') && !notebook.downloadedCurrent, 'Source marked project as recoverable');
+    assert($('notice').textContent.includes('project files'), 'Missing source download warning');
+    const id = notebook.state.id;
+    $('new').click();
+    const recovery = () => [...$('notice').querySelectorAll('button')].find(b => b.textContent === 'Download a copy');
+    await until(recovery, 'recovery action after refused switch');
+    assert(notebook.state.id === id, 'Unsaved project was silently discarded');
+    recovery().click();
+    await until(() => downloads.length === 2 && notebook.downloadedCurrent, 'complete recovery bundle');
+    assert(downloads[1].name.endsWith('.roclet.zip'), 'Recovery omitted the bundle');
+    const restored = await importBundle(await downloads[1].bytes,manifest);
+    assert(restored.record.files.some(file => file.path === 'Util.roc' && file.source === module), 'Missing project module in recovery bundle');
+    assert(await notebook.keep(), 'Complete recovery bundle did not protect the saved revision');
+    reports.push('quota failure, source-only warning, refused switch and project recovery bundle');
+  } finally {
+    notebook.store.save = originalSave;
+    HTMLAnchorElement.prototype.click = click;
+  }
   return {result:'pass',buildMode:manifest.wasmOptimize,checks:reports,dialogOverflow:overflow};
 })()

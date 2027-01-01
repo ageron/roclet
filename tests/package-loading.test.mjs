@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BrowserPackages} from '../web/packages.mjs';
-import {BuildCache,decodeCacheStream} from '../web/build-cache.mjs';
-import {configuredPackageFetch,retryDelay,waitForRetry} from '../web/package-download.mjs';
-import {packageLabel,packageProgressText} from '../web/package-progress.mjs';
+import {BrowserPackages} from '../web/packages/packages.mjs';
+import {BuildCache,decodeCacheStream} from '../web/compiler/build-cache.mjs';
+import {configuredPackageFetch,retryDelay,waitForRetry} from '../web/packages/package-download.mjs';
+import {packageLabel,packageProgressText} from '../web/packages/package-progress.mjs';
 
 const url='https://github.com/ageron/roc-ascii/releases/download/v0.5.1/3mkSijmaYYGXbT6EvDAXyV4Y9YzYncztbWNDfRSr3z3f.tar.zst';
 const endpoint='https://packages.example/api/packages/';
@@ -89,4 +89,38 @@ test('streamed archives cannot bypass the size limit when Content-Length is miss
   const packages=new BrowserPackages(cache,{locks:null,fetch:async()=>new Response(new ReadableStream({pull(controller){count++;controller.enqueue(chunk);},cancel(){cancelled=true;}}))});
   await assert.rejects(packages.install({installPackage(){installed=true;return true;}},url),/32 MiB/);
   assert.equal(installed,false);assert.equal(cancelled,true);assert.deepEqual(decodeCacheStream(await cache.load()),[]);
+});
+
+test('compiler failures during package installation never open or repeat a chooser',async()=>{
+  for(const stage of ['download','choice','resume']) {
+    const cache=new BuildCache(`package-fault-${stage}:packages`,{indexedDB:null});
+    await cache.clear();
+    const bytes=Uint8Array.of(7);
+    const failure=new WebAssembly.RuntimeError('interrupted package installation');
+    let prompts=0,attempts=0;
+    const packages=new BrowserPackages(cache,{
+      locks:locks(),
+      fetch:async()=>stage==='choice'?new Response('',{status:404}):new Response(bytes),
+      loadBundle:async()=>{
+        if(++prompts>1)throw Error('Unexpected retry');
+        return bytes;
+      },
+    });
+    const compiler={installPackage(){attempts++;throw failure;}};
+    await assert.rejects(packages.install(compiler,url,stage==='resume'?{url,bytes}:undefined),error=>error===failure);
+    assert.equal(prompts,stage==='choice'?1:0);
+    assert.equal(attempts,1);
+    assert.deepEqual(decodeCacheStream(await cache.load()),[]);
+  }
+});
+
+test('a failed cached package mount evicts the entry and stops before another download',async()=>{
+  const cache=new BuildCache('failed-package-restore:packages',{indexedDB:null});
+  await cache.clear();
+  let downloads=0;
+  const packages=new BrowserPackages(cache,{fetch:async()=>{downloads++;return new Response(Uint8Array.of(7));}});
+  assert.equal(await packages.install(transport(),url),'downloaded');
+  await assert.rejects(packages.install({installPackage:()=>false},url),/Cannot restore cached Roc package/);
+  assert.equal(downloads,1);
+  assert.deepEqual(decodeCacheStream(await cache.load()),[]);
 });

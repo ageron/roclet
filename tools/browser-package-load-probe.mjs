@@ -26,7 +26,7 @@
   assert($('status').textContent.includes('2 tests passed') && await cached()===1,'Calendar assertions or archive persistence failed');
   $('stop').click();$('run').click();await until(()=>$('status').textContent.startsWith('Current'));
   assert(!dialog(),'Restart did not restore the user-loaded archive');
-  const {editorFor}=await import('/web/cell-editor.mjs');
+  const {editorFor}=await import('/web/editor/cell-editor.mjs');
   const parserUrl='https://github.com/lukewilliamboswell/roc-parser/releases/download/3.0.0/6xsRdRqenJrAb4wG7HaST4Xh349vD5sHAJDsKTK6E3dr.tar.zst';
   const unicodeUrl='https://github.com/roc-lang/unicode/releases/download/4.3.0/7HGaK8HUHMs5judroSmUoS4TjPGZ1kAjPTyPDSCWiSKM.tar.zst';
   const source=`app [] { parser: "${parserUrl}" }\n# %%\nimport parser.Utf8\nout_number = Utf8.parse_str(Utf8.digits, "12345")\n# %%\nout_invalid = Utf8.parse_str(Utf8.digits, "12x")\n`;
@@ -50,7 +50,7 @@
   assert(values()[0]==='Ok(12345)' && !dialog(),'Fresh worker did not restore both parser dependencies');
   const bytes=await fetch('/artifacts/roclet.wasm').then(r=>r.arrayBuffer()),timeSource=await fetch('/demos/06-meeting-windows.roc').then(r=>r.text());
   const module=path=>JSON.stringify(new URL(path,location.href).href);
-  const code=`import{createWasmTransport}from ${module('/compiler-adapter/wasm.mjs')};import{BuildCache,compilerNamespace}from ${module('/web/build-cache.mjs')};import{BrowserPackages}from ${module('/web/packages.mjs')};onmessage=async({data})=>{try{const raw=await createWasmTransport(data.bytes),ns=await compilerNamespace(data.bytes,raw.cacheIdentity());const packages=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:async()=>{throw Error('Package networking disabled');}});const results=[];for(const source of data.sources){const r=await packages.evaluate(raw,{operation:'document',action:'evaluate',format:'roc',source,compact:true});results.push({status:r.status,values:r.evaluation?.values.map(v=>v.text),tests:r.evaluation?.tests});}postMessage({results});}catch(error){postMessage({error:error.stack});}};`;
+  const code=`import{createWasmTransport}from ${module('/compiler-adapter/wasm.mjs')};import{BuildCache,compilerNamespace}from ${module('/web/compiler/build-cache.mjs')};import{BrowserPackages}from ${module('/web/packages/packages.mjs')};onmessage=async({data})=>{try{const raw=await createWasmTransport(data.bytes),ns=await compilerNamespace(data.bytes,raw.cacheIdentity());const packages=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:async()=>{throw Error('Package networking disabled');}});const results=[];for(const source of data.sources){const r=await packages.evaluate(raw,{operation:'document',action:'evaluate',format:'roc',source,compact:true});results.push({status:r.status,values:r.evaluation?.values.map(v=>v.text),tests:r.evaluation?.tests});}postMessage({results});}catch(error){postMessage({error:error.stack});}};`;
   const blob=URL.createObjectURL(new Blob([code],{type:'text/javascript'})),worker=new Worker(blob,{type:'module'});
   let offline;
   try {offline=await new Promise((resolve,reject)=>{worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.results);worker.onerror=reject;worker.postMessage({bytes,sources:[timeSource,source]});});}

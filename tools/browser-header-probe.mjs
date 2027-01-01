@@ -4,7 +4,7 @@
   const assert=(value,message)=>{if(!value)throw Error(message);};
   const until=async predicate=>{for(let i=0;i<900;i++){if(predicate())return;await pause(100);}throw Error('Timed out: '+$('status').textContent+' '+$('notice').textContent);};
   await until(()=>document.documentElement.dataset.ready==='true' && $('status').textContent.startsWith('Current'));
-  const {editorFor}=await import('/web/cell-editor.mjs');
+  const {editorFor}=await import('/web/editor/cell-editor.mjs');
   const editor=editorFor(document.querySelector('#app-header-source .cm-content')),original=editor.source;
   assert(!$('app-header').open,'The app header should be collapsed on first opening');
   $('app-header').querySelector('summary').click();assert($('app-header').open,'Header did not expand');
@@ -27,7 +27,7 @@
   await until(()=>$('status').textContent.startsWith('Current'));
   assert([...document.querySelectorAll('#notebook .cm-content')].map(editorFor).find(cell=>cell.source.includes('out_candidates =')).dom.closest('.cell').querySelectorAll('.value[data-stale="false"] table tbody tr').length===3,'Header run shortcut did not evaluate');
   await until(()=>$('save-status').textContent==='Saved in this browser');
-  const {DraftStore}=await import('/web/edit-store.mjs'),store=new DraftStore();
+  const {DraftStore}=await import('/web/storage/edit-store.mjs'),store=new DraftStore();
   try {assert((await store.list()).some(record=>record.preamble===editor.source),'Header edit was not autosaved');}finally{store.close();}
   $('source-view').click();await until(()=>!$('source-pane').hidden);
   assert($('app-header').hidden,'Header card is repeated in source view');

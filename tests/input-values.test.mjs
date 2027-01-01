@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {inputValues,inputModule,sliderConfig} from '../web/input-values.mjs';
-import {Notebook,newDraft,requestFor,validDraft} from '../web/edit-model.mjs';
+import {inputValues,inputModule,sliderConfig} from '../web/notebook/input-values.mjs';
+import {Notebook,newDraft,requestFor,validDraft} from '../web/notebook/edit-model.mjs';
 test('inputs validate imported state and cannot inject Roc source',()=>{
   for(const raw of [null,[],{width:NaN},{width:Infinity},{'x"; echo!("oops")':1},JSON.parse('{"__proto__":1}')]) assert.throws(()=>inputValues(raw));
   assert.deepEqual(inputValues(),{});
@@ -30,3 +30,30 @@ test('custom numeric controls validate bounds and HTML payloads',()=>{
   assert.equal(sliderConfig(JSON.stringify(c),true).value,8);
   for(const changes of [{value:'NaN'},{value:21},{html:'x'.repeat(16385)},{key:'bad key'},{min:30}]) assert.equal(sliderConfig(JSON.stringify({...c,...changes}),true),null);
 });
+
+for (const origin of ['gist','importedBundle','savedResults']) {
+  test(`${origin} requires a fresh manual evaluation, including after recovery`,async()=>{
+    const jobs=[], session={invalidate(){},stop(){},request:async value=>{
+      jobs.push(value.action);
+      return {status:'ok',model:{cells:[],diagnostics:[]},evaluation:{status:'ok',values:[],events:[]}};
+    }};
+    const notebook=new Notebook(null,{save:async()=>{}},{session,debounce:1});
+    try {
+      const record={...newDraft(),[origin]:true,autoRun:true};
+      await notebook.initialize({record});
+      notebook.setAuto(true);
+      await notebook.run(undefined,{automatic:true});
+      await new Promise(resolve=>setTimeout(resolve,10));
+      assert.equal(notebook.state.autoRun,false);
+      assert.equal(notebook.widgetScripts,false);
+      assert.deepEqual(jobs,[]);
+      await notebook.run();
+      assert.equal(notebook.widgetScripts,true);
+      assert.deepEqual(jobs,['evaluate']);
+      notebook.stop();
+      assert.equal(notebook.widgetScripts,false);
+      await notebook.replace(record);
+      assert.equal(notebook.manualRunRequired,true);
+    } finally {notebook.dispose();}
+  });
+}

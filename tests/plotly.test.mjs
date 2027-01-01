@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {plotlyFigure} from '../web/plotly-view.mjs';
+import {plotlyFigure} from '../web/rendering/plotly-view.mjs';
 
 test('chart boundary accepts figures and rejects malformed or oversized snapshots',()=>{
   assert.deepEqual(plotlyFigure('{"data":[],"layout":{}}'),{data:[],layout:{}});

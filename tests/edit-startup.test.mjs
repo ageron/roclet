@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Notebook,newDraft} from '../web/edit-model.mjs';
+import {Notebook,newDraft} from '../web/notebook/edit-model.mjs';
 
 test('startup defers automatic work until the selected notebook can be revealed',async()=>{
   const requested=[];

@@ -2585,6 +2585,22 @@
     }
   },
   {
+    "name": "constant readers preserve long strings and byte lists on both pointer widths",
+    "request": {
+      "operation": "document",
+      "action": "evaluate",
+      "format": "roc",
+      "source": "label = \"abcdefghijklmnopqrstuvwxyz\"\nbytes = [0.U8, 255, 254, 128, 13, 10]\n# %%\nout_label = label\n# %%\nout_bytes = bytes"
+    },
+    "expect": {
+      "status": "ok",
+      "evaluated_values": [
+        "\"abcdefghijklmnopqrstuvwxyz\"",
+        "[0, 255, 254, 128, 13, 10]"
+      ]
+    }
+  },
+  {
     "name": "M5: table has an aggregate preview budget",
     "request": {
       "operation": "document",

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {openNotebookFile} from '../web/open-notebook.mjs';
-import {validDraft} from '../web/edit-model.mjs';
+import {openNotebookFile} from '../web/files/open-notebook.mjs';
+import {validDraft} from '../web/notebook/edit-model.mjs';
 
 for (const name of ['notes.roc', 'notes.md']) {
   test(`home opens ${name} only after saving an independent draft`, async () => {
@@ -9,10 +9,10 @@ for (const name of ['notes.roc', 'notes.md']) {
     const file = new File(['hello\n'], name);
     const store = {async save(record) { saved = record; }};
     const manifest = () => { throw new Error('Source import needs no compiler manifest'); };
-    const url = await openNotebookFile(file, store, manifest);
+    const id = await openNotebookFile(file, store, manifest);
     assert.equal(validDraft(saved), true);
     assert.equal(saved.source, 'hello\n');
-    assert.equal(new URL(url, 'https://example.test/').searchParams.get('notebook'), saved.id);
+    assert.equal(id, saved.id);
     const firstId = saved.id;
     await openNotebookFile(file, store, manifest);
     assert.notEqual(saved.id, firstId);

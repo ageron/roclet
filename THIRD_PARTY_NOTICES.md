@@ -3,6 +3,8 @@
 Roclet is licensed under UPL-1.0; see LICENSE. Dependencies retain their licenses:
 
 - **Roc compiler** — UPL-1.0. See `compiler-adapter/ROC-LICENSE` and the pinned revision in `compiler.lock.json`.
+- **Joy 0.36.0-rc.2** — Apache-2.0. Fork of `niclas-ahden/joy`, pinned in `site/*.roc`.
+- **joy-html 0.19.0-rc.3** — Apache-2.0. Fork of `niclas-ahden/joy-html`, pinned in `site/*.roc`.
 - **MD4C** — MIT. See `vendor/md4c/LICENSE.md` in source, or `web/vendor/md4c.LICENSE.md` in the browser distribution.
 - **CodeMirror, Lezer, and editor dependencies** — MIT. Individual notices and the package list are in `web/vendor/editor/`.
 - **KaTeX and its bundled fonts** — MIT. See `web/vendor/katex/LICENSE`; provenance is recorded in its lock file. Exported math styles include the notice.

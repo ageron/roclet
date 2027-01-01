@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {LocalFiles} from '../web/local-files.mjs';
+import {LocalFiles} from '../web/files/local-files.mjs';
 function handle(name='demo.roc',source='old') {
   return {name,source,writes:0,permission:'granted',async getFile(){const text=this.source;return {name:this.name,size:text.length,text:async()=>text};},async isSameEntry(other){return other===this;},async queryPermission(){return this.permission;},async requestPermission(){return this.permission;},async createWritable(){this.writes++;let text;return {write:async value=>{text=value;},close:async()=>{this.source=text;},abort:async()=>{}};}};
 }
@@ -36,4 +36,32 @@ test('concurrent saves are refused and a failed write aborts its stream',async()
  const {files,n,h}=await opened();let release,aborted=false;n.inspect=()=>new Promise(resolve=>{release=resolve;});
  const saving=files.save(n);while(!release)await new Promise(resolve=>setTimeout(resolve,0));await assert.rejects(files.save(n),/already in progress/);
  h.createWritable=async()=>({write:async()=>{throw Error('Disk full');},abort:async()=>{aborted=true;}});release({status:'ok',source:'new'});await assert.rejects(saving,/Disk full/);assert(aborted);assert.equal(files.get(n.state).source,'old');
+});
+test('same-id reopen invalidates a delayed file read and save picker', async()=>{
+  const {files,n,h}=await opened();
+  let generation=1;
+  n.captureGuard=()=>({generation});n.isRevision=guard=>generation===guard.generation;
+  const reading=files.open(n,handle('other.roc'));
+  generation++;
+  await assert.rejects(reading,{name:'AbortError'});
+  assert.equal(n.state.id,'demo.roc');
+  const saving=files.save(n,async()=>h,{as:true});
+  generation++;
+  await assert.rejects(saving,/notebook changed/);
+  assert.equal(h.writes,0);
+});
+
+test('pending input blocks a picker and aborts a write before commit',async()=>{
+  const {files,n,h}=await opened();
+  n.pendingInput=true;
+  await assert.rejects(files.save(n,()=>assert.fail('opened picker'),{as:true}),/notebook changed/);
+  n.pendingInput=false;
+  let aborted=false;
+  h.createWritable=async()=>({
+    write:async()=>{n.pendingInput=true;},
+    close:()=>assert.fail('committed stale text'),
+    abort:async()=>{aborted=true;},
+  });
+  await assert.rejects(files.save(n),/notebook changed/);
+  assert(aborted);
 });

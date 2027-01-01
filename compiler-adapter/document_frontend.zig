@@ -141,16 +141,22 @@ fn withoutKind(a: A, attrs: S) !S {
     for (try words(a, attrs)) |w| if (!oneOf(w, &.{ "code", "markdown", "generated" })) try out.append(a, w);
     return join(a, out.items, " ");
 }
-fn safe(facts: syntax.Facts, pos: u64) bool {
-    var before: ?syntax.Token = null;
-    for (facts.tokens) |t| {
-        if (t.start <= pos and pos < t.end) return false;
-        if (t.end <= pos) before = t;
+// All callers walk source lines in increasing order. Parser spans are
+// ordered, so each token is inspected at most once per walk.
+const TokenCursor = struct {
+    index: usize = 0,
+    fn safe(self: *TokenCursor, facts: syntax.Facts, pos: u64) bool {
+        while (self.index < facts.tokens.len) : (self.index += 1) {
+            const token = facts.tokens[self.index];
+            if (token.start > pos) break;
+            if (pos < token.end) return false;
+        }
+        if (self.index == 0) return true;
+        const t = facts.tokens[self.index - 1];
+        const depth = if (oneOf(t.tag, &.{ "OpenCurly", "OpenSquare", "OpenRound", "NoSpaceOpenRound", "StringStart", "OpenStringInterpolation" })) t.depth + 1 else if (oneOf(t.tag, &.{ "CloseCurly", "CloseSquare", "CloseRound", "StringEnd", "CloseStringInterpolation" })) t.depth -| 1 else t.depth;
+        return depth == 0;
     }
-    const t = before orelse return true;
-    const depth = if (oneOf(t.tag, &.{ "OpenCurly", "OpenSquare", "OpenRound", "NoSpaceOpenRound", "StringStart", "OpenStringInterpolation" })) t.depth + 1 else if (oneOf(t.tag, &.{ "CloseCurly", "CloseSquare", "CloseRound", "StringEnd", "CloseStringInterpolation" })) t.depth -| 1 else t.depth;
-    return depth == 0;
-}
+};
 fn diagnostic(a: A, ds: *std.ArrayList(Diagnostic), code: S, message: S, start: u64, end: u64, index: usize) !void {
     try ds.append(a, .{ .code = code, .message = message, .start = start, .end = end, .cell = index });
 }
@@ -180,13 +186,13 @@ fn clip(a: A, s: S, start: usize, end: usize) !syntax.Span {
     return .{ .start = first orelse start, .end = if (first == null) start else last };
 }
 const Restored = struct { source: S, source_map: []const SourceMap };
-fn restore(a: A, source: S, facts: syntax.Facts, base: u64) !Restored {
+fn restore(a: A, source: S, tokens: *TokenCursor, facts: syntax.Facts, base: u64) !Restored {
     var cursor: usize = 0;
     var text: Strings = .empty;
     var maps: std.ArrayList(SourceMap) = .empty;
     var size: usize = 0;
     for (try lines(a, source)) |l| {
-        if (l.start < cursor or !safe(facts, base + l.start) or !starts(l.text, "# roclet:literal-marker ")) continue;
+        if (l.start < cursor or !starts(l.text, "# roclet:literal-marker ") or !tokens.safe(facts, base + l.start)) continue;
         const literal = parse(S, a, drop(l.text, "# roclet:literal-marker ")) catch continue;
         if (contains(literal, "\n") or (!starts(literal, "# %%") and !starts(literal, "#%%"))) continue;
         const prefix = source[cursor..l.start];
@@ -204,15 +210,19 @@ fn segmentRoc(a: A, input: Input) !Model {
     const s = input.source;
     const ls = try lines(a, s);
     var boundaries: std.ArrayList(Line) = .empty;
+    var tokens: TokenCursor = .{};
+    var statement: usize = 0;
+    var covered_until: u64 = 0;
     for (ls) |l| {
         const is_marker = starts(l.text, "# %%") or starts(l.text, "#%%");
         const rest = if (starts(l.text, "# %%")) drop(l.text, "# %%") else drop(l.text, "#%%");
-        if (!is_marker or !(rest.len == 0 or starts(rest, " ") or starts(rest, "\t")) or !safe(input.facts, l.start)) continue;
-        var overlap = false;
-        for (input.facts.statements) |stmt| if (stmt.start < l.start and l.start < stmt.end) {
-            overlap = true;
-        };
-        if (!overlap) try boundaries.append(a, l);
+        if (!is_marker or !(rest.len == 0 or starts(rest, " ") or starts(rest, "\t")) or !tokens.safe(input.facts, l.start)) continue;
+        while (statement < input.facts.statements.len) : (statement += 1) {
+            const stmt = input.facts.statements[statement];
+            if (stmt.start >= l.start) break;
+            covered_until = @max(covered_until, stmt.end);
+        }
+        if (l.start >= covered_until) try boundaries.append(a, l);
     }
     const preamble_end: usize = if (boundaries.items.len > 0) boundaries.items[0].start else @intCast(input.facts.header_end);
     var cells: std.ArrayList(Cell) = .empty;
@@ -220,6 +230,7 @@ fn segmentRoc(a: A, input: Input) !Model {
         const r = try clip(a, s, preamble_end, s.len);
         if (r.start != r.end) try cells.append(a, try makeCell(a, "code", s[@intCast(r.start)..@intCast(r.end)], "", r.start, r.end, r.start));
     }
+    tokens = .{};
     for (boundaries.items, 0..) |l, i| {
         const next = if (i + 1 < boundaries.items.len) boundaries.items[i + 1].start else s.len;
         const attrs = trim(if (starts(l.text, "# %%")) drop(l.text, "# %%") else drop(l.text, "#%%"));
@@ -227,17 +238,18 @@ fn segmentRoc(a: A, input: Input) !Model {
         const body = s[@intCast(r.start)..@intCast(r.end)];
         const override = try kindAttr(a, attrs);
         const kind = if (override.len > 0) override else if (try commentOnly(a, body)) "markdown" else "code";
-        const restored = try restore(a, body, input.facts, r.start);
+        const restored = try restore(a, body, &tokens, input.facts, r.start);
         var c = try makeCell(a, kind, if (eq(kind, "markdown")) try comments(a, body, false) else restored.source, try withoutKind(a, attrs), l.start, next, r.start);
         c.source_map = restored.source_map;
         try cells.append(a, c);
     }
+    tokens = .{};
     const raw = s[0..preamble_end];
     var meta_lines: std.ArrayList(Line) = .empty;
     var preamble: Strings = .empty;
     var ds: std.ArrayList(Diagnostic) = .empty;
     for (try lines(a, raw)) |l| {
-        if (starts(l.text, "# roclet:document ") and safe(input.facts, l.start)) try meta_lines.append(a, l);
+        if (starts(l.text, "# roclet:document ") and tokens.safe(input.facts, l.start)) try meta_lines.append(a, l);
         if (starts(l.text, "# roclet:format=") and !eq(l.text, "# roclet:format=1")) try diagnostic(a, &ds, "format-version", "Unsupported format version", l.start, l.end, 0);
     }
     for (try lines(a, raw)) |l| if (!(meta_lines.items.len == 1 and meta_lines.items[0].start == l.start)) try preamble.append(a, l.text);
@@ -303,7 +315,8 @@ fn segmentMarkdown(a: A, input: Input) !Model {
         } else if (eq(b.kind, "fence") and eq(b.info, "roc")) {
             try flush(a, &cells, s, cursor, @intCast(b.start), attrs, empty);
             const effective = if (empty or trim(s[cursor..@intCast(b.start)]).len > 0) "" else attrs;
-            const restored = try restore(a, stripEol(s[@intCast(b.body_start)..@intCast(b.body_end)]), b.facts, 0);
+            var tokens: TokenCursor = .{};
+            const restored = try restore(a, stripEol(s[@intCast(b.body_start)..@intCast(b.body_end)]), &tokens, b.facts, 0);
             var c = try makeCell(a, if (eq(try kindAttr(a, effective), "generated")) "generated" else "code", restored.source, try withoutKind(a, effective), b.start, b.end, b.body_start);
             c.source_map = restored.source_map;
             try cells.append(a, c);
@@ -328,15 +341,29 @@ fn segmentMarkdown(a: A, input: Input) !Model {
     try flush(a, &cells, s, cursor, s.len, attrs, empty);
     return .{ .format = "markdown", .original = s, .preamble = preamble, .metadata = metadata, .cells = try cells.toOwnedSlice(a), .diagnostics = try ds.toOwnedSlice(a) };
 }
-fn fresh(a: A, used: []const S, prefix: S, numbered: bool) !S {
-    var index: u64 = 1;
-    var name = if (numbered) try fmt(a, "{s}_1", .{prefix}) else prefix;
-    while (has(used, name)) {
-        index += 1;
-        name = try fmt(a, "{s}_{d}", .{ prefix, index });
+// Prefixes can collide with explicit names and with one another. Once a
+// suffix is used it cannot be freed during this assembly.
+const Symbols = struct {
+    used: Names = .empty,
+    reserved: Names = .empty,
+    suffix: std.StringHashMapUnmanaged(u64) = .empty,
+
+    fn declare(self: *Symbols, a: A, name: S) !void {
+        try self.used.put(a, name, {});
+        try self.used.put(a, dropEnd(name, "!"), {});
     }
-    return name;
-}
+    fn fresh(self: *Symbols, a: A, prefix: S, numbered: bool) !S {
+        const slot = try self.suffix.getOrPut(a, prefix);
+        if (!slot.found_existing) slot.value_ptr.* = 1;
+        while (true) {
+            const i = slot.value_ptr.*;
+            slot.value_ptr.* += 1;
+            const name = if (i == 1 and !numbered) prefix else try fmt(a, "{s}_{d}", .{ prefix, i });
+            if (!eq(name, prefix) and self.reserved.contains(name)) continue;
+            if (!(try self.used.getOrPut(a, name)).found_existing) return name;
+        }
+    }
+};
 fn identifier(s: S) bool {
     if (s.len == 0) return false;
     for (s) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
@@ -376,30 +403,32 @@ fn validEntry(a: A, source: S) !bool {
     return true;
 }
 fn snapshotComments(a: A, c: Cell) ![]const Output {
+    var tokens: TokenCursor = .{};
     var texts: Strings = .empty;
     var rich: std.ArrayList(Output) = .empty;
     for (try lines(a, c.source)) |l| {
-        if (std.mem.find(u8, l.text, "# =>")) |pos| if (safe(c.facts, l.start + pos)) {
-            try texts.append(a, drop(l.text[pos + 4 ..], " "));
-        };
-        if (starts(l.text, "# roclet:outputs ") and safe(c.facts, l.start)) {
-            const extra = parse([]const Output, a, drop(l.text, "# roclet:outputs ")) catch continue;
+        if (starts(l.text, "# roclet:outputs ") and tokens.safe(c.facts, l.start)) {
+            const extra = parse([]const Output, a, drop(l.text, "# roclet:outputs ")) catch &.{};
             try rich.appendSlice(a, extra);
         }
+        if (std.mem.find(u8, l.text, "# =>")) |pos| if (tokens.safe(c.facts, l.start + pos)) {
+            try texts.append(a, drop(l.text[pos + 4 ..], " "));
+        };
     }
     if (texts.items.len > 0) try rich.insert(a, 0, .{ .kind = "text", .source = try join(a, texts.items, "\n") });
     return rich.toOwnedSlice(a);
 }
 fn stripSnapshots(a: A, c: Cell) !S {
+    var tokens: TokenCursor = .{};
     var out: Strings = .empty;
     for (try lines(a, c.source)) |l| {
-        if (starts(l.text, "# roclet:outputs ") and safe(c.facts, l.start)) {
+        if (starts(l.text, "# roclet:outputs ") and tokens.safe(c.facts, l.start)) {
             if (parse([]const Output, a, drop(l.text, "# roclet:outputs "))) |_| {
                 try out.append(a, "");
                 continue;
             } else |_| {}
         }
-        if (std.mem.find(u8, l.text, "# =>")) |pos| if (safe(c.facts, l.start + pos)) {
+        if (std.mem.find(u8, l.text, "# =>")) |pos| if (tokens.safe(c.facts, l.start + pos)) {
             try out.append(a, trimEnd(l.text[0..pos]));
             continue;
         };
@@ -411,15 +440,18 @@ fn mapping(gs: u64, ge: u64, ss: u64, se: u64, index: usize) Mapping {
     return .{ .generated_start = gs, .generated_end = ge, .source_start = ss, .source_end = se, .cell = index };
 }
 fn escapeRoc(a: A, code: S, c: Cell, base: u64, mappings: []const Mapping) !S {
+    var tokens: TokenCursor = .{};
     var out: Strings = .empty;
+    var at: usize = 0;
     for (try lines(a, code)) |l| {
         var escaped = false;
         if (starts(l.text, "# %%") or starts(l.text, "#%%")) {
             const pos = base + l.start;
-            for (mappings) |m| if (m.generated_start <= pos and pos < m.generated_end) {
-                escaped = safe(c.facts, m.source_start + pos - m.generated_start - c.body_start);
-                break;
-            };
+            while (at < mappings.len and mappings[at].generated_end <= pos) at += 1;
+            if (at < mappings.len and mappings[at].generated_start <= pos) {
+                const m = mappings[at];
+                escaped = tokens.safe(c.facts, m.source_start + pos - m.generated_start - c.body_start);
+            }
         }
         try out.append(a, if (escaped) try cat(a, &.{ "# roclet:literal-marker ", try json(a, l.text) }) else l.text);
     }
@@ -433,11 +465,10 @@ fn replace(a: A, s: S, old: S, new: S) !S {
 }
 fn markers(a: A, source: S, marker_lines: []const u64, escape: bool) !S {
     var parts: Strings = .empty;
+    var marker_index: usize = 0;
     for (try lines(a, source), 0..) |l, index| {
-        var html = false;
-        for (marker_lines) |n| if (n == index) {
-            html = true;
-        };
+        while (marker_index < marker_lines.len and marker_lines[marker_index] < index) marker_index += 1;
+        const html = marker_index < marker_lines.len and marker_lines[marker_index] == index;
         const inner = markerInner(l.text);
         if (html and reserved(trimStart(try replace(a, inner, "\\", "")))) {
             if (escape) {
@@ -574,21 +605,18 @@ fn finish(a: A, input: Input) !Result {
     var ds: std.ArrayList(Diagnostic) = .empty;
     try ds.appendSlice(a, model.diagnostics);
     for (input.metadata_fields) |f| if (eq(f.key, "format") and !eq(f.value, "1")) try diagnostic(a, &ds, "format-version", "Unsupported document metadata version", 0, 0, 0);
-    var used: Strings = .empty;
-    var seen: Strings = .empty;
-    var reserved_names: Strings = .empty;
+    var symbols: Symbols = .{};
+    var seen: Names = .empty;
     for (model.cells) |c| {
         if (eq(c.kind, "code")) for (c.facts.statements) |s| {
-            if (s.name.len > 0) try used.append(a, s.name);
+            if (s.name.len > 0) try symbols.declare(a, s.name);
         };
-        if (identifier(c.id)) try reserved_names.append(a, try cat(a, &.{ "out_", c.id }));
+        if (identifier(c.id)) try symbols.reserved.put(a, try cat(a, &.{ "out_", c.id }), {});
     }
     for (input.facts.statements) |s| if (s.name.len > 0) {
-        try used.append(a, s.name);
-        try seen.append(a, s.name);
+        try symbols.declare(a, s.name);
+        try seen.put(a, s.name, {});
     };
-    const n = used.items.len;
-    for (0..n) |i| try used.append(a, dropEnd(used.items[i], "!"));
     const prelude = model.preamble[@intCast(@min(input.facts.header_end, model.preamble.len))..];
     var execution: std.Io.Writer.Allocating = .init(a);
     if (trim(prelude).len > 0) {
@@ -599,7 +627,7 @@ fn finish(a: A, input: Input) !Result {
     var maps: std.ArrayList(Mapping) = .empty;
     var expectations: std.ArrayList(Expectation) = .empty;
     var lowered: Strings = .empty;
-    var ids: Strings = .empty;
+    var ids: Names = .empty;
     var handwritten = false;
     for (input.facts.statements) |s| {
         if (eq(s.kind, "expect")) try diagnostic(a, &ds, "expect-in-header", "Move this expect into a notebook code cell to run it; the App header holds packages, imports and shared declarations", s.start, s.end, 0);
@@ -623,9 +651,10 @@ fn finish(a: A, input: Input) !Result {
             }
         }
         if (eq(c.kind, "code")) {
+            var tokens: TokenCursor = .{};
             for (try lines(a, c.source)) |l| {
-                if (starts(l.text, "# roclet:literal-marker ") and safe(c.facts, l.start)) try diagnostic(a, &ds, "literal-marker-conflict", "Malformed literal marker metadata is preserved", c.body_start + l.start, c.body_start + l.end, index);
-                if (starts(l.text, "# roclet:outputs ") and safe(c.facts, l.start)) {
+                if (starts(l.text, "# roclet:literal-marker ") and tokens.safe(c.facts, l.start)) try diagnostic(a, &ds, "literal-marker-conflict", "Malformed literal marker metadata is preserved", c.body_start + l.start, c.body_start + l.end, index);
+                if (starts(l.text, "# roclet:outputs ") and tokens.safe(c.facts, l.start)) {
                     _ = parse([]const Output, a, drop(l.text, "# roclet:outputs ")) catch {
                         try diagnostic(a, &ds, "output-metadata", "Malformed output metadata is preserved", c.body_start + l.start, c.body_start + l.end, index);
                     };
@@ -643,8 +672,8 @@ fn finish(a: A, input: Input) !Result {
                 if (eq(s.kind, "dbg")) try diagnostic(a, &ds, "top-level-dbg", "dbg must be inside a Roc function or expression block; only a final expression may appear outside a top-level definition", c.body_start + s.start, c.body_start + s.end, index) else if (!oneOf(s.kind, &.{ "decl", "expr", "expect", "type_decl", "type_anno", "import", "file_import", "malformed" })) try diagnostic(a, &ds, "unsupported-statement", "This statement cannot be exported at module scope", c.body_start + s.start, c.body_start + s.end, index);
                 if (eq(s.kind, "decl") and s.name.len == 0) try diagnostic(a, &ds, "unsupported-pattern", "Notebook output analysis currently requires simple top-level bindings", c.body_start + s.start, c.body_start + s.end, index);
                 if (s.name.len > 0) {
-                    if (has(seen.items, s.name)) try diagnostic(a, &ds, "duplicate-definition", try cat(a, &.{ "Duplicate top-level definition ", s.name }), c.body_start + s.start, c.body_start + s.end, index);
-                    try seen.append(a, s.name);
+                    if (seen.contains(s.name)) try diagnostic(a, &ds, "duplicate-definition", try cat(a, &.{ "Duplicate top-level definition ", s.name }), c.body_start + s.start, c.body_start + s.end, index);
+                    try seen.put(a, s.name, {});
                     if (eq(s.name, "main!")) {
                         handwritten = true;
                         try diagnostic(a, &ds, "handwritten-main", "An editable cell defines main!; it is preserved and will not be replaced or executed", c.body_start + s.start, c.body_start + s.end, index);
@@ -655,6 +684,7 @@ fn finish(a: A, input: Input) !Result {
             var cursor: usize = 0;
             var code: std.Io.Writer.Allocating = .init(a);
             const base = execution.written().len;
+            const first_mapping = maps.items.len;
             for (c.facts.statements, 0..) |s, si| if (eq(s.kind, "expr")) {
                 const prefix = c.source[cursor..@intCast(s.start)];
                 try maps.append(a, mapping(base + code.written().len, base + code.written().len + prefix.len, c.body_start + cursor, c.body_start + s.start, index));
@@ -666,12 +696,7 @@ fn finish(a: A, input: Input) !Result {
                 } else {
                     const named = identifier(c.id);
                     const preferred = if (named) try cat(a, &.{ "out_", c.id }) else "out";
-                    var taken: Strings = .empty;
-                    try taken.appendSlice(a, used.items);
-                    const own = try cat(a, &.{ "out_", c.id });
-                    for (reserved_names.items) |r| if (!eq(r, own)) try taken.append(a, r);
-                    const name = try fresh(a, taken.items, preferred, !named);
-                    try used.append(a, name);
+                    const name = try symbols.fresh(a, preferred, !named);
                     c.output = name;
                     try code.writer.writeAll(name);
                     try code.writer.writeAll(" = ");
@@ -684,23 +709,24 @@ fn finish(a: A, input: Input) !Result {
             try maps.append(a, mapping(base + code.written().len, base + code.written().len + tail.len, c.body_start + cursor, c.body_start + c.source.len, index));
             try code.writer.writeAll(tail);
             var cell_expects: Strings = .empty;
+            var placement = first_mapping;
             for (c.facts.statements) |statement| if (eq(statement.kind, "expect")) {
-                const root = try fresh(a, used.items, "roclet_expect", true);
-                try used.append(a, root);
+                const root = try symbols.fresh(a, "roclet_expect", true);
                 try cell_expects.append(a, root);
                 // The source remains an ordinary top-level expect. Only its
                 // parser-backed position identifies the checked test root.
                 const original = c.body_start + statement.start;
-                for (maps.items) |m| if (m.cell == index and original >= m.source_start and original < m.source_end) {
+                while (placement < maps.items.len and maps.items[placement].source_end <= original) placement += 1;
+                if (placement < maps.items.len and maps.items[placement].source_start <= original) {
+                    const m = maps.items[placement];
                     const start = m.generated_start + original - m.source_start;
                     try expectations.append(a, .{ .root = root, .start = start, .end = start + statement.end - statement.start, .cell = index });
-                    break;
-                };
+                }
             };
             c.expectations = try cell_expects.toOwnedSlice(a);
             try execution.writer.writeAll(code.written());
             try execution.writer.writeAll("\n\n");
-            try lowered.append(a, if (input.compact) "" else try escapeRoc(a, code.written(), c.*, base, maps.items));
+            try lowered.append(a, if (input.compact) "" else try escapeRoc(a, code.written(), c.*, base, maps.items[first_mapping..]));
             if (c.output.len > 0) try roots.append(a, c.output);
             const snapshots = try snapshotComments(a, c.*);
             if (snapshots.len > 0 and c.outputs.len > 0) try diagnostic(a, &ds, "duplicate-snapshot", "Both Roc comments and Markdown blocks provide saved output; both are preserved", c.body_start, c.end, index);
@@ -715,11 +741,11 @@ fn finish(a: A, input: Input) !Result {
             }
         } else try lowered.append(a, c.source);
         if (c.id.len > 0) {
-            if (has(ids.items, c.id)) try diagnostic(a, &ds, "duplicate-id", try cat(a, &.{ "Cell ID ", c.id, " is not unique" }), c.start, c.end, index);
-            try ids.append(a, c.id);
+            if (ids.contains(c.id)) try diagnostic(a, &ds, "duplicate-id", try cat(a, &.{ "Cell ID ", c.id, " is not unique" }), c.start, c.end, index);
+            try ids.put(a, c.id, {});
         }
     }
-    const main = if (input.compact) "" else try mainSource(a, roots.items, try cat(a, &.{ try fresh(a, used.items, "display", false), "!" }));
+    const main = if (input.compact) "" else try mainSource(a, roots.items, try cat(a, &.{ try symbols.fresh(a, "display", false), "!" }));
     var generated: usize = 0;
     for (model.cells) |c| if (eq(c.kind, "generated")) {
         generated += 1;
@@ -750,56 +776,111 @@ fn nodeEqual(x: Node, y: Node) bool {
     for (x.binders, y.binders) |xb, yb| if (!eq(xb, yb)) return false;
     return true;
 }
-fn definitionEqual(old: []const Node, new: []const Node, name: S) bool {
-    var oi: usize = 0;
-    var ni: usize = 0;
-    while (true) {
-        while (oi < old.len and !eq(old[oi].name, name)) oi += 1;
-        while (ni < new.len and !eq(new[ni].name, name)) ni += 1;
-        if (oi == old.len or ni == new.len) return oi == old.len and ni == new.len;
-        if (!nodeEqual(old[oi], new[ni])) return false;
-        oi += 1;
-        ni += 1;
+// Keep duplicate declarations in source order. A binder can lead to several
+// declarations, even when it isn't itself the name of a graph node.
+const Definitions = struct {
+    current: std.ArrayList(Node) = .empty,
+    previous: std.ArrayList(Node) = .empty,
+
+    fn changed(self: Definitions) bool {
+        if (self.current.items.len != self.previous.items.len) return true;
+        for (self.current.items, self.previous.items) |x, y| if (!nodeEqual(x, y)) return true;
+        return false;
     }
+};
+
+const Names = std.StringArrayHashMapUnmanaged(void);
+const Lookup = std.StringHashMapUnmanaged(std.ArrayList(usize));
+
+fn link(a: A, lookup: *Lookup, name: S, index: usize) !void {
+    const slot = try lookup.getOrPut(a, name);
+    if (!slot.found_existing) slot.value_ptr.* = .empty;
+    try slot.value_ptr.append(a, index);
 }
-/// Whether `deps` names `node` itself or one of its binders.
-fn reaches(deps: []const S, node: Node) bool {
-    if (has(deps, node.name)) return true;
-    for (node.binders) |binder| if (has(deps, binder)) return true;
-    return false;
-}
+
+// Preserve the old scan's explanation order. A newly reached earlier node
+// belongs to the next pass. Never visit an unrelated node for a root.
+const Reachable = struct {
+    const Visit = struct {
+        pass: usize,
+        index: usize,
+
+        fn order(_: void, x: Visit, y: Visit) std.math.Order {
+            return if (x.pass == y.pass) std.math.order(x.index, y.index) else std.math.order(x.pass, y.pass);
+        }
+    };
+
+    lookup: Lookup = .empty,
+    scheduled: []usize,
+    epoch: usize = 0,
+    queue: std.PriorityQueue(Visit, void, Visit.order) = .empty,
+    names: Names = .empty,
+
+    fn include(self: *Reachable, a: A, name: S, at: Visit) !void {
+        if ((try self.names.getOrPut(a, name)).found_existing) return;
+        const links = self.lookup.get(name) orelse return;
+        for (links.items) |i| {
+            if (self.scheduled[i] == self.epoch) continue;
+            self.scheduled[i] = self.epoch;
+            try self.queue.push(a, .{ .pass = at.pass + @as(usize, @intFromBool(i < at.index)), .index = i });
+        }
+    }
+
+    fn dependencies(self: *Reachable, a: A, nodes: []const Node, root: S) ![]const S {
+        self.epoch += 1;
+        self.names.clearRetainingCapacity();
+        try self.include(a, root, .{ .pass = 0, .index = 0 });
+        while (self.queue.pop()) |visit| {
+            const node = nodes[visit.index];
+            try self.include(a, node.name, visit);
+            for (node.dependencies) |dep| try self.include(a, dep, visit);
+        }
+        return a.dupe(S, self.names.keys());
+    }
+};
+
 pub fn plan(a: A, input: PlanInput) !Plan {
-    const previous = try input.previous.nodes(a);
     const current = try input.current.nodes(a);
-    var names: Strings = .empty;
-    for (current) |d| if (!has(names.items, d.name)) try names.append(a, d.name);
-    for (previous) |d| if (!has(names.items, d.name)) try names.append(a, d.name);
-    var changed: Strings = .empty;
-    for (names.items) |name| if (!definitionEqual(previous, current, name)) try changed.append(a, name);
+    var groups: std.StringArrayHashMapUnmanaged(Definitions) = .empty;
+    var reach: Reachable = .{ .scheduled = try a.alloc(usize, current.len) };
+    @memset(reach.scheduled, 0);
+    for (current, 0..) |node, i| {
+        const slot = try groups.getOrPutValue(a, node.name, .{});
+        try slot.value_ptr.current.append(a, node);
+        try link(a, &reach.lookup, node.name, i);
+        for (node.binders) |binder| if (!eq(binder, node.name)) try link(a, &reach.lookup, binder, i);
+    }
+    for (try input.previous.nodes(a)) |node| {
+        const slot = try groups.getOrPutValue(a, node.name, .{});
+        try slot.value_ptr.previous.append(a, node);
+    }
+    var changed: Names = .empty;
+    for (groups.keys(), groups.values()) |name, group| if (group.changed()) try changed.put(a, name, {});
+    var available: Names = .empty;
+    for (input.available) |root| try available.put(a, root, {});
+    var forced: Names = .empty;
+    for (input.force) |root| try forced.put(a, root, {});
     const format_changed = input.known and input.previous.version != input.current.version;
-    const global = !input.known or format_changed or !eq(input.previous.context, input.current.context) or !eq(input.previous.scope, input.current.scope) or (eq(input.current.scope, "module") and changed.items.len > 0);
+    const global = !input.known or format_changed or !eq(input.previous.context, input.current.context) or !eq(input.previous.scope, input.current.scope) or (eq(input.current.scope, "module") and changed.count() > 0);
     var explanations: std.ArrayList(Explanation) = .empty;
     var reused: Strings = .empty;
     var evaluate: Strings = .empty;
+    var indices: std.ArrayList(usize) = .empty;
+    var causes: Strings = .empty;
     for (input.roots) |root| {
-        var deps: Strings = .empty;
-        try deps.append(a, root);
-        var growing = true;
-        while (growing) {
-            const old = deps.items.len;
-            for (current) |d| if (reaches(deps.items, d)) {
-                if (!has(deps.items, d.name)) try deps.append(a, d.name);
-                for (d.dependencies) |dep| if (!has(deps.items, dep)) try deps.append(a, dep);
-            };
-            growing = deps.items.len > old;
+        const deps = try reach.dependencies(a, current, root);
+        indices.clearRetainingCapacity();
+        causes.clearRetainingCapacity();
+        if (!global) {
+            for (deps) |name| if (changed.getIndex(name)) |i| try indices.append(a, i);
+            std.mem.sort(usize, indices.items, {}, std.sort.asc(usize));
+            for (indices.items) |i| try causes.append(a, changed.keys()[i]);
         }
-        var causes: Strings = .empty;
-        for (changed.items) |name| if (has(deps.items, name)) try causes.append(a, name);
-        const reason = if (format_changed) "Graph format changed" else if (global) "Document context changed or no checked baseline" else if (causes.items.len > 0) try cat(a, &.{ "Changed: ", try join(a, causes.items, ", ") }) else if (has(input.force, root)) "Explicit run" else if (!has(input.available, root)) "No successful result" else "Unchanged dependencies";
-        try explanations.append(a, .{ .root = root, .reason = reason, .dependencies = try deps.toOwnedSlice(a) });
+        const reason = if (format_changed) "Graph format changed" else if (global) "Document context changed or no checked baseline" else if (causes.items.len > 0) try cat(a, &.{ "Changed: ", try join(a, causes.items, ", ") }) else if (forced.contains(root)) "Explicit run" else if (!available.contains(root)) "No successful result" else "Unchanged dependencies";
+        try explanations.append(a, .{ .root = root, .reason = reason, .dependencies = deps });
         if (eq(reason, "Unchanged dependencies")) try reused.append(a, root) else try evaluate.append(a, root);
     }
-    return .{ .changed = try changed.toOwnedSlice(a), .evaluate = try evaluate.toOwnedSlice(a), .reused = try reused.toOwnedSlice(a), .explanations = try explanations.toOwnedSlice(a) };
+    return .{ .changed = changed.keys(), .evaluate = try evaluate.toOwnedSlice(a), .reused = try reused.toOwnedSlice(a), .explanations = try explanations.toOwnedSlice(a) };
 }
 pub fn run(a: A, input: Input) !Result {
     if (eq(input.phase, "plan")) return .{ .plan = try plan(a, input.reactivity), .model = input.model, .draft = input.draft };

@@ -6,7 +6,7 @@
   const $=id=>document.getElementById(id);
   const until=async predicate=>{for(let i=0;i<1200;i++){if(predicate())return;await pause(100);}throw Error('Timed out: '+$('status').textContent);};
   await until(()=>document.documentElement.dataset.ready==='true');
-  const {editorFor}=await import('/web/cell-editor.mjs');
+  const {editorFor}=await import('/web/editor/cell-editor.mjs');
   const editors=()=>[...document.querySelectorAll('#notebook .cm-content')].map(editorFor);
   const chart=()=>editors().find(editor=>editor.source.includes('out_wave ='))?.dom.closest('.cell').querySelector('.value[data-stale="false"] .display-plotly');
   const {workbench}=await import('/web/edit.mjs');
@@ -34,7 +34,7 @@
   $('stop').click();await run();assert(Math.abs(figure().data[0].y[0]-1)<1e-12,'Worker restart lost chart or slider state');
   const source=await fetch('/demos/04-plume-charts.roc').then(r=>r.text()),bytes=await fetch('/artifacts/roclet.wasm').then(r=>r.arrayBuffer());
   const module=path=>JSON.stringify(new URL(path,location.href).href);
-  const code=`import{createWasmTransport}from ${module('/compiler-adapter/wasm.mjs')};import{BuildCache,compilerNamespace}from ${module('/web/build-cache.mjs')};import{BrowserPackages}from ${module('/web/packages.mjs')};onmessage=async({data})=>{try{const raw=await createWasmTransport(data.bytes),ns=await compilerNamespace(data.bytes,raw.cacheIdentity());raw.importCache(await new BuildCache(ns).load());const packages=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:async()=>{throw Error('Package networking disabled');}});postMessage({result:await packages.evaluate(raw,data.request)});}catch(error){postMessage({error:error.stack});}};`;
+  const code=`import{createWasmTransport}from ${module('/compiler-adapter/wasm.mjs')};import{BuildCache,compilerNamespace}from ${module('/web/compiler/build-cache.mjs')};import{BrowserPackages}from ${module('/web/packages/packages.mjs')};onmessage=async({data})=>{try{const raw=await createWasmTransport(data.bytes),ns=await compilerNamespace(data.bytes,raw.cacheIdentity());raw.importCache(await new BuildCache(ns).load());const packages=new BrowserPackages(new BuildCache(ns+':packages'),{fetch:async()=>{throw Error('Package networking disabled');}});postMessage({result:await packages.evaluate(raw,data.request)});}catch(error){postMessage({error:error.stack});}};`;
   const blob=URL.createObjectURL(new Blob([code],{type:'text/javascript'})),worker=new Worker(blob,{type:'module'});let offline;
   try {offline=await new Promise((resolve,reject)=>{worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.result);worker.onerror=reject;worker.postMessage({bytes,request:{operation:'document',action:'evaluate',format:'roc',source}});});}
   finally {worker.terminate();URL.revokeObjectURL(blob);}
