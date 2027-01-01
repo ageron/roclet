@@ -36,7 +36,7 @@ try {
   let failed=false;
   for(const entry of manifest.packages) {
     const sample=cases[entry.package];if(!sample)continue; // Other packages have full demo probes.
-    const [name,expression]=entry.package==='lukewilliamboswell/roc-parser' && entry.version==='6.0.0-rc.5'
+    const [name,expression]=entry.package==='lukewilliamboswell/roc-parser' && entry.version==='10.0.0'
       ? ['CSV','CSV.parse_str("name\\nAda\\n", {}).is_ok()']
       : sample;
     const source=`app [] { pkg: "${entry.url}" }\n\nimport pkg.${name}\nout_ok = ${expression}\n`;
