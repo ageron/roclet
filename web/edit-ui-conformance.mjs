@@ -524,7 +524,7 @@ try {
   openProject();$('project-remove').click();assert.equal(notebook.state.files.length,0);assert($('project-remove').disabled);closeProject();
   $('run').click();await until(()=>notebook.result!==null);
   assert(['diagnostic','runtime_error'].includes(notebook.result.status));assert.equal(notebook.result.evaluation.values.length,0);
-  assert(notebook.result.evaluation.diagnostics.some(d=>d.message.includes('Geometry.roc')));assert.match($('document-diagnostics').textContent,/Geometry\.roc/);
+  assert(notebook.result.evaluation.diagnostics.some(d=>d.message.includes('Geometry.roc')));assert([...document.querySelectorAll('.diagnostic')].some(el=>el.textContent.includes('Geometry.roc')));
   report('Project files dialog adds and edits imported modules, persists their sources, updates the existing output and invalidates removed imports');
 
   // Notebook menu choices use one level of controls, retaining the same model

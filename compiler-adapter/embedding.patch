@@ -100,6 +100,15 @@ index 6c5bfe8..e9e8b5e 100644
      roc_ctx: CoreCtx = undefined,
      allocator: Allocator,
      /// Per-cache counters that only tests read. Release compilers neither
+@@ -47,7 +50,7 @@ pub const CacheManager = struct {
+ 
+     /// Whether this compiler keeps `stats`: test builds and Debug builds do,
+     /// release compilers do not.
+-    pub const tracks_stats = builtin.is_test or builtin.mode == .debug;
++    pub const tracks_stats = true;
+ 
+     /// Which cache an operation belongs to; each has its own counters.
+     pub const Kind = CacheStats.Kind;
 @@ -171,6 +174,27 @@ pub const CacheManager = struct {
          return .{ .allocator = allocator, .io = self.roc_ctx.std_io, .root = try std.fs.path.join(allocator, &.{ root, artifacts.format_directory }) };
      }
